@@ -242,12 +242,18 @@ class _ModsPanelState extends State<ModsPanel> {
             child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
           ),
           subtitle: mod.version.isEmpty
-              ? null
+              ? Text(
+                  tr('Invalid Fabric JAR', '无效的 Fabric 模组文件'),
+                  style: TextStyle(color: context.colorScheme.error),
+                )
               : Text(mod.version, maxLines: 1, overflow: TextOverflow.ellipsis),
           trailing: Switch(
             semanticLabel: title,
             value: mod.enabled,
-            onChanged: ready && _canChange ? (_) => _toggle(mod) : null,
+            onChanged:
+                ready && _canChange && (mod.enabled || mod.version.isNotEmpty)
+                ? (_) => _toggle(mod)
+                : null,
           ),
         );
       },
@@ -337,6 +343,49 @@ class _ModsPanelState extends State<ModsPanel> {
     ],
   );
 
+  Widget _dependencies(ModPlan plan) {
+    final pending = plan.files.toSet();
+    final parents = <String, List<String>>{};
+    for (final edge in plan.edges) {
+      (parents[edge.child] ??= []).add(edge.parent);
+    }
+    final files = {
+      ...pending,
+      ...plan.edges.map((e) => e.parent),
+      ...parents.keys,
+    }.toList();
+    if (files.isEmpty) return _notice(tr('No files to install', '没有需要安装的文件'));
+    return ListView.builder(
+      itemCount: files.length,
+      itemBuilder: (context, index) {
+        final file = files[index];
+        final requiredBy = parents[file];
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(file),
+              Text(
+                [
+                  pending.contains(file)
+                      ? tr('Download', '待下载')
+                      : tr('Verified', '已校验'),
+                  if (requiredBy != null)
+                    tr(
+                      'Required by ${requiredBy.join(', ')}',
+                      '依赖方：${requiredBy.join('、')}',
+                    ),
+                ].join(' · '),
+                style: context.listSubtitleStyle,
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final review = _review;
@@ -365,20 +414,7 @@ class _ModsPanelState extends State<ModsPanel> {
             () => setState(() => _error = null),
           ),
         if (review != null) ...[
-          Expanded(
-            child: review.plan.files.isEmpty
-                ? _notice(tr('No files to install', '没有需要安装的文件'))
-                : ListView.builder(
-                    itemCount: review.plan.files.length,
-                    itemBuilder: (context, index) => Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      child: Text(
-                        review.plan.files[index],
-                        style: context.listSubtitleStyle,
-                      ),
-                    ),
-                  ),
-          ),
+          Expanded(child: _dependencies(review.plan)),
           Row(
             key: ValueKey((_busy, widget.locked)),
             mainAxisAlignment: MainAxisAlignment.end,

@@ -19,6 +19,7 @@ import 'strings.dart';
 
 part 'create.dart';
 part 'library.dart';
+part 'logs.dart';
 part 'preferences.dart';
 part 'transfers.dart';
 
@@ -146,7 +147,7 @@ class _SessionTabs {
     bool retry = false,
   }) {
     final existing = sessions[row.id];
-    if (existing != null && (!retry || existing.failure == null)) {
+    if (existing != null && ((!retry && !verify) || existing.failure == null)) {
       focused = existing;
       return null;
     }
@@ -245,6 +246,10 @@ bool _testSessionTabs() {
   assert(tabs.focused == other && tabs.sessions.length == 1);
   tabs.finish(other, null);
   assert(tabs.page == _Page.home && tabs.sessions.isEmpty);
+  final failed = tabs.open(row('a'), player, false)!;
+  tabs.finish(failed, 'crash');
+  final repair = tabs.open(row('a'), player, false, verify: true)!;
+  assert(repair.account == null && repair.preparing && tabs.focused == repair);
   return true;
 }
 
@@ -598,9 +603,13 @@ class _WorkspaceState extends State<Workspace> {
                 ),
               ],
             ),
-          if (session.running || session.failure != null)
+          if (session.progress?.stage == Stage.running)
             Expanded(
-              child: _Logs(key: ValueKey(row.id), id: row.id),
+              child: _Logs(
+                key: ValueKey((session, session.failure)),
+                id: row.id,
+                failed: session.failure != null,
+              ),
             ),
         ],
       ),

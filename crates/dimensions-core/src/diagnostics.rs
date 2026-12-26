@@ -1,15 +1,23 @@
-/// Only diagnose launch failures. A Realms 401 can occur during normal play.
-pub fn diagnose(log: &str) -> Option<&'static str> {
-    let has = |patterns: &[&str]| patterns.iter().any(|pattern| log.contains(pattern));
+// In diagnostic priority order, from specific causes to loader summaries.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Failure {
+    Disk,
+    Java,
+    Reservation,
+    Memory,
+    Graphics,
+    Mods,
+}
 
-    // Check specific causes before loader summaries such as "Incompatible mods".
+fn failure(log: &str) -> Option<Failure> {
+    let has = |patterns: &[&str]| patterns.iter().any(|pattern| log.contains(pattern));
     if has(&[
         "No space left on device",
         "There is not enough space on the disk",
         "Disk quota exceeded",
         "ENOSPC",
     ]) {
-        Some("Not enough disk space. Free up space on the game drive and try again.")
+        Some(Failure::Disk)
     } else if has(&[
         "UnsupportedClassVersionError",
         "Unsupported class file major version",
@@ -17,18 +25,18 @@ pub fn diagnose(log: &str) -> Option<&'static str> {
         "compiled by a more recent version of the Java Runtime",
         "(java), but only the wrong version is present",
     ]) {
-        Some("Incompatible Java version. Use the Java version required by Minecraft and its mods.")
+        Some(Failure::Java)
     } else if log.contains("Could not reserve enough space for object heap") {
-        Some("Java could not reserve memory. Lower the instance memory limit and close other apps.")
+        Some(Failure::Reservation)
     } else if has(&["OutOfMemoryError", "Out of memory!", "Java heap space"]) {
-        Some("Minecraft ran out of memory. Raise the instance memory limit or disable heavy mods.")
+        Some(Failure::Memory)
     } else if has(&[
         "GLFW error",
         "Failed to initialize GLFW",
         "Failed to find a suitable pixel format",
         "does not appear to support OpenGL",
     ]) {
-        Some("OpenGL startup failed. Update your graphics driver or use a compatible GPU.")
+        Some(Failure::Graphics)
     } else if has(&[
         "Incompatible mods",
         "Incompatible mod set",
@@ -37,10 +45,161 @@ pub fn diagnose(log: &str) -> Option<&'static str> {
         "Missing or unsupported mandatory dependencies",
         "DuplicateModsFoundException",
     ]) {
-        Some("Mod conflict. Install the required dependencies or remove incompatible mods.")
+        Some(Failure::Mods)
     } else {
         None
     }
+}
+
+/// Only diagnose launch failures. A Realms 401 can occur during normal play.
+pub fn diagnose(log: &str) -> Option<&'static str> {
+    Some(match failure(log)? {
+        Failure::Disk => "Not enough disk space. Free up space on the game drive and try again.",
+        Failure::Java => {
+            "Incompatible Java version. Use the Java version required by Minecraft and its mods."
+        }
+        Failure::Reservation => {
+            "Java could not reserve memory. Lower the instance memory limit and close other apps."
+        }
+        Failure::Memory => {
+            "Minecraft ran out of memory. Raise the instance memory limit or disable heavy mods."
+        }
+        Failure::Graphics => {
+            "OpenGL startup failed. Update your graphics driver or use a compatible GPU."
+        }
+        Failure::Mods => {
+            "Mod conflict. Install the required dependencies or remove incompatible mods."
+        }
+    })
+}
+
+/// Zero-based line of the most specific failure, even without canned advice.
+pub fn locate(log: &str) -> Option<usize> {
+    let mut best = None;
+    let mut requirement = None;
+    let mut cause = None;
+    let mut exception = None;
+    for (index, line) in log.lines().enumerate() {
+        let nested = line.contains("Caused by:");
+        if let Some(kind) = failure(line)
+            && best.is_none_or(|(previous, _)| kind < previous || (nested && kind == previous))
+        {
+            best = Some((kind, index));
+        }
+        if line.contains(" requires ") && (line.contains("Mod ") || line.contains("mod '")) {
+            requirement.get_or_insert(index);
+        }
+        if nested {
+            cause = Some(index);
+        } else if line.contains("Exception in thread ")
+            || line.contains("Exception:")
+            || line.ends_with("Exception")
+            || line.contains("Error:")
+        {
+            exception.get_or_insert(index);
+        }
+    }
+    match best {
+        Some((Failure::Mods, index)) => requirement.or(Some(index)),
+        Some((_, index)) => Some(index),
+        None => requirement.or(cause).or(exception),
+    }
+}
+
+fn contains_address(line: &str) -> bool {
+    use std::net::{Ipv4Addr, Ipv6Addr};
+
+    // Ports, Java's hostname/address notation and IPv6 zone IDs aren't part of the IP.
+    if line.contains('.')
+        && line
+            .split(|c: char| !c.is_ascii_digit() && c != '.')
+            .any(|s| s.len() >= 7 && s.trim_matches('.').parse::<Ipv4Addr>().is_ok())
+    {
+        return true;
+    }
+    line.contains(':')
+        && line
+            .split(|c: char| !c.is_ascii_hexdigit() && c != ':')
+            .any(|s| {
+                s.contains(':')
+                    && (s.parse::<Ipv6Addr>().is_ok()
+                        || s.trim_matches(':').parse::<Ipv6Addr>().is_ok())
+            })
+}
+
+fn contains_private_data(lower: &str) -> bool {
+    if [
+        "token",
+        "authorization",
+        "bearer",
+        "xbl3.0",
+        "eyj",
+        "session id",
+        "sessionid",
+        "session_id",
+        "--session",
+        "--user",
+        "--uuid",
+        "--xuid",
+        "--clientid",
+        "--client-id",
+        "--client_id",
+        "--proxyuser",
+        "--profileproperties",
+        "--account",
+        "--email",
+        "password",
+        "username",
+        "setting user:",
+        "-duser.name=",
+        "/users/",
+        "/home/",
+        "/root/",
+        r"\users\",
+        r"\documents and settings\",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+    {
+        return true;
+    }
+
+    // Accept both dashed UUIDs and the compact profile IDs used by Minecraft.
+    let mut hex = 0;
+    for byte in lower.bytes() {
+        if byte.is_ascii_hexdigit() {
+            hex += 1;
+            if hex == 32 {
+                return true;
+            }
+        } else if byte != b'-' {
+            hex = 0;
+        }
+    }
+    lower
+        .match_indices('@')
+        .any(|(i, _)| i > 0 && !lower[..i].ends_with(char::is_whitespace))
+        || contains_address(lower)
+}
+
+/// Mask whole records: quoted arguments, paths and credentials can span multiple
+/// words. Keep the exact line endings so locations still refer to the original log.
+pub fn redact(log: &str) -> String {
+    let mut report = String::with_capacity(log.len());
+    let mut lower = String::new();
+    for record in log.split_inclusive('\n') {
+        let line = record.trim_end_matches(['\r', '\n']);
+        lower.clear();
+        lower.push_str(line);
+        lower.make_ascii_lowercase();
+        if contains_private_data(&lower) {
+            report.push_str("[redacted]");
+            report.push_str(&record[line.len()..]);
+        } else {
+            report.push_str(record);
+        }
+    }
+    report
 }
 
 #[cfg(test)]
@@ -58,9 +217,91 @@ mod tests {
     fn distinguishes_java_requirements_from_mod_dependencies() {
         let mods = "Incompatible mods found!\nMod 'Example' requires version 2 of 'Library'";
         assert!(diagnose(mods).unwrap().starts_with("Mod conflict"));
+        assert_eq!(locate(mods), Some(1));
         let java = "Incompatible mods found!\nMod 'Example' requires version 21 or later of \
                     'OpenJDK' (java), but only the wrong version is present: 17!";
         assert!(diagnose(java).unwrap().starts_with("Incompatible Java"));
+        assert_eq!(locate(java), Some(1));
+    }
+
+    #[test]
+    fn locates_the_diagnosed_failure_before_secondary_errors() {
+        let log = "Incompatible mods found!\r\n\r\nMod 'A' requires 'B'\r\n\
+                   Caused by: java.lang.OutOfMemoryError\r\n\
+                   Caused by: java.io.IOException: No space left on device\r\n\
+                   UnsupportedClassVersionError";
+        assert!(diagnose(log).unwrap().starts_with("Not enough disk space"));
+        assert_eq!(locate(log), Some(4));
+        assert_eq!(locate("GLFW error\nIncompatible mods"), Some(0));
+        assert_eq!(locate("Realms service error (401)\n[INFO] LWJGL"), None);
+        assert_eq!(locate(""), None);
+    }
+
+    #[test]
+    fn locates_underlying_exceptions_even_without_advice() {
+        let log = "Exception in thread \"main\" java.lang.RuntimeException\n\
+                   Caused by: java.lang.IllegalStateException\n\
+                   Caused by: example.BadConfigException: missing file\n\
+                   \tat example.Main.run(Main.java:42)";
+        assert_eq!(diagnose(log), None);
+        assert_eq!(locate(log), Some(2));
+        let repeated = "OutOfMemoryError\nCaused by: java.lang.OutOfMemoryError: Java heap space";
+        assert_eq!(locate(repeated), Some(1));
+        assert_eq!(locate("Starting\njava.lang.NullPointerException"), Some(1));
+    }
+
+    #[test]
+    fn report_masks_credentials_and_account_arguments() {
+        for record in [
+            "AccessToken: secret",
+            r#"{"refresh_token":"secret"}"#,
+            "Authorization: Basic secret",
+            "bEaReR secret",
+            "XBL3.0 x=123;secret",
+            "eyJhbGciOiJSUzI1NiJ9.payload.signature",
+            "Session ID is secret",
+            "Setting user: Player",
+            "--username=Player",
+            "[--uuid, player-id]",
+            "--xuid 12345",
+            "--clientId=12345",
+            r#"--userProperties "private data""#,
+        ] {
+            assert_eq!(redact(record), "[redacted]", "{record}");
+        }
+    }
+
+    #[test]
+    fn report_masks_identifiers_paths_and_addresses() {
+        for record in [
+            "file:/Users/Jane Doe/Library/game",
+            "/home/山田/.minecraft",
+            r"C:\Users\Jane Doe\AppData\Roaming",
+            "D:/USERS/Jane/game",
+            "<jane+test@example.org>",
+            "id=12345678-9abc-def0-1234-56789ABCDEF0",
+            "profile: 123456789abcdef0123456789abcdef0",
+            "Connected to example.org/192.0.2.1:25565",
+            "Connecting to [2001:db8::1]:25565",
+            "ip:2001:db8::1234",
+            "remote /fe80::1234%en0",
+        ] {
+            assert_eq!(redact(record), "[redacted]", "{record}");
+        }
+    }
+
+    #[test]
+    fn report_preserves_line_numbers_endings_and_safe_text() {
+        let log =
+            "[12:34:56] Minecraft 1.21.4\r\n--username Alice\r\n\nGLFW error\nsecret@example.org";
+        let report = redact(log);
+        assert_eq!(
+            report,
+            "[12:34:56] Minecraft 1.21.4\r\n[redacted]\r\n\nGLFW error\n[redacted]"
+        );
+        assert_eq!(locate(&report), Some(3));
+        assert_eq!(redact("--username Alice\n"), "[redacted]\n");
+        assert_eq!(redact(""), "");
     }
 
     #[test]

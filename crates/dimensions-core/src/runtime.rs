@@ -8,7 +8,7 @@ use std::{
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Command, ExitStatus, Stdio},
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -172,6 +172,18 @@ fn graphics(game: &Path, virtualized: bool) -> io::Result<()> {
     Ok(())
 }
 
+fn game_process(program: &Path, game: &Path, temp: &Path) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.current_dir(game)
+        .env("HOME", game)
+        .env("TMPDIR", temp)
+        .env_remove("JAVA_TOOL_OPTIONS")
+        .env_remove("_JAVA_OPTIONS")
+        .env_remove("JDK_JAVA_OPTIONS")
+        .stdin(Stdio::piped());
+    cmd
+}
+
 fn command(
     install: Installation,
     row: &Instance,
@@ -183,13 +195,7 @@ fn command(
     if !(1024..=32768).contains(&row.memory_mb) {
         return Err("Invalid memory limit".into());
     }
-    let mut cmd = Command::new(install.java);
-    cmd.current_dir(game)
-        .env("HOME", game)
-        .env("TMPDIR", temp)
-        .env_remove("JAVA_TOOL_OPTIONS")
-        .env_remove("_JAVA_OPTIONS")
-        .env_remove("JDK_JAVA_OPTIONS");
+    let mut cmd = game_process(&install.java, game, temp);
     if cfg!(target_os = "macos") {
         cmd.arg("-XstartOnFirstThread");
     }
@@ -250,57 +256,93 @@ fn command(
             "960",
             "--height",
             "540",
-        ])
-        .stdin(Stdio::piped());
+        ]);
     Ok(cmd)
 }
 
-fn startup_evidence(path: &Path) -> Result<bool, String> {
-    let mut file = File::open(path).map_err(message)?;
+fn check_exit(game: &Path, status: ExitStatus) -> Result<bool, String> {
+    let mut file = File::open(game.join("launcher.log")).map_err(message)?;
     let mut bytes = Vec::new();
     Read::by_ref(&mut file)
         .take(4 * 1024 * 1024)
         .read_to_end(&mut bytes)
         .map_err(message)?;
     let log = String::from_utf8_lossy(&bytes);
+    if status.success()
+        && log.lines().any(|line| {
+            line.contains("[Render thread/INFO]: Created: ")
+                && line.contains("minecraft:textures/atlas/gui.png-atlas")
+        })
+    {
+        return Ok(true);
+    }
     if log.contains("GLFW error 65545: NSGL: Failed to find a suitable pixel format") {
         return Err("Minecraft could not create an accelerated OpenGL window. Try a Mac with hardware OpenGL support.".into());
     }
-    Ok(log.lines().any(|line| {
-        line.contains("[Render thread/INFO]: Created: ")
-            && line.contains("minecraft:textures/atlas/gui.png-atlas")
-    }))
+    if !status.success() {
+        if let Ok(tail) = read_tail(game)
+            && let Some(reason) = crate::diagnostics::diagnose(&tail)
+        {
+            return Err(reason.into());
+        }
+        return Err(format!(
+            "Minecraft exited with {status}. Check the session log."
+        ));
+    }
+
+    // Minecraft can catch a startup failure and return normally. Missing UI evidence
+    // alone isn't a failure: the player may have closed the window during startup.
+    if let Some(reason) = crate::diagnostics::diagnose(&log) {
+        return Err(reason.into());
+    }
+    if [
+        "---- Minecraft Crash Report ----",
+        "#@!@# Game crashed!",
+        "Exception in thread \"main\"",
+        "Uncaught exception in thread \"main\"",
+        "Encountered an unexpected exception",
+        "Failed to start Minecraft",
+        "Failed to create window",
+        "Failed to initialize graphics",
+    ]
+    .iter()
+    .any(|marker| log.contains(marker))
+    {
+        return Err("Minecraft failed to start. Check the session log.".into());
+    }
+    Ok(false)
 }
 
-pub fn log_tail(game: &Path) -> Result<String, String> {
+fn read_tail(game: &Path) -> Result<String, String> {
     let path = game.join("launcher.log");
     if !path.symlink_metadata().map_err(message)?.is_file() {
         return Err("Invalid log file".into());
     }
     let mut f = File::open(path).map_err(message)?;
-    f.seek(SeekFrom::Start(
-        f.metadata().map_err(message)?.len().saturating_sub(65536),
-    ))
-    .map_err(message)?;
+    let start = f.metadata().map_err(message)?.len().saturating_sub(65537);
+    f.seek(SeekFrom::Start(start)).map_err(message)?;
     let mut bytes = Vec::new();
-    f.take(65536).read_to_end(&mut bytes).map_err(message)?;
-    Ok(String::from_utf8_lossy(&bytes)
-        .lines()
-        .filter(|line| {
-            let lower = line.to_ascii_lowercase();
-            ![
-                "token",
-                "bearer ",
-                "authorization",
-                "xbl3.0",
-                "session id",
-                "eyj",
-            ]
+    f.take(65537).read_to_end(&mut bytes).map_err(message)?;
+    // Never expose a partial first record: its credential label may be outside the tail.
+    let offset = if start == 0 && bytes.len() <= 65536 {
+        0
+    } else {
+        bytes
             .iter()
-            .any(|s| lower.contains(s))
-        })
-        .collect::<Vec<_>>()
-        .join("\n"))
+            .position(|b| *b == b'\n')
+            .map_or(bytes.len(), |i| i + 1)
+    };
+    Ok(String::from_utf8_lossy(&bytes[offset..]).into_owned())
+}
+
+pub fn log_report(game: &Path) -> Result<(String, Option<usize>, Option<&'static str>), String> {
+    use crate::diagnostics::{diagnose, locate, redact};
+    let log = read_tail(game)?;
+    Ok((
+        redact(log.trim_end_matches(['\r', '\n'])),
+        locate(&log),
+        diagnose(&log),
+    ))
 }
 
 /// None verifies the installation only. A game always requires an explicitly selected account.
@@ -360,18 +402,7 @@ pub fn run(
     drop(preparation);
     report(Phase::Running(child.id()), 0, 0, 0, 0);
     let status = child.wait().map_err(message)?;
-    let reached_ui = startup_evidence(&log_path)?;
-    if !status.success() {
-        if let Ok(log) = log_tail(&game)
-            && let Some(reason) = crate::diagnostics::diagnose(&log)
-        {
-            return Err(reason.into());
-        }
-        return Err(format!(
-            "Minecraft exited with {status}. Check the session log."
-        ));
-    }
-    if reached_ui {
+    if check_exit(&game, status)? {
         library::played(&root.join("instances"), id)?;
     }
     Ok(())
@@ -380,26 +411,68 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn create_instance(root: &Path) -> String {
+        library::create(&root.join("instances"), "Game".into(), "26.3".into(), false)
+            .unwrap()
+            .id
+    }
+
     #[test]
     fn separate_instances_can_run_but_not_twice() {
         let root = tempfile::tempdir().unwrap();
-        let create = || {
-            library::create(
-                &root.path().join("instances"),
-                "Game".into(),
-                "26.3".into(),
-                false,
-            )
-            .unwrap()
-            .id
-        };
-        let first = create();
-        let second = create();
+        let first = create_instance(root.path());
+        let second = create_instance(root.path());
         let guard = instance_lock(root.path(), &first).unwrap();
         assert!(instance_lock(root.path(), &first).is_err());
         assert!(instance_lock(root.path(), &second).is_ok());
         drop(guard);
         assert!(instance_lock(root.path(), &first).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn concurrent_children_have_private_game_directories_and_locks() {
+        let root = tempfile::tempdir().unwrap();
+        let start = || {
+            let id = create_instance(root.path());
+            let lock = instance_lock(root.path(), &id).unwrap();
+            let game = game_dir(root.path(), &id).unwrap();
+            let temp = directory(&game, "tmp").unwrap();
+            // Signal readiness only after writing in the child's cwd, then block until
+            // Child::wait closes its stdin. No timing assumptions about either process.
+            let mut child = game_process(Path::new("/bin/sh"), &game, &temp)
+                .args([
+                    "-ec",
+                    r#"
+                    test "$HOME" -ef .
+                    test "$TMPDIR" -ef tmp
+                    echo $$ > child.pid
+                    printf .
+                    read -r line || :
+                    "#,
+                ])
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdout.take().unwrap().read_exact(&mut [0]).unwrap();
+            (id, lock, game, child)
+        };
+        let (first, first_lock, a, mut one) = start();
+        let (second, _second_lock, b, mut two) = start();
+        assert_ne!(one.id(), two.id());
+        for (id, game, child) in [(&first, a, &mut one), (&second, b, &mut two)] {
+            assert!(child.try_wait().unwrap().is_none());
+            assert!(instance_lock(root.path(), id).is_err());
+            let pid = fs::read_to_string(game.join("child.pid")).unwrap();
+            assert_eq!(pid.trim(), child.id().to_string());
+        }
+        assert!(one.wait().unwrap().success());
+        drop(first_lock);
+        assert!(instance_lock(root.path(), &first).is_ok());
+        assert!(two.try_wait().unwrap().is_none());
+        assert!(instance_lock(root.path(), &second).is_err());
+        assert!(two.wait().unwrap().success());
     }
 
     #[test]
@@ -455,6 +528,52 @@ mod tests {
         }
     }
     #[test]
+    fn report_omits_partial_credentials_and_locates_before_redaction() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(
+            tmp.path().join("launcher.log"),
+            format!(
+                "Authorization: {}secret\nstart\nCaused by: OutOfMemoryError /Users/Player/data\n",
+                "x".repeat(65536)
+            ),
+        )
+        .unwrap();
+        let (text, line, reason) = log_report(tmp.path()).unwrap();
+        assert_eq!(text, "start\n[redacted]");
+        assert_eq!(line, Some(1));
+        assert!(reason.unwrap().contains("memory"));
+    }
+
+    #[test]
+    fn zero_exit_reports_startup_failures_but_not_quit_or_realms() {
+        let game = tempfile::tempdir().unwrap();
+        let exit = |log: &str| {
+            fs::write(game.path().join("launcher.log"), log).unwrap();
+            check_exit(game.path(), ExitStatus::default())
+        };
+        for (failure, advice) in [
+            ("Incompatible mods found!", "Mod conflict"),
+            ("java.lang.OutOfMemoryError: Java heap space", "memory"),
+            ("Failed to initialize GLFW", "OpenGL"),
+            ("---- Minecraft Crash Report ----", "failed to start"),
+            ("Exception in thread \"main\"", "failed to start"),
+        ] {
+            let log = format!("Realms service error (401)\n{failure}");
+            assert!(exit(&log).unwrap_err().contains(advice), "{failure}");
+        }
+        assert!(!exit("").unwrap());
+        assert!(!exit("[Render thread/INFO]: Stopping!").unwrap());
+        assert!(!exit("[IO-Worker-1/ERROR]: Realms service error (401)").unwrap());
+        let normal_quit = concat!(
+            "[Render thread/INFO]: Created: 1024x1024x0 minecraft:textures/atlas/gui.png-atlas\n",
+            "[Render thread/WARN]: GLFW error 65539: Invalid key\n",
+            "[IO-Worker-1/ERROR]: Realms service error (401)\n",
+            "[Render thread/INFO]: Stopping!"
+        );
+        assert!(exit(normal_quit).unwrap());
+    }
+
+    #[test]
     fn startup_and_log_filtering() {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("launcher.log");
@@ -463,13 +582,8 @@ mod tests {
             "AccessToken: secret\nGLFW error 65545: NSGL: Failed to find a suitable pixel format",
         )
         .unwrap();
-        assert!(startup_evidence(&file).is_err());
-        assert!(!log_tail(tmp.path()).unwrap().contains("secret"));
-        fs::write(
-            &file,
-            "[Render thread/INFO]: Created: 1024x1024x0 minecraft:textures/atlas/gui.png-atlas",
-        )
-        .unwrap();
-        assert!(startup_evidence(&file).unwrap());
+        let error = check_exit(tmp.path(), ExitStatus::default()).unwrap_err();
+        assert!(error.contains("accelerated OpenGL"));
+        assert!(!log_report(tmp.path()).unwrap().0.contains("secret"));
     }
 }

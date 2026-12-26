@@ -1,3 +1,3 @@
 [workspace]
-members = ["crates/dimensions-core"]
+members = ["crates/dimensions-core", "app/rust"]
 resolver = "3"

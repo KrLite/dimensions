@@ -1,5 +1,7 @@
 //! Home launch selection. History is supplied newest first.
 
+pub mod library;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target<'a> {
     Instance(&'a str),

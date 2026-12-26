@@ -439,12 +439,29 @@ fn game(preview: bool, id: &str) -> Result<PathBuf, String> {
     runtime::instance(&root, id)?;
     runtime::game_dir(&root, id)
 }
-pub fn session_log(preview: bool, id: String) -> Result<String, String> {
+pub struct SessionReport {
+    pub text: String,
+    pub culprit: i32,
+    pub advice: String,
+}
+
+pub fn session_log(preview: bool, id: String) -> Result<SessionReport, String> {
+    let _stable = storage(&data(preview)?, false)?;
     let folder = game(preview, &id)?;
-    if !folder.join("launcher.log").exists() {
-        return Ok(String::new());
-    }
-    runtime::log_tail(&folder)
+    let (text, line, advice) = if folder
+        .join("launcher.log")
+        .try_exists()
+        .map_err(|e| e.to_string())?
+    {
+        runtime::log_report(&folder)?
+    } else {
+        (String::new(), None, None)
+    };
+    Ok(SessionReport {
+        culprit: line.map_or(-1, |line| line as i32),
+        advice: advice.unwrap_or_default().to_owned(),
+        text,
+    })
 }
 pub fn open_folder(preview: bool, id: String, screenshots: bool) -> Result<(), String> {
     let mut folder = game(preview, &id)?;
@@ -511,7 +528,12 @@ pub struct Project {
     pub title: String,
     pub description: String,
 }
+pub struct RequiredMod {
+    pub parent: String,
+    pub child: String,
+}
 pub struct ModPlan {
+    pub edges: Vec<RequiredMod>,
     pub files: Vec<String>,
     pub digest: String,
 }
@@ -529,6 +551,11 @@ pub fn plan_mod(id: String, preview: bool, project: String) -> Result<ModPlan, S
     let (folder, mc) = fabric_game(preview, &id)?;
     let plan = modrinth::plan(&folder, &project, &mc)?;
     Ok(ModPlan {
+        edges: plan
+            .edges
+            .into_iter()
+            .map(|(parent, child)| RequiredMod { parent, child })
+            .collect(),
         files: plan.files,
         digest: plan.digest,
     })

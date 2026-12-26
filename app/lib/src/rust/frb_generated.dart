@@ -190,7 +190,7 @@ abstract class RustLibApi extends BaseApi {
     required String query,
   });
 
-  Future<String> crateApiSessionLog({
+  Future<SessionReport> crateApiSessionLog({
     required bool preview,
     required String id,
   });
@@ -1020,7 +1020,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
-  Future<String> crateApiSessionLog({
+  Future<SessionReport> crateApiSessionLog({
     required bool preview,
     required String id,
   }) {
@@ -1038,7 +1038,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
         },
         codec: SseCodec(
-          decodeSuccessData: sse_decode_String,
+          decodeSuccessData: sse_decode_session_report,
           decodeErrorData: sse_decode_String,
         ),
         constMeta: kCrateApiSessionLogConstMeta,
@@ -1431,6 +1431,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<RequiredMod> dco_decode_list_required_mod(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_required_mod).toList();
+  }
+
+  @protected
   MigrationReview dco_decode_migration_review(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -1451,11 +1457,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ModPlan dco_decode_mod_plan(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
     return ModPlan(
-      files: dco_decode_list_String(arr[0]),
-      digest: dco_decode_String(arr[1]),
+      edges: dco_decode_list_required_mod(arr[0]),
+      files: dco_decode_list_String(arr[1]),
+      digest: dco_decode_String(arr[2]),
     );
   }
 
@@ -1540,6 +1547,31 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       id: dco_decode_String(arr[0]),
       title: dco_decode_String(arr[1]),
       description: dco_decode_String(arr[2]),
+    );
+  }
+
+  @protected
+  RequiredMod dco_decode_required_mod(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return RequiredMod(
+      parent: dco_decode_String(arr[0]),
+      child: dco_decode_String(arr[1]),
+    );
+  }
+
+  @protected
+  SessionReport dco_decode_session_report(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return SessionReport(
+      text: dco_decode_String(arr[0]),
+      culprit: dco_decode_i_32(arr[1]),
+      advice: dco_decode_String(arr[2]),
     );
   }
 
@@ -1756,6 +1788,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<RequiredMod> sse_decode_list_required_mod(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <RequiredMod>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_required_mod(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   MigrationReview sse_decode_migration_review(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_fingerprint = sse_decode_String(deserializer);
@@ -1779,9 +1823,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   ModPlan sse_decode_mod_plan(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_edges = sse_decode_list_required_mod(deserializer);
     var var_files = sse_decode_list_String(deserializer);
     var var_digest = sse_decode_String(deserializer);
-    return ModPlan(files: var_files, digest: var_digest);
+    return ModPlan(edges: var_edges, files: var_files, digest: var_digest);
   }
 
   @protected
@@ -1871,6 +1916,27 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_title = sse_decode_String(deserializer);
     var var_description = sse_decode_String(deserializer);
     return Project(id: var_id, title: var_title, description: var_description);
+  }
+
+  @protected
+  RequiredMod sse_decode_required_mod(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_parent = sse_decode_String(deserializer);
+    var var_child = sse_decode_String(deserializer);
+    return RequiredMod(parent: var_parent, child: var_child);
+  }
+
+  @protected
+  SessionReport sse_decode_session_report(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_text = sse_decode_String(deserializer);
+    var var_culprit = sse_decode_i_32(deserializer);
+    var var_advice = sse_decode_String(deserializer);
+    return SessionReport(
+      text: var_text,
+      culprit: var_culprit,
+      advice: var_advice,
+    );
   }
 
   @protected
@@ -2072,6 +2138,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_required_mod(
+    List<RequiredMod> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_required_mod(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_migration_review(
     MigrationReview self,
     SseSerializer serializer,
@@ -2089,6 +2167,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_mod_plan(ModPlan self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_required_mod(self.edges, serializer);
     sse_encode_list_String(self.files, serializer);
     sse_encode_String(self.digest, serializer);
   }
@@ -2161,6 +2240,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.id, serializer);
     sse_encode_String(self.title, serializer);
     sse_encode_String(self.description, serializer);
+  }
+
+  @protected
+  void sse_encode_required_mod(RequiredMod self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.parent, serializer);
+    sse_encode_String(self.child, serializer);
+  }
+
+  @protected
+  void sse_encode_session_report(SessionReport self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.text, serializer);
+    sse_encode_i_32(self.culprit, serializer);
+    sse_encode_String(self.advice, serializer);
   }
 
   @protected

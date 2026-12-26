@@ -141,7 +141,7 @@ Stream<Progress> launch({
   mirror: mirror,
 );
 
-Future<String> sessionLog({required bool preview, required String id}) =>
+Future<SessionReport> sessionLog({required bool preview, required String id}) =>
     RustLib.instance.api.crateApiSessionLog(preview: preview, id: id);
 
 Future<void> openFolder({
@@ -396,19 +396,25 @@ class MigrationReview {
 }
 
 class ModPlan {
+  final List<RequiredMod> edges;
   final List<String> files;
   final String digest;
 
-  const ModPlan({required this.files, required this.digest});
+  const ModPlan({
+    required this.edges,
+    required this.files,
+    required this.digest,
+  });
 
   @override
-  int get hashCode => files.hashCode ^ digest.hashCode;
+  int get hashCode => edges.hashCode ^ files.hashCode ^ digest.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is ModPlan &&
           runtimeType == other.runtimeType &&
+          edges == other.edges &&
           files == other.files &&
           digest == other.digest;
 }
@@ -557,6 +563,48 @@ class Project {
           id == other.id &&
           title == other.title &&
           description == other.description;
+}
+
+class RequiredMod {
+  final String parent;
+  final String child;
+
+  const RequiredMod({required this.parent, required this.child});
+
+  @override
+  int get hashCode => parent.hashCode ^ child.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RequiredMod &&
+          runtimeType == other.runtimeType &&
+          parent == other.parent &&
+          child == other.child;
+}
+
+class SessionReport {
+  final String text;
+  final int culprit;
+  final String advice;
+
+  const SessionReport({
+    required this.text,
+    required this.culprit,
+    required this.advice,
+  });
+
+  @override
+  int get hashCode => text.hashCode ^ culprit.hashCode ^ advice.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SessionReport &&
+          runtimeType == other.runtimeType &&
+          text == other.text &&
+          culprit == other.culprit &&
+          advice == other.advice;
 }
 
 enum Stage { metadata, java, libraries, assets, authorizing, starting, running }

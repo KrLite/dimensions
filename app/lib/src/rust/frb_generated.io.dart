@@ -76,6 +76,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Project> dco_decode_list_project(dynamic raw);
 
   @protected
+  List<RequiredMod> dco_decode_list_required_mod(dynamic raw);
+
+  @protected
   MigrationReview dco_decode_migration_review(dynamic raw);
 
   @protected
@@ -101,6 +104,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Project dco_decode_project(dynamic raw);
+
+  @protected
+  RequiredMod dco_decode_required_mod(dynamic raw);
+
+  @protected
+  SessionReport dco_decode_session_report(dynamic raw);
 
   @protected
   Stage dco_decode_stage(dynamic raw);
@@ -173,6 +182,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Project> sse_decode_list_project(SseDeserializer deserializer);
 
   @protected
+  List<RequiredMod> sse_decode_list_required_mod(SseDeserializer deserializer);
+
+  @protected
   MigrationReview sse_decode_migration_review(SseDeserializer deserializer);
 
   @protected
@@ -198,6 +210,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Project sse_decode_project(SseDeserializer deserializer);
+
+  @protected
+  RequiredMod sse_decode_required_mod(SseDeserializer deserializer);
+
+  @protected
+  SessionReport sse_decode_session_report(SseDeserializer deserializer);
 
   @protected
   Stage sse_decode_stage(SseDeserializer deserializer);
@@ -281,6 +299,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_project(List<Project> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_required_mod(
+    List<RequiredMod> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_migration_review(
     MigrationReview self,
     SseSerializer serializer,
@@ -312,6 +336,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_project(Project self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_required_mod(RequiredMod self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_session_report(SessionReport self, SseSerializer serializer);
 
   @protected
   void sse_encode_stage(Stage self, SseSerializer serializer);

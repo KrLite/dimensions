@@ -9,6 +9,7 @@ typedef _Guard = Future<void> Function(Future<void> Function());
 
 class _Library extends StatefulWidget {
   const _Library({
+    super.key,
     required this.rows,
     required this.modRevision,
     required this.onRepaired,
@@ -28,7 +29,7 @@ class _Library extends StatefulWidget {
   final bool locked;
   final ValueChanged<Instance> onSelect, onHome;
   final Future<void> Function([String?]) onChange;
-  final void Function(Instance, {bool verify}) onPlay;
+  final void Function(Instance, {bool verify, bool demo}) onPlay;
   final void Function({bool pack}) onAdd;
   final _Guard guard;
   @override
@@ -329,11 +330,40 @@ class _LibraryState extends State<_Library> {
     );
   }
 
+  void showDetail() {
+    setState(() {
+      archived = false;
+      selection = null;
+      compactDetail = true;
+    });
+  }
+
+  Widget transition(Instance row, bool compact, {bool narrow = false}) {
+    final child = KeyedSubtree(
+      key: ValueKey(row.id),
+      child: detail(row, compact, narrow: narrow),
+    );
+    if (context.disableAnimations) return child;
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 160),
+      layoutBuilder: (current, previous) => Stack(
+        fit: StackFit.expand,
+        children: [
+          for (final old in previous)
+            ExcludeFocus(child: IgnorePointer(child: old)),
+          ?current,
+        ],
+      ),
+      child: child,
+    );
+  }
+
   Widget detail(Instance row, bool compact, {bool narrow = false}) {
     final actions = [
       TextButton(
-        onPressed: () => widget.onHome(row),
-        child: Text(tr('Show on Home', '在首页显示')),
+        key: ValueKey(('demo', widget.locked)),
+        onPressed: widget.locked ? null : () => widget.onPlay(row, demo: true),
+        child: Text(tr('Play Demo', '试玩')),
       ),
       FilledButton(
         key: ValueKey(widget.locked),
@@ -351,6 +381,29 @@ class _LibraryState extends State<_Library> {
               TextButton(
                 onPressed: () => setState(() => compactDetail = false),
                 child: Text(tr('Back', '返回')),
+              ),
+            if (!narrow)
+              Semantics(
+                button: true,
+                child: Tooltip(
+                  message: tr('Show on Home', '在首页显示'),
+                  child: PressRegion(
+                    onTap: () => widget.onHome(row),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(7),
+                      child: SizedBox(
+                        width: 56,
+                        height: 42,
+                        child: InstanceArt(row: row),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            if (narrow)
+              TextButton(
+                onPressed: () => widget.onHome(row),
+                child: Text(tr('Home', '首页')),
               ),
             Expanded(
               child: Column(
@@ -429,7 +482,7 @@ class _LibraryState extends State<_Library> {
     final row = widget.current;
     if (size.maxWidth < 720) {
       return compactDetail && row != null && !archived && selection == null
-          ? detail(row, true, narrow: size.maxWidth < 420)
+          ? transition(row, true, narrow: size.maxWidth < 420)
           : sidebar();
     }
     return Row(
@@ -443,7 +496,7 @@ class _LibraryState extends State<_Library> {
                   excluding: selection != null,
                   child: Offstage(
                     offstage: selection != null,
-                    child: detail(row, false),
+                    child: transition(row, false),
                   ),
                 ),
         ),

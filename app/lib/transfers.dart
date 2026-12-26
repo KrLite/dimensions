@@ -129,7 +129,8 @@ extension _SessionControls on _WorkspaceState {
                                   ? null
                                   : () => play(
                                       session.row,
-                                      verify: session.account == null,
+                                      verify: session.verify,
+                                      demo: session.demo,
                                       retry: true,
                                     ),
                               child: Text(tr('Retry', '重试')),

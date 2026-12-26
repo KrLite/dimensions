@@ -71,7 +71,9 @@ enum _Page implements _Destination { home, library, downloads, settings }
 enum _Stop { pause, cancel }
 
 class _Session implements _Destination {
-  _Session(this.row, this.title, this.account, this.mirror);
+  _Session(this.row, this.title, this.account, this.mirror, this.demo);
+  final bool demo;
+  bool get verify => !demo && account == null;
 
   final Instance row;
   final String title;
@@ -144,6 +146,7 @@ class _SessionTabs {
     Profile? account,
     bool mirror, {
     bool verify = false,
+    bool demo = false,
     bool retry = false,
   }) {
     final existing = sessions[row.id];
@@ -151,7 +154,7 @@ class _SessionTabs {
       focused = existing;
       return null;
     }
-    if (!verify && account == null) {
+    if (!verify && !demo && account == null) {
       select(_Page.settings);
       return null;
     }
@@ -161,7 +164,13 @@ class _SessionTabs {
     while (sessions.values.any((s) => s != existing && s.title == title)) {
       title = '${++number} · ${row.name}';
     }
-    final session = _Session(row, title, verify ? null : account, mirror);
+    final session = _Session(
+      row,
+      title,
+      verify || demo ? null : account,
+      mirror,
+      demo,
+    );
     sessions[row.id] = session;
     focused = session;
     return session;
@@ -250,6 +259,9 @@ bool _testSessionTabs() {
   tabs.finish(failed, 'crash');
   final repair = tabs.open(row('a'), player, false, verify: true)!;
   assert(repair.account == null && repair.preparing && tabs.focused == repair);
+  tabs.finish(repair, null);
+  final trial = tabs.open(row('b'), player, false, demo: true)!;
+  assert(!trial.verify && trial.demo && trial.account == null);
   return true;
 }
 
@@ -265,6 +277,7 @@ class _WorkspaceState extends State<Workspace> {
   final tabs = _SessionTabs();
   final completed = <String>[];
   final modRevision = <String, int>{};
+  final libraryKey = GlobalKey<_LibraryState>();
   void repaired(String id) =>
       setState(() => modRevision[id] = (modRevision[id] ?? 0) + 1);
   final tabScroll = ScrollController();
@@ -413,13 +426,18 @@ class _WorkspaceState extends State<Workspace> {
     }
   });
 
-  void play(Instance row, {bool verify = false, bool retry = false}) {
+  void play(
+    Instance row, {
+    bool verify = false,
+    bool demo = false,
+    bool retry = false,
+  }) {
     final existing = tabs.sessions[row.id];
     if (existing != null && existing.running) {
       go(existing);
       return;
     }
-    if (retry && !verify && existing?.account?.id != user?.id) {
+    if (retry && !verify && !demo && existing?.account?.id != user?.id) {
       setState(
         () => error = tr(
           'Switch back to the original account to retry.',
@@ -433,6 +451,7 @@ class _WorkspaceState extends State<Workspace> {
       user,
       retry && existing != null ? existing.mirror : mirror,
       verify: verify,
+      demo: demo,
       retry: retry,
     );
     setState(() => error = note = null);
@@ -448,6 +467,7 @@ class _WorkspaceState extends State<Workspace> {
         id: row.id,
         preview: _preview,
         account: session.account?.id,
+        demo: session.demo,
         mirror: session.mirror,
       )) {
         if (!mounted) return;
@@ -460,9 +480,7 @@ class _WorkspaceState extends State<Workspace> {
     if (session.stopRequest case final request?) await request;
     if (!mounted) return;
     setState(() {
-      if (session.account == null &&
-          failure == null &&
-          session.stopping == null) {
+      if (session.verify && failure == null && session.stopping == null) {
         note = tr('${row.name} verified', '${row.name} 已验证');
         completed.insert(0, row.name);
         if (completed.length > 20) completed.removeLast();
@@ -492,6 +510,15 @@ class _WorkspaceState extends State<Workspace> {
   }
 
   void resume(_Session session) {
+    if (session.account != null && session.account!.id != user?.id) {
+      setState(
+        () => error = tr(
+          'Switch back to the original account to resume.',
+          '请切换回原账户再继续。',
+        ),
+      );
+      return;
+    }
     if (!tabs.resume(session)) return;
     setState(() => error = note = null);
     run(session);
@@ -513,20 +540,62 @@ class _WorkspaceState extends State<Workspace> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 14,
         children: [
-          Text(
-            session.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
-          ),
-          Semantics(
-            liveRegion: true,
-            child: Text(
-              [
-                ?session.account?.name,
-                _description(row),
-                session.stageText,
-              ].join(' · '),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: Stack(
+              alignment: Alignment.bottomLeft,
+              children: [
+                Positioned.fill(child: InstanceArt(row: row)),
+                Positioned.fill(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Color(0x10061120), Color(0xdd061120)],
+                      ),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    20,
+                    session.failure == null ? 36 : 12,
+                    20,
+                    14,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 4,
+                    children: [
+                      Text(
+                        session.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Color(0xffffffff),
+                          fontSize: 24,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          [
+                            if (session.demo) tr('Demo', '试玩'),
+                            ?session.account?.name,
+                            _description(row),
+                            session.stageText,
+                          ].join(' · '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: Color(0xffeeeeff)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ),
           if (session.preparing || session.paused) ...[
@@ -580,7 +649,8 @@ class _WorkspaceState extends State<Workspace> {
                       ? null
                       : () => play(
                           row,
-                          verify: session.account == null,
+                          verify: session.verify,
+                          demo: session.demo,
                           retry: true,
                         ),
                   child: Text(tr('Retry', '重试')),
@@ -778,7 +848,10 @@ class _WorkspaceState extends State<Workspace> {
               current: current,
               recent: recent,
               coverPath: current.coverPath,
-              onEdit: () => select(current, _Page.library),
+              onEdit: () {
+                libraryKey.currentState?.showDetail();
+                select(current, _Page.library);
+              },
               onSelect: (r) => select(r, _Page.home),
               playLabel:
                   session?.stageText ??
@@ -791,6 +864,7 @@ class _WorkspaceState extends State<Workspace> {
           child: Offstage(
             offstage: page != _Page.library,
             child: _Library(
+              key: libraryKey,
               rows: rows,
               current: current,
               modRevision: modRevision[current?.id] ?? 0,

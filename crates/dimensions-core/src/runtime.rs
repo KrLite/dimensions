@@ -190,7 +190,7 @@ fn command(
     game: &Path,
     cache: &Path,
     temp: &Path,
-    profile: &microsoft::Identity,
+    profile: Option<&microsoft::Identity>,
 ) -> Result<Command, String> {
     if !(1024..=32768).contains(&row.memory_mb) {
         return Err("Invalid memory limit".into());
@@ -227,9 +227,9 @@ fn command(
         std::iter::once(temp).chain(install.libraries.iter().map(PathBuf::as_path)),
     )
     .map_err(|_| "Invalid Java classpath separator in data directory".to_string())?;
-    cmd.arg("-cp")
-        .arg(classpath)
-        .args([
+    cmd.arg("-cp").arg(classpath);
+    if let Some(profile) = profile {
+        cmd.args([
             "AuthenticatedLaunch",
             main,
             "--username",
@@ -240,23 +240,35 @@ fn command(
             microsoft::CLIENT_ID,
             "--userType",
             "msa",
-            "--version",
-            &row.version,
-            "--versionType",
-            "release",
-            "--gameDir",
-        ])
-        .arg(game)
-        .arg("--assetsDir")
-        .arg(cache.join("assets"))
-        .args([
-            "--assetIndex",
-            install.index,
-            "--width",
-            "960",
-            "--height",
-            "540",
         ]);
+    } else {
+        cmd.stdin(Stdio::null()).args([
+            main,
+            "--demo",
+            "--username",
+            "DemoPlayer",
+            "--accessToken",
+            "0",
+        ]);
+    }
+    cmd.args([
+        "--version",
+        &row.version,
+        "--versionType",
+        "release",
+        "--gameDir",
+    ])
+    .arg(game)
+    .arg("--assetsDir")
+    .arg(cache.join("assets"))
+    .args([
+        "--assetIndex",
+        install.index,
+        "--width",
+        "960",
+        "--height",
+        "540",
+    ]);
     Ok(cmd)
 }
 
@@ -345,11 +357,16 @@ pub fn log_report(game: &Path) -> Result<(String, Option<usize>, Option<&'static
     ))
 }
 
-/// None verifies the installation only. A game always requires an explicitly selected account.
+pub enum Launch<'a> {
+    Verify,
+    Demo,
+    Profile(&'a str),
+}
+
 pub fn run(
     root: &Path,
     id: &str,
-    account: Option<&str>,
+    mode: Launch<'_>,
     mirror: bool,
     cancel: &AtomicBool,
     report: &Report<'_>,
@@ -359,43 +376,56 @@ pub fn run(
     let row = instance(root, id)?;
     let cache = directory(root, "runtime")?;
     let installed = install(&cache, &row, mirror, cancel, report)?;
-    let Some(account) = account else {
-        return Ok(());
+    let identity = match mode {
+        Launch::Verify => return Ok(()),
+        Launch::Demo => None,
+        Launch::Profile(account) => {
+            report(Phase::Authorizing, 0, 0, 0, 0);
+            if cancel.load(Ordering::Acquire) {
+                return Err("Cancelled".into());
+            }
+            Some(accounts::authorize(root, account)?)
+        }
     };
-    report(Phase::Authorizing, 0, 0, 0, 0);
-    if cancel.load(Ordering::Acquire) {
-        return Err("Cancelled".into());
-    }
-    let identity = accounts::authorize(root, account)?;
     report(Phase::Starting, 0, 0, 0, 0);
     if cancel.load(Ordering::Acquire) {
         return Err("Cancelled".into());
     }
     let game = game_dir(root, id)?;
     let temp = tempfile::tempdir_in(&game).map_err(message)?;
-    fs::write(
-        temp.path().join("AuthenticatedLaunch.class"),
-        include_bytes!(concat!(env!("OUT_DIR"), "/AuthenticatedLaunch.class")),
-    )
-    .map_err(message)?;
+    if identity.is_some() {
+        fs::write(
+            temp.path().join("AuthenticatedLaunch.class"),
+            include_bytes!(concat!(env!("OUT_DIR"), "/AuthenticatedLaunch.class")),
+        )
+        .map_err(message)?;
+    }
     graphics(&game, row.version == "26.4.1" && virtual_mac()).map_err(message)?;
     let log_path = game.join("launcher.log");
     let log = tempfile::NamedTempFile::new_in(&game)
         .map_err(message)?
         .persist(&log_path)
         .map_err(|e| e.to_string())?;
-    let mut child = command(installed, &row, &game, &cache, temp.path(), &identity)?
-        .stdout(log.try_clone().map_err(message)?)
-        .stderr(log)
-        .spawn()
-        .map_err(|e| format!("Could not start Java: {e}"))?;
-    let sent = child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(identity.token.as_bytes());
-    drop(identity);
-    if sent.is_err() {
+    let mut child = command(
+        installed,
+        &row,
+        &game,
+        &cache,
+        temp.path(),
+        identity.as_ref(),
+    )?
+    .stdout(log.try_clone().map_err(message)?)
+    .stderr(log)
+    .spawn()
+    .map_err(|e| format!("Could not start Java: {e}"))?;
+    let sent = identity.map(|profile| {
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(profile.token.as_bytes())
+    });
+    if matches!(sent, Some(Err(_))) {
         let _ = child.wait();
         return Err("Could not deliver Minecraft credentials.".into());
     }
@@ -510,7 +540,7 @@ mod tests {
                     game,
                     Path::new("cache"),
                     Path::new("temp"),
-                    &identity,
+                    Some(&identity),
                 )
                 .unwrap();
                 let args: Vec<_> = cmd.get_args().map(|s| s.to_str().unwrap()).collect();
@@ -520,6 +550,31 @@ mod tests {
                 assert!(args.windows(2).any(|a| a == ["--gameDir", "test game"]));
                 assert!(args.windows(2).any(|a| a == ["--assetIndex", index]));
                 assert!(args.contains(&"AuthenticatedLaunch"));
+                let demo = command(
+                    Installation {
+                        java: "java".into(),
+                        libraries: vec!["a b.jar".into()],
+                        index,
+                    },
+                    &row,
+                    game,
+                    Path::new("cache"),
+                    Path::new("temp"),
+                    None,
+                )
+                .unwrap();
+                let demo_args: Vec<_> = demo.get_args().map(|s| s.to_str().unwrap()).collect();
+                assert!(demo_args.contains(&"--demo"));
+                assert!(
+                    demo_args
+                        .windows(2)
+                        .any(|pair| pair == ["--username", "DemoPlayer"])
+                );
+                assert!(!demo_args.contains(&"AuthenticatedLaunch"));
+                assert_eq!(
+                    demo_args.contains(&"net.fabricmc.loader.impl.launch.knot.KnotClient"),
+                    fabric
+                );
                 assert_eq!(
                     args.contains(&"net.fabricmc.loader.impl.launch.knot.KnotClient"),
                     fabric

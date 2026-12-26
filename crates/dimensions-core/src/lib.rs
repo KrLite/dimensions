@@ -15,6 +15,7 @@ pub mod mods;
 pub mod pack;
 pub mod panorama;
 pub mod preferences;
+pub mod requirements;
 pub mod reuse;
 pub mod runtime;
 

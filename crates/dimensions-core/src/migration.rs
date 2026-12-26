@@ -128,7 +128,13 @@ impl Stamp {
             len: meta.len(),
             modified: meta.modified()?,
             #[cfg(unix)]
-            identity: (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()),
+            // NSOpenPanel can update folder attributes after selection. Track
+            // directory identity and mtime, but reserve ctime for file changes.
+            identity: if meta.is_dir() {
+                (meta.dev(), meta.ino(), 0, 0)
+            } else {
+                (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec())
+            },
         })
     }
 
@@ -276,8 +282,9 @@ impl Tree {
                     .ancestors()
                     .nth(depth - 1)
                     .is_some_and(|dir| dir.ends_with("saves"));
-            for entry in fs::read_dir(&path)? {
-                let entry = entry?;
+            let mut children = fs::read_dir(&path)?.collect::<io::Result<Vec<_>>>()?;
+            children.sort_unstable_by_key(|entry| entry.file_name());
+            for entry in children {
                 let name = entry.file_name();
                 let name = name
                     .to_str()
@@ -628,6 +635,8 @@ mod tests {
         assert!(import(&root, &src, "stale".into(), &stale.fingerprint).is_err());
         let review = inspect(&src).unwrap();
         assert_eq!(review.files, 1);
+        #[cfg(unix)]
+        fs::set_permissions(&src, fs::metadata(&src).unwrap().permissions()).unwrap();
         let row = import(&root, &src, review.name, &review.fingerprint).unwrap();
         assert_eq!(row.memory_mb, 4096);
         let copy = duplicate(&root, &row.id, "Copy".into()).unwrap();

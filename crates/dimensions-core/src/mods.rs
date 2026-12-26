@@ -167,9 +167,20 @@ pub fn list(game: &Path) -> Result<Vec<Mod>, String> {
     };
     let mut mods = Vec::new();
     visit(&dir, |filename, path| {
-        let Fabric {
+        regular(path)?;
+        let file = File::open(path)?;
+        let Ok(Fabric {
             id, name, version, ..
-        } = installed(path)?;
+        }) = inspect(&file)
+        else {
+            mods.push(Mod {
+                enabled: filename.ends_with(".jar"),
+                filename,
+                name: String::new(),
+                version: String::new(),
+            });
+            return Ok(());
+        };
         mods.push(Mod {
             enabled: filename.ends_with(".jar"),
             filename,
@@ -193,7 +204,13 @@ fn check_duplicate(dir: &Path, jar: &str, id: &str, enabling: bool) -> io::Resul
             return Ok(());
         }
         let base = filename.strip_suffix(".disabled").unwrap_or(&filename);
-        if base.eq_ignore_ascii_case(jar) || installed(path)?.id == id {
+        let duplicate = if filename.ends_with(".disabled") {
+            regular(path)?;
+            inspect(&File::open(path)?).is_ok_and(|item| item.id == id)
+        } else {
+            installed(path)?.id == id
+        };
+        if base.eq_ignore_ascii_case(jar) || duplicate {
             return Err(io::Error::other(format!(
                 "Mod already installed: {filename}"
             )));
@@ -236,10 +253,11 @@ fn switch(game: &Path, filename: &str) -> io::Result<()> {
     let dir = directory(game, false)?;
     let _lock = lock(game)?;
     let source = dir.join(filename);
-    let fabric = installed(&source)?;
     let target = if jar == filename {
+        regular(&source)?;
         dir.join(format!("{jar}.disabled"))
     } else {
+        let fabric = installed(&source)?;
         check_duplicate(&dir, jar, &fabric.id, true)?;
         dir.join(jar)
     };
@@ -372,6 +390,28 @@ mod tests {
             assert!(import(&game, &source).is_err());
         }
         assert!(fs::read_dir(game.join("mods")).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn broken_mod_can_be_isolated_but_not_reenabled() {
+        let root = tempfile::tempdir().unwrap();
+        let game = root.path();
+        let dir = directory(game, true).unwrap();
+        fs::write(dir.join("bad.jar"), b"broken").unwrap();
+        let rows = list(game).unwrap();
+        assert!(rows[0].enabled && rows[0].version.is_empty());
+        toggle(game, "bad.jar").unwrap();
+        assert!(toggle(game, "bad.jar.disabled").is_err());
+        let good = game.join("good.jar");
+        jar(&good, &[("fabric.mod.json", LEAF)]);
+        import(game, &good).unwrap();
+        assert!(
+            list(game)
+                .unwrap()
+                .iter()
+                .any(|item| item.enabled && item.name == "Leaf")
+        );
+        assert_eq!(fs::read(dir.join("bad.jar.disabled")).unwrap(), b"broken");
     }
 
     #[test]

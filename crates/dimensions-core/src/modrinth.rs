@@ -32,6 +32,7 @@ pub struct Project {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
     pub files: Vec<String>,
+    pub edges: Vec<(String, String)>,
     pub digest: String,
 }
 
@@ -218,6 +219,15 @@ struct Dependency {
     dependency_type: Kind,
     project_id: Option<String>,
     version_id: Option<String>,
+}
+
+impl Dependency {
+    fn matches(&self, release: &Release) -> bool {
+        match self.version_id.as_deref() {
+            Some(id) => release.id == id,
+            None => self.project_id.as_ref() == Some(&release.project),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -502,10 +512,7 @@ fn validate_batch(selected: &[Rc<Release>]) -> Result<(), String> {
         }
         for dep in &version.dependencies {
             if matches!(dep.dependency_type, Kind::Incompatible)
-                && selected.iter().any(|v| match dep.version_id.as_deref() {
-                    Some(id) => v.id == id,
-                    None => dep.project_id.as_ref() == Some(&v.project),
-                })
+                && selected.iter().any(|v| dep.matches(v))
             {
                 return Err(CONFLICT.into());
             }
@@ -661,8 +668,11 @@ fn installed(
                 installed.hashes.insert(format!("{:x}", hash.finalize()));
             }
             if let Some(ids) = incoming {
-                let fabric =
-                    inspect(&file).map_err(|e| io::Error::other(format!("{name}: {e}")))?;
+                let fabric = match inspect(&file) {
+                    Ok(fabric) => fabric,
+                    Err(_) if disabled => continue,
+                    Err(e) => return Err(io::Error::other(format!("{name}: {e}"))),
+                };
                 if fabric.ids().any(|id| ids.contains(id)) {
                     return Err(io::Error::other(format!("Mod already installed: {name}")));
                 }
@@ -713,8 +723,29 @@ fn review<'a>(
 fn plan_with(request: &Request<'_>, game: &Path, project: &str, mc: &str) -> Result<Plan, String> {
     let versions = resolve(request, project, mc)?;
     let (pending, digest) = review(game, mc, &versions, None)?;
+    let mut edges = Vec::new();
+    for parent in &versions {
+        let mut seen = [false; MAX_FILES];
+        for dep in &parent.dependencies {
+            if !matches!(dep.dependency_type, Kind::Required) {
+                continue;
+            }
+            let index = versions
+                .iter()
+                .position(|v| dep.matches(v))
+                .ok_or(INVALID)?;
+            if !seen[index] {
+                seen[index] = true;
+                edges.push((
+                    parent.file.filename.clone(),
+                    versions[index].file.filename.clone(),
+                ));
+            }
+        }
+    }
     Ok(Plan {
         files: pending.iter().map(|file| file.filename.clone()).collect(),
+        edges,
         digest,
     })
 }
@@ -950,7 +981,45 @@ mod tests {
             plan.files,
             ["Main.jar", "Other.jar", "Shared.jar", "Pin.jar"]
         );
+        assert_eq!(
+            plan.edges,
+            [
+                ("Main.jar", "Pin.jar"),
+                ("Main.jar", "Other.jar"),
+                ("Other.jar", "Pin.jar"),
+                ("Other.jar", "Shared.jar"),
+                ("Pin.jar", "Main.jar"),
+                ("Pin.jar", "Shared.jar"),
+            ]
+            .map(|(parent, child)| (parent.to_owned(), child.to_owned()))
+        );
         assert!(!game.path().join("mods").exists());
+    }
+
+    #[test]
+    fn edges_include_installed_releases_once_as_both_parent_and_child() {
+        let game = tempfile::tempdir().unwrap();
+        let dir = game.path().join("mods");
+        fs::create_dir(&dir).unwrap();
+        let lib = jar("library", "1");
+        fs::write(dir.join("local.jar"), &lib).unwrap();
+        let mut routes = pair(b"main", &lib);
+        routes["/v2/project/Root/version"][0]["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"dependency_type":"required", "project_id":"Lib"}));
+        routes["/v2/version/Pin"]["dependencies"] =
+            json!([{"dependency_type":"required", "project_id":"Root"}]);
+        let request = catalog(routes, |_| unreachable!());
+        let plan = plan_with(&request, game.path(), "Root", MC).unwrap();
+        assert_eq!(plan.files, ["Main.jar"]);
+        assert_eq!(
+            plan.edges,
+            [
+                ("Main.jar".to_owned(), "Pin.jar".to_owned()),
+                ("Pin.jar".to_owned(), "Main.jar".to_owned()),
+            ]
+        );
     }
 
     #[test]
@@ -1055,10 +1124,15 @@ mod tests {
         );
         let reviewed = plan_with(&request, game, "Root", MC).unwrap();
         assert_eq!(reviewed.files, ["Main.jar"]);
+        fs::write(dir.join("broken.jar.disabled"), b"broken").unwrap();
         install_with(&request, game, "Root", MC, &reviewed.digest).unwrap();
         assert_eq!(fs::read(dir.join("Main.jar")).unwrap(), main);
         assert_eq!(fs::read(dir.join("local.jar")).unwrap(), lib);
-        assert_eq!(fs::read_dir(dir).unwrap().count(), 2);
+        assert_eq!(
+            fs::read(dir.join("broken.jar.disabled")).unwrap(),
+            b"broken"
+        );
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 3);
     }
 
     #[test]

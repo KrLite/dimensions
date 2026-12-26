@@ -7,21 +7,54 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `root`
+// These functions are ignored because they are not marked as `pub`: `data`, `run_demo`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `from`
 
-Future<List<Instance>> listInstances() =>
-    RustLib.instance.api.crateApiListInstances();
+Future<List<Instance>> listInstances({required bool preview}) =>
+    RustLib.instance.api.crateApiListInstances(preview: preview);
 
 Future<Instance> createInstance({
   required String name,
   required String version,
   required bool fabric,
+  required bool preview,
 }) => RustLib.instance.api.crateApiCreateInstance(
   name: name,
   version: version,
   fabric: fabric,
+  preview: preview,
 );
+
+Future<bool> cancelDemo() => RustLib.instance.api.crateApiCancelDemo();
+
+Stream<DemoProgress> playDemo({required String id, required bool preview}) =>
+    RustLib.instance.api.crateApiPlayDemo(id: id, preview: preview);
+
+class DemoProgress {
+  final DemoStage stage;
+  final int verified;
+  final int total;
+
+  const DemoProgress({
+    required this.stage,
+    required this.verified,
+    required this.total,
+  });
+
+  @override
+  int get hashCode => stage.hashCode ^ verified.hashCode ^ total.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DemoProgress &&
+          runtimeType == other.runtimeType &&
+          stage == other.stage &&
+          verified == other.verified &&
+          total == other.total;
+}
+
+enum DemoStage { metadata, java, libraries, assets, starting, running }
 
 class Instance {
   final String id;

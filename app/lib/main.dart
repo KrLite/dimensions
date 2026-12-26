@@ -1,14 +1,26 @@
+import 'dart:io';
+import 'dart:ui' show AppExitResponse;
+
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart'
     show AnyhowException;
 import 'package:prism_ui/prism_ui.dart';
 
+import 'home.dart';
+import 'mods.dart';
+import 'pack.dart';
 import 'src/rust/api.dart';
 import 'src/rust/frb_generated.dart';
 import 'strings.dart';
 
+part 'create.dart';
+part 'library.dart';
+
 const _preview = kDebugMode && bool.fromEnvironment('DIMENSIONS_PREVIEW');
+String _message(Object e) => e is AnyhowException ? e.message : e.toString();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -23,267 +35,500 @@ Future<void> main() async {
         isMobile: false,
         child: child!,
       ),
-      home: const Library(),
+      home: const Workspace(),
     ),
   );
 }
 
-class Library extends StatefulWidget {
-  const Library({super.key});
+enum _Page { home, library, settings, session }
+
+class Workspace extends StatefulWidget {
+  const Workspace({super.key});
   @override
-  State<Library> createState() => _LibraryState();
+  State<Workspace> createState() => _WorkspaceState();
 }
 
-class _LibraryState extends State<Library> {
-  List<Instance>? instances;
-  String? error;
-  String? active;
-  String? failed;
-  DemoProgress? progress;
-  bool cancelling = false;
+class _WorkspaceState extends State<Workspace> {
+  List<Instance> rows = [];
+  List<Profile> profiles = [];
+  _Page page = _Page.home, origin = _Page.home;
+  String? selected, error, failure, note;
+  bool loading = true,
+      mirror = false,
+      signingIn = false,
+      cancelling = false,
+      working = false;
+  Instance? session;
+  String? player;
+  Progress? progress;
+  late final AppLifecycleListener lifecycle;
 
   @override
   void initState() {
     super.initState();
+    lifecycle = AppLifecycleListener(
+      onExitRequested: () async {
+        if (!working && !signingIn) return AppExitResponse.exit;
+        final leave = await showFloatingDialog<bool>(
+          context: context,
+          child: AlertDialog(
+            title: 'Quit Dimensions?',
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Quit'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Cancel'),
+              ),
+            ],
+            child: Text(
+              progress?.stage == Stage.running
+                  ? 'Minecraft will keep running in its own window.'
+                  : 'This interrupts the current operation.',
+            ),
+          ),
+        );
+        return leave == true ? AppExitResponse.exit : AppExitResponse.cancel;
+      },
+    );
     load();
   }
 
-  Future<void> load() async {
-    setState(() => error = null);
-    try {
-      final rows = await listInstances(preview: _preview);
-      if (mounted) setState(() => instances = rows);
-    } catch (e) {
-      if (mounted) setState(() => error = e.toString());
-    }
+  @override
+  void dispose() {
+    lifecycle.dispose();
+    super.dispose();
   }
 
-  Future<void> add() async {
-    final created = await showFloatingDialog<Instance>(
-      context: context,
-      dismissible: false,
-      child: const _NewInstance(),
-    );
-    if (mounted && created != null) {
-      setState(() => instances!.insert(0, created));
-    }
-  }
-
-  Future<void> play(Instance row) async {
-    if (active != null) return;
+  Future<void> guard(Future<void> Function() operation) async {
     setState(() {
-      active = row.id;
-      failed = error = null;
+      error = null;
+      note = null;
     });
     try {
-      await for (final event in playDemo(id: row.id, preview: _preview)) {
+      await operation();
+    } catch (e) {
+      if (mounted) setState(() => error = _message(e));
+    }
+  }
+
+  Future<void> load() => guard(() async {
+    final instances = await listInstances(preview: _preview);
+    final users = await accountsList(preview: _preview);
+    final source = await mirrorEnabled(preview: _preview);
+    if (mounted) {
+      setState(() {
+        rows = instances;
+        profiles = users;
+        mirror = source;
+        loading = false;
+      });
+    }
+  });
+  Future<void> refresh([String? id]) async {
+    final instances = await listInstances(preview: _preview);
+    if (mounted) {
+      setState(() {
+        rows = instances;
+        selected = id ?? selected;
+      });
+    }
+  }
+
+  void go(_Page next) => setState(() {
+    page = next;
+    error = note = null;
+  });
+  void select(Instance row, _Page next) {
+    selected = row.id;
+    go(next);
+  }
+
+  void add({bool pack = false}) => guard(() async {
+    final created = pack
+        ? await importPack(context, _preview)
+        : await showFloatingDialog<Instance>(
+            context: context,
+            dismissible: false,
+            child: const _NewInstance(),
+          );
+    if (created != null && mounted) {
+      await refresh(created.id);
+      if (mounted) go(_Page.home);
+    }
+  });
+  Profile? get user => profiles.where((p) => p.selected).firstOrNull;
+  Future<void> login() => guard(() async {
+    if (signingIn) return;
+    setState(() => signingIn = true);
+    try {
+      profiles = await signIn(preview: _preview);
+    } finally {
+      if (mounted) setState(() => signingIn = false);
+    }
+  });
+
+  void play(Instance row, {bool verify = false}) => guard(() async {
+    if (working) return;
+    final account = user;
+    if (!verify && account == null) {
+      go(_Page.settings);
+      return;
+    }
+    if (page != _Page.session) origin = page;
+    setState(() {
+      session = row;
+      working = true;
+      progress = null;
+      failure = null;
+      cancelling = false;
+      player = verify ? null : account!.name;
+      if (verify) page = _Page.session;
+    });
+    try {
+      await for (final event in launch(
+        id: row.id,
+        preview: _preview,
+        account: verify ? null : account!.id,
+        mirror: mirror,
+      )) {
         if (!mounted) return;
         setState(() => progress = event);
       }
+      if (!mounted) return;
+      setState(() {
+        if (page == _Page.session) page = origin;
+        session = null;
+        if (verify && !cancelling) note = '${row.name} verified';
+      });
+      await refresh();
     } catch (e) {
-      failed = row.id;
-      error = e is AnyhowException ? e.message : e.toString();
+      if (mounted) {
+        setState(() {
+          failure = _message(e);
+          page = _Page.session;
+        });
+      }
     } finally {
       if (mounted) {
         setState(() {
-          active = null;
+          working = false;
           cancelling = false;
-          progress = null;
         });
       }
     }
-  }
+  });
 
-  Future<void> cancel() async {
-    setState(() => cancelling = true);
-    if (!await cancelDemo() && mounted) setState(() => cancelling = false);
-  }
+  String get stageText => cancelling
+      ? 'Cancelling…'
+      : switch (progress?.stage) {
+          Stage.java => 'Preparing Java',
+          Stage.libraries => 'Checking libraries',
+          Stage.assets => 'Checking assets',
+          Stage.authorizing => 'Verifying account',
+          Stage.starting => 'Starting Minecraft',
+          Stage.running => 'Running',
+          _ => 'Preparing',
+        };
 
-  Widget card(Instance row) {
-    final current = active == row.id;
-    final event = current ? progress : null;
-    final running = event?.stage == DemoStage.running;
-    final starting = event?.stage == DemoStage.starting;
-    final supported = row.version == '26.4.1' && !row.fabric;
-    final problem = failed == row.id;
-    final label = switch (event?.stage) {
-      DemoStage.metadata => 'Checking game files',
-      DemoStage.java => 'Preparing Java 25',
-      DemoStage.libraries => 'Preparing game libraries',
-      DemoStage.assets => 'Preparing assets',
-      DemoStage.starting => 'Starting Minecraft',
-      DemoStage.running => 'Demo running',
-      null => '${row.version} · ${row.fabric ? 'Fabric' : 'Vanilla'}',
-    };
-    return Card(
-      key: ValueKey(row.id),
-      inert: true,
-      isError: problem,
-      padding: const EdgeInsets.symmetric(vertical: 8),
+  Widget sessionView(Instance row) {
+    final event = progress;
+    final running = event?.stage == Stage.running;
+    return Padding(
+      padding: const EdgeInsets.all(24),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 14,
         children: [
-          ListRow(
-            title: Text(row.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-            subtitle: Text(current && cancelling ? 'Cancelling…' : label),
-            trailing: !supported
-                ? const Text('Demo unavailable')
-                : current
-                ? running
-                      ? null
-                      : starting || event == null || cancelling
-                      ? const ActivityIndicator(size: 20)
-                      : TextButton(
-                          onPressed: cancel,
-                          child: const Text('Cancel'),
-                        )
-                : FilledButton(
-                    onPressed: active == null ? () => play(row) : null,
-                    child: Text(problem ? 'Retry' : 'Play Demo'),
-                  ),
+          Text(
+            row.name,
+            style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
           ),
-          if (event != null && !running && !starting)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-              child: LinearProgressIndicator(
-                value: event.total > 0 ? event.verified / event.total : null,
-              ),
+          Text(
+            [?player, _description(row), if (working) stageText].join(' · '),
+          ),
+          if (working && !running) ...[
+            LinearProgressIndicator(
+              value: event == null || event.total == 0
+                  ? null
+                  : event.verified / event.total,
             ),
-          if (problem)
-            Padding(padding: const EdgeInsets.all(16), child: Text(error!)),
+            if (event != null && event.total > 0)
+              Text('${event.verified} / ${event.total}'),
+            if (event != null && event.stage != Stage.starting)
+              Center(
+                child: TextButton(
+                  key: ValueKey(cancelling),
+                  onPressed: cancelling
+                      ? null
+                      : () async {
+                          setState(() => cancelling = true);
+                          if (!await cancelLaunch() && mounted) {
+                            setState(() => cancelling = false);
+                          }
+                        },
+                  child: const Text('Cancel'),
+                ),
+              ),
+          ],
+          if (failure != null) ...[
+            Text(failure!, maxLines: 5, overflow: TextOverflow.ellipsis),
+            Row(
+              spacing: 8,
+              children: [
+                FilledButton(
+                  onPressed: () => play(row, verify: player == null),
+                  child: const Text('Retry'),
+                ),
+                TextButton(
+                  onPressed: () {
+                    session = null;
+                    go(origin);
+                  },
+                  child: const Text('Close'),
+                ),
+              ],
+            ),
+          ],
+          if (running || failure != null) Expanded(child: _Logs(id: row.id)),
         ],
       ),
     );
   }
 
-  @override
-  Widget build(BuildContext context) => Surface(
-    color: context.colorScheme.surface,
-    child: Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 520),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 12,
-            children: [
-              if (instances == null) ...[
-                if (error != null) ...[
-                  Text(error!),
-                  FilledButton(onPressed: load, child: const Text('Retry')),
-                ] else
-                  const ActivityIndicator.page(
-                    semanticLabel: 'Loading instances',
-                  ),
-              ] else ...[
-                for (final row in instances!) card(row),
-                if (instances!.isEmpty)
-                  FilledButton(
-                    onPressed: add,
-                    child: const Text('New Instance'),
-                  )
-                else
-                  TextButton(onPressed: add, child: const Text('New Instance')),
-              ],
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
-class _NewInstance extends StatefulWidget {
-  const _NewInstance();
-  @override
-  State<_NewInstance> createState() => _NewInstanceState();
-}
-
-class _NewInstanceState extends State<_NewInstance> {
-  final name = TextEditingController();
-  String version = '26.4.1';
-  bool fabric = false;
-  bool busy = false;
-  String? error;
-
-  @override
-  void dispose() {
-    name.dispose();
-    super.dispose();
-  }
-
-  Future<void> save() async {
-    if (busy || name.text.trim().isEmpty) return;
-    setState(() {
-      busy = true;
-      error = null;
-    });
-    try {
-      final row = await createInstance(
-        name: name.text,
-        version: version,
-        fabric: fabric,
-        preview: _preview,
-      );
-      if (mounted) Navigator.pop(context, row);
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          busy = false;
-          error = e.toString();
-        });
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: name,
-    builder: (context, _) => AlertDialog(
-      title: 'New Instance',
-      hasFields: true,
-      actions: [
-        TextButton(
-          onPressed: busy ? null : () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        TextButton(
-          onPressed: busy || name.text.trim().isEmpty ? null : save,
-          child: busy
-              ? const ActivityIndicator(size: 18, semanticLabel: 'Creating')
-              : const Text('Create'),
-        ),
-      ],
-      child: IgnorePointer(
-        ignoring: busy,
+  Widget settings() => Center(
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 560),
         child: Column(
           spacing: 12,
-          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            TextField(
-              controller: name,
-              autofocus: true,
-              decoration: const InputDecoration(hintText: 'Instance name'),
-              onSubmitted: (_) => save(),
+            const Text(
+              'Accounts',
+              style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600),
             ),
-            SegmentedControl<String>(
-              segments: const [
-                ('26.4.1', '26.4.1'),
-                ('26.3', '26.3'),
-                ('1.21.11', '1.21.11'),
-              ],
-              value: version,
-              onChanged: (v) => setState(() => version = v),
+            for (final p in profiles)
+              Card(
+                inert: true,
+                child: ListRow(
+                  title: Text(p.name),
+                  subtitle: Text(
+                    p.selected ? 'Active · Microsoft' : 'Microsoft',
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (!p.selected)
+                        TextButton(
+                          key: ValueKey(('select', working || signingIn)),
+                          onPressed: working || signingIn
+                              ? null
+                              : () => choose(p, false),
+                          child: const Text('Use'),
+                        ),
+                      TextButton(
+                        key: ValueKey(('remove', working || signingIn)),
+                        onPressed: working || signingIn
+                            ? null
+                            : () => choose(p, true),
+                        child: const Text('Sign out'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            if (signingIn)
+              ListRow(
+                leading: const ActivityIndicator(size: 20),
+                title: const Text('Continue in your browser'),
+                trailing: TextButton(
+                  onPressed: cancelLogin,
+                  child: const Text('Cancel'),
+                ),
+              )
+            else
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FilledButton(
+                  key: ValueKey(working),
+                  onPressed: working ? null : login,
+                  child: const Text('Sign in with Microsoft'),
+                ),
+              ),
+            const SizedBox(height: 8),
+            const Text(
+              'Game downloads',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
             ),
             SegmentedControl<bool>(
-              segments: const [(false, 'Vanilla'), (true, 'Fabric')],
-              value: fabric,
-              onChanged: (v) => setState(() => fabric = v),
+              segments: const [(false, 'Mojang'), (true, 'BMCLAPI → Mojang')],
+              value: mirror,
+              onChanged: (value) => guard(() async {
+                await setMirror(preview: _preview, enabled: value);
+                if (mounted) setState(() => mirror = value);
+              }),
             ),
-            if (error != null) Text(error!),
           ],
         ),
       ),
     ),
   );
+  void choose(Profile p, bool remove) => guard(() async {
+    final next = await chooseProfile(
+      preview: _preview,
+      id: p.id,
+      remove: remove,
+    );
+    if (mounted) setState(() => profiles = next);
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final active = rows.where((r) => !r.archived).toList();
+    final recent = active.where((r) => r.lastPlayed > 0 || r.pinned).toList()
+      ..sort(
+        (a, b) => a.pinned == b.pinned
+            ? b.lastPlayed.compareTo(a.lastPlayed)
+            : a.pinned
+            ? -1
+            : 1,
+      );
+    final current =
+        active.where((r) => r.id == selected).firstOrNull ??
+        recent.firstOrNull ??
+        active.firstOrNull;
+    final immersive = page == _Page.home && current != null;
+    final content = Stack(
+      fit: StackFit.expand,
+      children: [
+        if (page == _Page.home)
+          if (loading)
+            Center(
+              child: error == null
+                  ? const ActivityIndicator.page()
+                  : TextButton(onPressed: load, child: const Text('Retry')),
+            )
+          else if (current == null)
+            Center(
+              child: Wrap(
+                spacing: 12,
+                children: [
+                  FilledButton(
+                    onPressed: () => add(),
+                    child: const Text('New Instance'),
+                  ),
+                  TextButton(
+                    onPressed: () => add(pack: true),
+                    child: const Text('Import Modpack…'),
+                  ),
+                ],
+              ),
+            )
+          else
+            Home(
+              current: current,
+              recent: recent,
+              coverPath: current.coverPath,
+              onEdit: () => select(current, _Page.library),
+              onSelect: (r) => select(r, _Page.home),
+              playLabel: working && current.id == session?.id
+                  ? stageText
+                  : user == null
+                  ? 'Sign in'
+                  : 'Play',
+              onPlay: working ? () => go(_Page.session) : () => play(current),
+            ),
+        Positioned.fill(
+          key: const ValueKey('library'),
+          top: 64,
+          child: Offstage(
+            offstage: page != _Page.library,
+            child: _Library(
+              rows: rows,
+              current: current,
+              locked: working,
+              onSelect: (r) => select(r, _Page.library),
+              onHome: (r) => select(r, _Page.home),
+              onChange: refresh,
+              onPlay: play,
+              onAdd: add,
+              guard: guard,
+            ),
+          ),
+        ),
+        if (page == _Page.settings) Positioned.fill(top: 64, child: settings()),
+        if (page == _Page.session && session != null)
+          Positioned.fill(top: 64, child: sessionView(session!)),
+        Positioned(
+          top: 10,
+          left: 12,
+          right: 12,
+          child: Center(
+            child: SizedBox(
+              width: session == null ? 344 : 520,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(24),
+                child: Surface(
+                  color: context.colorScheme.surface.withValues(
+                    alpha: immersive ? .94 : 1,
+                  ),
+                  child: SegmentedControl<_Page>(
+                    value: page,
+                    onChanged: go,
+                    segments: [
+                      (_Page.home, 'Home'),
+                      (_Page.library, 'Library'),
+                      (_Page.settings, 'Settings'),
+                      if (session != null)
+                        (_Page.session, working ? stageText : 'Launch failed'),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (error != null || note != null)
+          Positioned(
+            bottom: 10,
+            left: 16,
+            right: 16,
+            child: Card(
+              inert: true,
+              isError: error != null,
+              child: ListRow(
+                title: Text(
+                  error ?? note!,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: TextButton(
+                  onPressed: () => setState(() {
+                    error = note = null;
+                  }),
+                  child: const Text('Close'),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyN, meta: true): () => add(),
+        const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
+            add(),
+        const SingleActivator(LogicalKeyboardKey.comma, meta: true): () =>
+            go(_Page.settings),
+      },
+      child: Focus(
+        autofocus: true,
+        child: Surface(color: context.colorScheme.surface, child: content),
+      ),
+    );
+  }
 }

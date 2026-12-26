@@ -29,7 +29,14 @@ const _edit = Glyph([
   ),
 ]);
 
-class Home extends StatelessWidget {
+class InstanceArt extends StatelessWidget {
+  const InstanceArt({super.key, required this.row});
+  final Instance row;
+  @override
+  Widget build(BuildContext context) => _Cover(id: row.id, path: row.coverPath);
+}
+
+class Home extends StatefulWidget {
   const Home({
     super.key,
     required this.current,
@@ -48,6 +55,27 @@ class Home extends StatelessWidget {
   final ValueChanged<Instance> onSelect;
   final String playLabel;
   final String? coverPath;
+  @override
+  State<Home> createState() => _HomeState();
+}
+
+class _HomeState extends State<Home> {
+  Instance? preview;
+  Instance get current => preview ?? widget.current;
+  List<Instance> get recent => widget.recent;
+  String? get coverPath =>
+      preview == null ? widget.coverPath : preview!.coverPath;
+  VoidCallback? get onPlay => preview == null ? widget.onPlay : null;
+  VoidCallback get onEdit => widget.onEdit;
+  String get playLabel => widget.playLabel;
+  @override
+  void didUpdateWidget(Home oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.current.id != widget.current.id ||
+        !recent.contains(preview)) {
+      preview = null;
+    }
+  }
 
   @override
   Widget build(BuildContext context) => Stack(
@@ -88,7 +116,10 @@ class Home extends StatelessWidget {
               : _Deck(
                   current: current,
                   recent: recent,
-                  onSelect: onSelect,
+                  onSelect: widget.onSelect,
+                  onPreview: (row) {
+                    if (preview != row) setState(() => preview = row);
+                  },
                   coverPath: coverPath,
                   width: size.width * (stacked ? .88 : .49),
                   height: ui.clampDouble(
@@ -153,7 +184,7 @@ class Home extends StatelessWidget {
                 FadeTransition(opacity: animation, child: child),
             child: cover,
           );
-    if (coverPath != null) return still;
+    if (coverPath != null || preview != null) return still;
     return Panorama(
       version: current.version,
       preview: kDebugMode && const bool.fromEnvironment('DIMENSIONS_PREVIEW'),
@@ -258,6 +289,7 @@ class _Deck extends StatefulWidget {
     required this.current,
     required this.recent,
     required this.onSelect,
+    required this.onPreview,
     required this.coverPath,
     required this.width,
     required this.height,
@@ -266,6 +298,7 @@ class _Deck extends StatefulWidget {
   final Instance current;
   final List<Instance> recent;
   final ValueChanged<Instance> onSelect;
+  final ValueChanged<Instance?> onPreview;
   final String? coverPath;
   final double width;
   final double height;
@@ -278,6 +311,24 @@ class _DeckState extends State<_Deck> {
   int _first = 0;
   String? _hovered;
   String? _focused;
+  Instance? _dragged;
+  void _scrub(double x, double width) {
+    final slot = ((x / width - .5) / .82).round().clamp(0, _count - 1);
+    final item = widget.recent[_first + slot];
+    if (_dragged == item) return;
+    _dragged = item;
+    widget.onPreview(item);
+  }
+
+  void _end(bool commit) {
+    final item = _dragged;
+    if (item == null) return;
+    _dragged = null;
+    widget.onPreview(null);
+    if (commit && widget.recent.contains(item)) {
+      widget.onSelect(item);
+    }
+  }
 
   static int _capacity(double width) =>
       math.min(4, math.max(1, (width - 18) ~/ 84));
@@ -303,9 +354,13 @@ class _DeckState extends State<_Deck> {
   @override
   void didUpdateWidget(_Deck oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.current.id != widget.current.id ||
-        _capacity(oldWidget.width) != _capacity(widget.width) ||
-        oldWidget.recent.length != widget.recent.length) {
+    if (_dragged == null &&
+            (oldWidget.current.id != widget.current.id ||
+                _capacity(oldWidget.width) != _capacity(widget.width) ||
+                oldWidget.recent.length != widget.recent.length ||
+                oldWidget.recent.indexOf(oldWidget.current) !=
+                    widget.recent.indexOf(widget.current)) ||
+        _first + _count > widget.recent.length) {
       _revealCurrent();
     }
   }
@@ -324,7 +379,7 @@ class _DeckState extends State<_Deck> {
     final spans = 1 + (count - 1) * .82;
     final width = math.min(widget.width / spans, widget.height * .86);
     final height = math.min(widget.height, width * 1.32);
-    final front = _hovered ?? _focused ?? widget.current.id;
+    final front = _dragged?.id ?? _hovered ?? _focused ?? widget.current.id;
     final duration = context.motionDuration(const Duration(milliseconds: 170));
     assert(_first >= 0 && _first + count <= widget.recent.length);
     assert(width * spans <= widget.width + .001);
@@ -390,14 +445,29 @@ class _DeckState extends State<_Deck> {
           SizedBox(
             width: width * spans,
             height: height * 1.08 + 12,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                for (var i = 0; i < count; i++)
-                  if (widget.recent[_first + i].id != front) card(i),
-                for (var i = 0; i < count; i++)
-                  if (widget.recent[_first + i].id == front) card(i),
-              ],
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onHorizontalDragStart: count < 2
+                  ? null
+                  : (d) => _scrub(d.localPosition.dx, width),
+              onHorizontalDragUpdate: count < 2
+                  ? null
+                  : (d) => _scrub(d.localPosition.dx, width),
+              onHorizontalDragEnd: (_) => _end(true),
+              onHorizontalDragCancel: () => _end(false),
+              // An accepted horizontal drag also receives onEnd on pointer cancel.
+              child: Listener(
+                onPointerCancel: (_) => _end(false),
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    for (var i = 0; i < count; i++)
+                      if (widget.recent[_first + i].id != front) card(i),
+                    for (var i = 0; i < count; i++)
+                      if (widget.recent[_first + i].id == front) card(i),
+                  ],
+                ),
+              ),
             ),
           ),
         ],

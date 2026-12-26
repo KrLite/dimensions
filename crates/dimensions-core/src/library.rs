@@ -1,4 +1,5 @@
 use std::{
+    collections::HashSet,
     fs::{self, File},
     io,
     path::Path,
@@ -140,15 +141,15 @@ pub fn create(
     version: String,
     fabric: bool,
 ) -> Result<Instance, String> {
-    insert(root, name, version, fabric, default_memory_mb())
+    create_with_memory(root, name, version, fabric, default_memory_mb())
 }
 
 pub fn duplicate(root: &Path, id: &str, name: String) -> Result<Instance, String> {
     let source = load(root, id)?.instance;
-    insert(root, name, source.version, source.fabric, source.memory_mb)
+    create_with_memory(root, name, source.version, source.fabric, source.memory_mb)
 }
 
-fn insert(
+pub fn create_with_memory(
     root: &Path,
     name: String,
     version: String,
@@ -208,6 +209,11 @@ fn lock(root: &Path) -> io::Result<File> {
     Ok(file)
 }
 
+fn replace(root: &Path, path: &Path, record: &Record) -> io::Result<()> {
+    stage(root, record)?.persist(path)?;
+    Ok(())
+}
+
 fn change(
     root: &Path,
     id: &str,
@@ -216,10 +222,7 @@ fn change(
     let _lock = lock(root).map_err(|e| e.to_string())?;
     let mut record = load(root, id)?;
     edit(&mut record)?;
-    stage(root, &record)
-        .map_err(|e| e.to_string())?
-        .persist(root.join(format!("{id}.json")))
-        .map_err(|e| e.to_string())?;
+    replace(root, &root.join(format!("{id}.json")), &record).map_err(|e| e.to_string())?;
     Ok(record.instance)
 }
 
@@ -244,6 +247,63 @@ pub fn update(
         record.instance.pinned = pinned;
         Ok(())
     })
+}
+
+pub fn batch_archive(root: &Path, ids: &[String], archived: bool) -> Result<(), String> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let _lock = lock(root).map_err(|e| e.to_string())?;
+    let mut seen = HashSet::new();
+    let mut changes = Vec::new();
+    for id in ids {
+        if !seen.insert(id) {
+            continue;
+        }
+        let mut record = load(root, id)?;
+        let instance = &mut record.instance;
+        if instance.archived == archived && !(archived && instance.pinned) {
+            continue;
+        }
+        instance.archived = archived;
+        if archived {
+            instance.pinned = false;
+        }
+        changes.push(record);
+    }
+    write_batch(root, &changes)
+}
+
+fn write_batch(root: &Path, changes: &[Record]) -> Result<(), String> {
+    if changes.is_empty() {
+        return Ok(());
+    }
+    // Replacements never modify the old inode. Keep it for byte-exact rollback
+    // without needing to allocate disk space for another copy on failure.
+    let backups = tempfile::tempdir_in(root).map_err(|e| e.to_string())?;
+    for (index, record) in changes.iter().enumerate() {
+        let id = &record.instance.id;
+        let path = root.join(format!("{id}.json"));
+        let backup = backups.path().join(id);
+        let result = fs::hard_link(&path, backup).and_then(|()| replace(root, &path, record));
+        if let Err(error) = result {
+            let mut message = format!("{id}: {error}");
+            let mut failed = false;
+            for previous in changes[..index].iter().rev() {
+                let id = &previous.instance.id;
+                let target = root.join(format!("{id}.json"));
+                if let Err(e) = fs::rename(backups.path().join(id), target) {
+                    failed = true;
+                    message.push_str(&format!("; rollback of {id} failed: {e}"));
+                }
+            }
+            if failed {
+                message.push_str(&format!("; originals kept in {}", backups.keep().display()));
+            }
+            return Err(message);
+        }
+    }
+    Ok(())
 }
 
 pub fn played(root: &Path, id: &str) -> Result<(), String> {
@@ -271,6 +331,23 @@ mod tests {
         assert_eq!(first.name, "Valley");
         assert_ne!(first.id, second.id);
         assert_eq!(list(&root).unwrap(), [second, first]);
+    }
+
+    #[test]
+    fn creation_validates_and_persists_memory() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let custom = |mb| create_with_memory(root, "A".into(), "26.3".into(), true, mb);
+        for mb in [1023, 32769] {
+            assert!(custom(mb).is_err());
+        }
+        let low = custom(1024).unwrap();
+        let high = custom(32768).unwrap();
+        let default = create(root, "B".into(), "26.3".into(), false).unwrap();
+        assert_eq!(low.memory_mb, 1024);
+        assert_eq!(high.memory_mb, 32768);
+        assert_eq!(default.memory_mb, 2048);
+        assert_eq!(list(root).unwrap(), [default, high, low]);
     }
 
     #[test]
@@ -357,6 +434,59 @@ mod tests {
     }
 
     #[test]
+    fn batch_archive_clears_the_pin_without_reviving_an_older_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let a = create(root, "A".into(), "26.3".into(), false).unwrap();
+        let b = create(root, "B".into(), "26.3".into(), true).unwrap();
+        let c = create(root, "C".into(), "26.3".into(), false).unwrap();
+        update(root, &a.id, "A".into(), 2048, false, true).unwrap();
+        let b = update(root, &b.id, "B".into(), 4096, false, true).unwrap();
+        played(root, &b.id).unwrap();
+        let mut expected = list(root).unwrap();
+        let ids = [b.id.clone(), c.id, b.id];
+        batch_archive(root, &ids, true).unwrap();
+        for row in &mut expected[..2] {
+            row.archived = true;
+            row.pinned = false;
+        }
+        assert_eq!(list(root).unwrap(), expected);
+        batch_archive(root, &ids, false).unwrap();
+        for row in &mut expected[..2] {
+            row.archived = false;
+        }
+        assert_eq!(list(root).unwrap(), expected);
+    }
+
+    #[test]
+    fn batch_rejects_invalid_or_missing_later_ids_without_replacing_earlier_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let row = create(root, "A".into(), "26.3".into(), false).unwrap();
+        for bad in ["../bad".into(), Uuid::now_v7().to_string()] {
+            assert!(batch_archive(root, &[row.id.clone(), bad], true).is_err());
+        }
+        assert_eq!(list(root).unwrap(), [row]);
+    }
+
+    #[test]
+    fn failed_batch_write_restores_the_original_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let a = create(root, "A".into(), "26.3".into(), false).unwrap();
+        let b = create(root, "B".into(), "26.3".into(), false).unwrap();
+        let path = root.join(format!("{}.json", a.id));
+        let original = fs::read(&path).unwrap();
+        let mut changes = [load(root, &a.id).unwrap(), load(root, &b.id).unwrap()];
+        for record in &mut changes {
+            record.instance.archived = true;
+        }
+        fs::remove_file(root.join(format!("{}.json", b.id))).unwrap();
+        assert!(write_batch(root, &changes).is_err());
+        assert_eq!(fs::read(path).unwrap(), original);
+    }
+
+    #[test]
     fn duplicate_copies_settings_but_not_history_or_game_files() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("instances");
@@ -379,6 +509,7 @@ mod tests {
     }
 
     fn rejects_target(root: &Path, id: &str) {
+        assert!(batch_archive(root, &[id.to_owned()], true).is_err());
         assert!(played(root, id).is_err());
         assert!(update(root, id, "B".into(), 2048, false, false).is_err());
         assert!(duplicate(root, id, "Copy".into()).is_err());

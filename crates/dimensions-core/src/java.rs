@@ -3,7 +3,7 @@ use std::{
         self,
         consts::{ARCH, OS},
     },
-    fs,
+    fs, io,
     path::{Path, PathBuf},
 };
 
@@ -15,6 +15,21 @@ pub(crate) fn component(major: u32) -> Result<&'static str, String> {
         25 => Ok("java-runtime-epsilon"),
         _ => Err(format!("Unsupported Java version: {major}")),
     }
+}
+
+pub fn configured(path: &Path, major: u32) -> Result<PathBuf, String> {
+    component(major)?;
+    let check = |candidate| inspect(candidate, major, crate::preferences::checked_metadata);
+    let java = if path.file_name().is_some_and(|name| name == JAVA)
+        && path.parent().is_some_and(|bin| bin.ends_with("bin"))
+    {
+        check(path.to_owned())
+    } else {
+        candidates(path).find_map(check)
+    };
+    java.ok_or_else(|| {
+        format!("Choose a Java {major} executable, home or bundle for {OS} ({ARCH}) without links")
+    })
 }
 
 pub fn discover(cache: &Path, major: u32) -> Result<PathBuf, String> {
@@ -113,30 +128,45 @@ fn in_directory(root: &Path, major: u32) -> Option<PathBuf> {
     children(root).find_map(|path| from_installation(&path, major))
 }
 
-fn from_installation(root: &Path, major: u32) -> Option<PathBuf> {
+fn candidates(root: &Path) -> impl Iterator<Item = PathBuf> {
     ["jre.bundle/Contents/Home/bin", "bin", "Contents/Home/bin"]
         .into_iter()
-        .find_map(|bin| executable(root.join(bin).join(JAVA), major))
+        .map(move |bin| root.join(bin).join(JAVA))
+}
+
+fn from_installation(root: &Path, major: u32) -> Option<PathBuf> {
+    candidates(root).find_map(|path| executable(path, major))
 }
 
 fn executable(path: PathBuf, major: u32) -> Option<PathBuf> {
     // Resolve PATH shims such as /usr/bin/java -> /etc/alternatives/java first.
-    let path = path.canonicalize().ok()?;
+    inspect(path.canonicalize().ok()?, major, |p| p.metadata())
+}
+
+fn inspect(
+    path: PathBuf,
+    major: u32,
+    metadata: impl Fn(&Path) -> io::Result<fs::Metadata>,
+) -> Option<PathBuf> {
     if cfg!(target_os = "macos") && path == Path::new("/usr/bin/java") {
         return None;
     }
-    let metadata = path.metadata().ok()?;
-    if !metadata.is_file() {
+    let executable = metadata(&path).ok()?;
+    if !executable.is_file() {
         return None;
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if metadata.permissions().mode() & 0o111 == 0 {
+        if executable.permissions().mode() & 0o111 == 0 {
             return None;
         }
     }
-    let release = fs::read_to_string(path.parent()?.parent()?.join("release")).ok()?;
+    let release = path.parent()?.parent()?.join("release");
+    if !metadata(&release).ok()?.is_file() {
+        return None;
+    }
+    let release = fs::read_to_string(release).ok()?;
     compatible(&release, OS, ARCH, major).then_some(path)
 }
 
@@ -190,6 +220,79 @@ mod tests {
             fs::set_permissions(&java, fs::Permissions::from_mode(0o755)).unwrap();
         }
         java.canonicalize().unwrap()
+    }
+
+    #[test]
+    fn configured_accepts_only_the_selected_matching_executable_home_or_bundle() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let bundle = root.join("jdk.jdk");
+        let home = bundle.join("Contents/Home");
+        let java = install(&home, "21.0.13");
+        for selection in [&java, &home, &bundle] {
+            assert_eq!(configured(selection, 21).unwrap(), java);
+            assert!(configured(selection, 25).is_err());
+        }
+        assert!(configured(&java, 17).is_err());
+        assert!(configured(&home.join("bin"), 21).is_err());
+        let other = home.join("bin/other");
+        fs::copy(&java, &other).unwrap();
+        assert!(configured(&other, 21).is_err());
+        fs::write(
+            home.join("release"),
+            format!("JAVA_VERSION=21\nOS_NAME={OS}\nOS_ARCH=other"),
+        )
+        .unwrap();
+        assert!(configured(&home, 21).is_err());
+    }
+
+    #[test]
+    fn preferences_validate_both_selections_before_relocating_games() {
+        use crate::preferences::{Preferences, load, save};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let jdk = root.join("jdk");
+        let java = install(&jdk, "21");
+        let runtime = root.join("runtime");
+        install(&runtime.join("jre.bundle/Contents/Home"), "25");
+        let mut value = Preferences {
+            java21: java.to_str().unwrap().into(),
+            java25: runtime.to_str().unwrap().into(),
+            ..Preferences::default()
+        };
+        save(&root, value.clone()).unwrap();
+        assert_eq!(load(&root).unwrap(), value);
+        let games = root.join("new");
+        value.games = games.to_str().unwrap().into();
+        value.java25 = value.java21.clone();
+        assert!(save(&root, value.clone()).is_err());
+        assert!(!games.exists());
+        value.java25.clear();
+        fs::remove_file(java).unwrap();
+        assert!(save(&root, value).is_err());
+        assert!(!games.exists());
+        save(&root, Preferences::default()).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn configured_rejects_links_and_non_executables() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let home = root.join("jdk");
+        let java = install(&home, "25");
+        let alias = root.join("alias");
+        symlink(&home, &alias).unwrap();
+        assert!(configured(&alias, 25).is_err());
+        fs::set_permissions(&java, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(configured(&java, 25).is_err());
+        fs::set_permissions(&java, fs::Permissions::from_mode(0o755)).unwrap();
+        let release = home.join("release");
+        let other = root.join("metadata");
+        fs::rename(&release, &other).unwrap();
+        symlink(other, release).unwrap();
+        assert!(configured(&java, 25).is_err());
     }
 
     #[test]

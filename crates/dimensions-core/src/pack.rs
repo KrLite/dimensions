@@ -524,8 +524,8 @@ impl Plan<'_> {
     ) -> io::Result<Instance> {
         check(cancel)?;
         let instances = root.join("instances");
-        let games = root.join("games");
         directory(root)?;
+        let games = crate::runtime::games_root(root).map_err(io::Error::other)?;
         directory(&instances)?;
         directory(&games)?;
         let staging = tempfile::tempdir_in(&instances)?;

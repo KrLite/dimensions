@@ -3,7 +3,7 @@ use std::{
     env::consts::{ARCH, OS},
     fs, io,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 use serde::Deserialize;
@@ -14,7 +14,7 @@ pub fn provision(
     cache: &Path,
     major: u32,
     cancel: &AtomicBool,
-    progress: &(dyn Fn(usize, usize) + Sync),
+    progress: &download::Progress<'_>,
 ) -> Result<PathBuf, String> {
     let (sha1, size) = runtime(major, OS, ARCH)?;
     let java = match OS {
@@ -80,7 +80,7 @@ fn install(
     size: u64,
     java: &str,
     cancel: &AtomicBool,
-    progress: &(dyn Fn(usize, usize) + Sync),
+    progress: &download::Progress<'_>,
 ) -> Result<PathBuf, String> {
     let root = Path::new("jvm").join(sha1);
     let manifest = Artifact {
@@ -89,7 +89,15 @@ fn install(
         size,
         sha1: sha1.into(),
     };
-    download::fetch(cache, std::slice::from_ref(&manifest), cancel, progress)?;
+    // The complete budget is unknown until the manifest is verified and parsed.
+    let manifest_bytes = AtomicU64::new(0);
+    download::fetch(
+        cache,
+        std::slice::from_ref(&manifest),
+        cancel,
+        &|_, _, bytes, _| manifest_bytes.store(bytes, Ordering::Relaxed),
+    )?;
+    let manifest_bytes = manifest_bytes.into_inner();
     let bytes = fs::read(cache.join(manifest.path)).map_err(|e| e.to_string())?;
     let runtime: Manifest = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     let home = cache.join(&root);
@@ -123,7 +131,9 @@ fn install(
             });
         }
     }
-    download::fetch(cache, &files, cancel, progress)?;
+    download::fetch(cache, &files, cancel, &|done, total, bytes, left| {
+        progress(done + 1, total + 1, manifest_bytes + bytes, left)
+    })?;
     #[cfg(unix)]
     for index in executables {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -249,14 +259,17 @@ mod tests {
         fs::write(root.join("manifest.json"), manifest).unwrap();
         fs::write(&java, b"abc").unwrap();
         let run = || {
-            install(
+            let reports = std::sync::Mutex::new(Vec::new());
+            let result = install(
                 cache.path(),
                 &hash,
                 manifest.len() as u64,
                 "bin/java",
                 &AtomicBool::new(false),
-                &|_, _| {},
-            )
+                &|n, t, bytes, left| reports.lock().unwrap().push((n, t, bytes, left)),
+            );
+            assert_eq!(reports.into_inner().unwrap(), [(2, 2, 0, 0)]);
+            result
         };
         assert_eq!(run().unwrap(), java);
         assert!(root.join("empty").is_dir());

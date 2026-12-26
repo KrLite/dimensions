@@ -1,7 +1,7 @@
 use crate::{
     accounts, download, fabric, java, jre,
     library::{self, Instance},
-    manifest, microsoft,
+    manifest, microsoft, preferences,
 };
 use std::{
     env,
@@ -20,9 +20,9 @@ pub enum Phase {
     Assets,
     Authorizing,
     Starting,
-    Running,
+    Running(u32),
 }
-type Report<'a> = dyn Fn(Phase, usize, usize) + Sync + 'a;
+type Report<'a> = dyn Fn(Phase, usize, usize, u64, u64) + Sync + 'a;
 
 fn message(e: io::Error) -> String {
     e.to_string()
@@ -53,7 +53,19 @@ pub fn game_dir(root: &Path, id: &str) -> Result<PathBuf, String> {
     if uuid::Uuid::try_parse(id).is_err() || id.len() != 36 {
         return Err("Invalid instance ID".into());
     }
-    directory(&directory(root, "games")?, id)
+    directory(&games_root(root)?, id)
+}
+
+pub fn games_root(root: &Path) -> Result<PathBuf, String> {
+    let configured = preferences::load(root)?.games;
+    if configured.is_empty() {
+        return directory(root, "games");
+    }
+    let path = PathBuf::from(configured);
+    if !path.symlink_metadata().map_err(message)?.is_dir() {
+        return Err("Game directory unavailable".into());
+    }
+    Ok(path)
 }
 
 pub fn instance_lock(root: &Path, id: &str) -> Result<File, String> {
@@ -61,7 +73,7 @@ pub fn instance_lock(root: &Path, id: &str) -> Result<File, String> {
     lock(&game_dir(root, id)?)
 }
 
-fn lock(root: &Path) -> Result<File, String> {
+pub fn lock(root: &Path) -> Result<File, String> {
     let lock = File::options()
         .create(true)
         .truncate(false)
@@ -86,13 +98,13 @@ fn install(
     cancel: &AtomicBool,
     report: &Report<'_>,
 ) -> Result<Installation, String> {
-    report(Phase::Metadata, 0, 0);
+    report(Phase::Metadata, 0, 0, 0, 0);
     let read = |file: download::Artifact| {
         download::fetch_game(
             cache,
             std::slice::from_ref(&file),
             cancel,
-            &|_, _| {},
+            &|_, _, _, _| {},
             mirror,
         )?;
         fs::read(cache.join(file.path)).map_err(message)
@@ -107,16 +119,31 @@ fn install(
     } else {
         vanilla
     };
-    report(Phase::Java, 0, 0);
-    let java = match java::discover(cache, release.major) {
-        Ok(path) => path,
-        Err(_) => jre::provision(cache, release.major, cancel, &|n, t| {
-            report(Phase::Java, n, t)
-        })?,
+    report(Phase::Java, 0, 0, 0, 0);
+    let config = preferences::load(cache.parent().ok_or("Invalid runtime directory")?)?;
+    let path = if release.major == 21 {
+        config.java21
+    } else {
+        config.java25
+    };
+    let java = if !path.is_empty() {
+        java::configured(Path::new(&path), release.major)?
+    } else if let Ok(path) = java::discover(cache, release.major) {
+        path
+    } else {
+        jre::provision(cache, release.major, cancel, &|n, t, bytes, left| {
+            report(Phase::Java, n, t, bytes, left)
+        })?
     };
     for (phase, files) in [(Phase::Libraries, &libraries), (Phase::Assets, &assets)] {
-        report(phase, 0, files.len());
-        download::fetch_game(cache, files, cancel, &|n, t| report(phase, n, t), mirror)?;
+        report(phase, 0, 0, 0, 0);
+        download::fetch_game(
+            cache,
+            files,
+            cancel,
+            &|n, t, bytes, left| report(phase, n, t, bytes, left),
+            mirror,
+        )?;
     }
     Ok(Installation {
         java,
@@ -293,12 +320,12 @@ pub fn run(
     let Some(account) = account else {
         return Ok(());
     };
-    report(Phase::Authorizing, 0, 0);
+    report(Phase::Authorizing, 0, 0, 0, 0);
     if cancel.load(Ordering::Acquire) {
         return Err("Cancelled".into());
     }
     let identity = accounts::authorize(root, account)?;
-    report(Phase::Starting, 0, 0);
+    report(Phase::Starting, 0, 0, 0, 0);
     if cancel.load(Ordering::Acquire) {
         return Err("Cancelled".into());
     }
@@ -331,7 +358,7 @@ pub fn run(
         return Err("Could not deliver Minecraft credentials.".into());
     }
     drop(preparation);
-    report(Phase::Running, 0, 0);
+    report(Phase::Running(child.id()), 0, 0, 0, 0);
     let status = child.wait().map_err(message)?;
     let reached_ui = startup_evidence(&log_path)?;
     if !status.success() {

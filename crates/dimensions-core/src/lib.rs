@@ -9,10 +9,13 @@ mod jre;
 pub mod library;
 mod manifest;
 mod microsoft;
+pub mod migration;
 pub mod modrinth;
 pub mod mods;
 pub mod pack;
 pub mod panorama;
+pub mod preferences;
+pub mod reuse;
 pub mod runtime;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

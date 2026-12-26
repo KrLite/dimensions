@@ -22,6 +22,9 @@ const MAX_REDIRECTS: usize = 5;
 type Request<'a> = dyn Fn(&str) -> Result<Response<Body>, Error> + Sync + 'a;
 type Check<'a> = dyn Fn() -> io::Result<()> + 'a;
 
+// Verified entries, total entries, verified network bytes, bytes still needed.
+pub type Progress<'a> = dyn Fn(usize, usize, u64, u64) + Sync + 'a;
+
 #[derive(Clone, Debug)]
 pub struct Artifact {
     pub path: PathBuf,
@@ -34,7 +37,7 @@ pub fn fetch(
     root: &Path,
     files: &[Artifact],
     cancel: &AtomicBool,
-    progress: &(dyn Fn(usize, usize) + Sync),
+    progress: &Progress<'_>,
 ) -> Result<(), String> {
     download(root, files, cancel, progress, Policy::Java)
 }
@@ -43,7 +46,7 @@ pub fn fetch_game(
     root: &Path,
     files: &[Artifact],
     cancel: &AtomicBool,
-    progress: &(dyn Fn(usize, usize) + Sync),
+    progress: &Progress<'_>,
     mirror: bool,
 ) -> Result<(), String> {
     download(root, files, cancel, progress, Policy::Game { mirror })
@@ -59,7 +62,7 @@ fn download(
     root: &Path,
     files: &[Artifact],
     cancel: &AtomicBool,
-    progress: &(dyn Fn(usize, usize) + Sync),
+    progress: &Progress<'_>,
     policy: Policy,
 ) -> Result<(), String> {
     let agent = LazyLock::new(|| {
@@ -140,23 +143,16 @@ fn fetch_with(
     root: &Path,
     files: &[Artifact],
     cancel: &AtomicBool,
-    progress: &(dyn Fn(usize, usize) + Sync),
+    progress: &Progress<'_>,
     policy: Policy,
     request: &Request<'_>,
 ) -> Result<(), String> {
-    let failure = OnceLock::new();
-    let check = || {
-        if cancel.load(Ordering::Relaxed) || failure.get().is_some() {
-            Err(io::Error::other("Download cancelled"))
-        } else {
-            Ok(())
-        }
-    };
-
     // One writer per destination, even when multiple entries share an object.
     let mut jobs = HashMap::with_capacity(files.len());
     for file in files {
-        check().map_err(|e| e.to_string())?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Download cancelled".into());
+        }
         let (sha1, mirror) = validate(file, policy)?;
         let job = jobs.entry(&file.path).or_insert(Job {
             file,
@@ -170,9 +166,54 @@ fn fetch_with(
         job.copies += 1;
     }
 
+    // Finish checking the whole cache before announcing the network budget.
+    let misses = Mutex::new((Vec::new(), files.len(), 0u64));
+    run_jobs(jobs.into_values(), cancel, |job, path, buffer, check| {
+        if job.destination(root, path)? == Some(job.file.size)
+            && job.verify(File::open(&*path)?, io::sink(), buffer, check)?
+        {
+            return Ok(());
+        }
+        let (pending, cached, needed) = &mut *misses.lock().unwrap();
+        *needed = needed
+            .checked_add(job.file.size)
+            .ok_or_else(|| io::Error::other("Download size overflow"))?;
+        *cached -= job.copies;
+        pending.push(job);
+        Ok(())
+    })?;
+    let (pending, cached, needed) = misses.into_inner().unwrap();
+    progress(cached, files.len(), 0, needed);
+
+    let verified = Mutex::new((cached, 0u64));
+    run_jobs(pending.into_iter(), cancel, |job, path, buffer, check| {
+        job.download(root, path, buffer, request, check)?;
+        // Only a persisted, SHA-verified body earns bytes, never a partial read or retry.
+        // Serialize the callback with the counters to keep reports in order.
+        let (done, bytes) = &mut *verified.lock().unwrap();
+        check()?;
+        *done += job.copies;
+        *bytes += job.file.size;
+        progress(*done, files.len(), *bytes, needed - *bytes);
+        Ok(())
+    })
+}
+
+fn run_jobs<'a>(
+    jobs: impl ExactSizeIterator<Item = Job<'a>> + Send,
+    cancel: &AtomicBool,
+    run: impl Fn(Job<'a>, &mut PathBuf, &mut [u8], &Check<'_>) -> io::Result<()> + Sync,
+) -> Result<(), String> {
+    let failure = OnceLock::new();
+    let check = || {
+        if cancel.load(Ordering::Relaxed) || failure.get().is_some() {
+            Err(io::Error::other("Download cancelled"))
+        } else {
+            Ok(())
+        }
+    };
     let workers = WORKERS.min(jobs.len());
-    let pending = Mutex::new(jobs.into_values());
-    let verified = Mutex::new(0);
+    let pending = Mutex::new(jobs);
     thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| {
@@ -182,17 +223,11 @@ fn fetch_with(
                     let Some(job) = pending.lock().unwrap().next() else {
                         break;
                     };
-                    if let Err(e) = job.run(root, &mut path, &mut buffer, request, &check) {
-                        failure.get_or_init(|| format!("{}: {e}", job.file.path.display()));
+                    let file = job.file;
+                    if let Err(e) = run(job, &mut path, &mut buffer, &check) {
+                        failure.get_or_init(|| format!("{}: {e}", file.path.display()));
                         break;
                     }
-                    // Serializing the callback as well as the count prevents reordered reports.
-                    let mut done = verified.lock().unwrap();
-                    if check().is_err() {
-                        break;
-                    }
-                    *done += job.copies;
-                    progress(*done, files.len());
                 }
             });
         }
@@ -328,7 +363,7 @@ impl Job<'_> {
         }
     }
 
-    fn run(
+    fn download(
         &self,
         root: &Path,
         path: &mut PathBuf,
@@ -336,11 +371,6 @@ impl Job<'_> {
         request: &Request<'_>,
         check: &Check<'_>,
     ) -> io::Result<()> {
-        if self.destination(root, path)? == Some(self.file.size)
-            && self.verify(File::open(&*path)?, io::sink(), buffer, check)?
-        {
-            return Ok(());
-        }
         let mut save = |response: Response<Body>| {
             let status = response.status().as_u16();
             if status != 200 {
@@ -440,7 +470,7 @@ mod tests {
             root,
             files,
             &AtomicBool::new(false),
-            &|_, _| {},
+            &|_, _, _, _| {},
             Policy::Java,
             request,
         )
@@ -482,7 +512,7 @@ mod tests {
                     dir.path(),
                     std::slice::from_ref(&file),
                     &AtomicBool::new(false),
-                    &|_, _| {},
+                    &|_, _, _, _| {},
                     Policy::Game { mirror },
                     &|url| {
                         assert_eq!(url, expected);
@@ -506,7 +536,7 @@ mod tests {
             dir.path(),
             std::slice::from_ref(&file),
             &AtomicBool::new(false),
-            &|_, _| {},
+            &|_, _, _, _| {},
             MIRRORED,
             &|url| {
                 let i = calls.fetch_add(1, Ordering::Relaxed);
@@ -533,7 +563,7 @@ mod tests {
             dir.path(),
             std::slice::from_ref(&file),
             &AtomicBool::new(false),
-            &|_, _| unreachable!(),
+            &|n, t, bytes, left| assert_eq!((n, t, bytes, left), (0, 1, 0, 3)),
             MIRRORED,
             &|url| {
                 assert_eq!(url, file.url);
@@ -572,17 +602,20 @@ mod tests {
     fn mirror_errors_fall_back_once_and_resume_from_verified_files() {
         for failure in ["transport", "http", "digest", "size"] {
             let dir = tempfile::tempdir().unwrap();
-            let files = [artifact("cached"), artifact("file")];
+            let files = [artifact("cached"), artifact("file"), artifact("file")];
             fs::write(dir.path().join("cached"), b"abc").unwrap();
+            fs::write(dir.path().join("file"), b"old").unwrap();
             let calls = AtomicUsize::new(0);
+            let reports = Mutex::new(Vec::new());
             fetch_with(
                 dir.path(),
                 &files,
                 &AtomicBool::new(false),
-                &|_, _| {},
+                &|n, t, bytes, left| reports.lock().unwrap().push((n, t, bytes, left)),
                 MIRRORED,
                 &|url| match calls.fetch_add(1, Ordering::Relaxed) {
                     0 => {
+                        assert_eq!(*reports.lock().unwrap(), [(1, 3, 0, 3)]);
                         assert_eq!(url, ASSET);
                         match failure {
                             "transport" => Err(Error::ConnectionFailed),
@@ -600,6 +633,7 @@ mod tests {
             )
             .unwrap();
             assert_eq!(calls.into_inner(), 2);
+            assert_eq!(reports.into_inner().unwrap(), [(1, 3, 0, 3), (3, 3, 3, 0)]);
             assert_eq!(fs::read(dir.path().join("file")).unwrap(), b"abc");
             assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
         }
@@ -613,7 +647,7 @@ mod tests {
             dir.path(),
             &[artifact("file")],
             &cancel,
-            &|_, _| unreachable!(),
+            &|n, t, bytes, left| assert_eq!((n, t, bytes, left), (0, 1, 0, 3)),
             MIRRORED,
             &|url| {
                 assert_eq!(url, ASSET);
@@ -694,7 +728,7 @@ mod tests {
                 dir.path(),
                 &[artifact("file")],
                 &AtomicBool::new(false),
-                &|_, _| unreachable!(),
+                &|n, t, bytes, left| assert_eq!((n, t, bytes, left), (0, 1, 0, 3)),
                 Policy::Java,
                 &|_| {
                     assert!(!called.swap(true, Ordering::Relaxed));
@@ -742,7 +776,7 @@ mod tests {
                 dir.path(),
                 &files,
                 &cancel,
-                &|done, total| reports.lock().unwrap().push((done, total)),
+                &|n, t, bytes, left| reports.lock().unwrap().push((n, t, bytes, left)),
                 Policy::Java,
                 &|_| {
                     assert!(!cached);
@@ -750,10 +784,44 @@ mod tests {
                 },
             )
             .unwrap();
-            let expected: Vec<_> = (1..=files.len()).map(|n| (n, files.len())).collect();
-            assert_eq!(*reports.lock().unwrap(), expected);
-            reports.lock().unwrap().clear();
+            let total = files.len();
+            let mut reports = reports.lock().unwrap();
+            if cached {
+                assert_eq!(*reports, [(total, total, 0, 0)]);
+            } else {
+                let expected =
+                    (0..=total).map(|n| (n, total, n as u64 * 3, (total - n) as u64 * 3));
+                assert!(reports.iter().copied().eq(expected));
+            }
+            reports.clear();
         }
+    }
+
+    #[test]
+    fn rejects_an_overflowing_budget_before_requests() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut large = artifact("large");
+        large.size = u64::MAX;
+        let result = offline(dir.path(), &[large, artifact("small")], &|_| unreachable!());
+        assert!(result.unwrap_err().contains("overflow"));
+    }
+
+    #[test]
+    fn cancellation_from_initial_report_prevents_requests() {
+        let dir = tempfile::tempdir().unwrap();
+        let cancel = AtomicBool::new(false);
+        let result = fetch_with(
+            dir.path(),
+            &[artifact("file")],
+            &cancel,
+            &|n, t, bytes, left| {
+                assert_eq!((n, t, bytes, left), (0, 1, 0, 3));
+                cancel.store(true, Ordering::Relaxed);
+            },
+            MIRRORED,
+            &|_| unreachable!(),
+        );
+        assert!(result.unwrap_err().contains("cancelled"));
     }
 
     #[test]
@@ -766,7 +834,7 @@ mod tests {
                 dir.path(),
                 &files,
                 &cancel,
-                &|_, _| unreachable!(),
+                &|n, t, bytes, left| assert_eq!((n, t, bytes, left), (0, 1, 0, 3)),
                 Policy::Java,
                 request,
             )

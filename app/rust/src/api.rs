@@ -76,7 +76,11 @@ pub fn update_instance(
     preview: bool,
 ) -> Result<Instance, String> {
     let root = data(preview)?;
-    let _lock = runtime::lock(&root)?;
+    let _lock = if archived {
+        Some(runtime::instance_lock(&root, &id)?)
+    } else {
+        None
+    };
     library::update(
         &root.join("instances"),
         &id,
@@ -155,16 +159,21 @@ pub struct Progress {
     pub verified: u32,
     pub total: u32,
 }
-static PREPARING: Mutex<Option<bool>> = Mutex::new(None);
-static CANCEL: AtomicBool = AtomicBool::new(false);
+static PREPARING: Mutex<Option<(String, std::sync::Arc<AtomicBool>)>> = Mutex::new(None);
 
-pub fn cancel_launch() -> bool {
+pub fn panorama(version: String, preview: bool) -> Result<Vec<String>, String> {
+    dimensions_core::panorama::extract(&data(preview)?, &version)
+}
+
+pub fn cancel_launch(id: String) -> bool {
     let state = PREPARING.lock().unwrap();
-    if *state != Some(true) {
-        return false;
+    if let Some((owner, flag)) = state.as_ref() {
+        if owner == &id {
+            flag.store(true, Ordering::Release);
+            return true;
+        }
     }
-    CANCEL.store(true, Ordering::Release);
-    true
+    false
 }
 
 pub fn launch(
@@ -186,20 +195,20 @@ fn run(
     sink: &StreamSink<Progress>,
 ) -> Result<(), String> {
     let root = data(preview)?;
+    let cancel = std::sync::Arc::new(AtomicBool::new(false));
     {
         let mut state = PREPARING.lock().unwrap();
         if state.is_some() {
             return Err("A game or installation is already active".into());
         }
-        CANCEL.store(false, Ordering::Release);
-        *state = Some(true);
+        *state = Some((id.clone(), cancel.clone()));
     }
     let result = runtime::run(
         &root,
         &id,
         account.as_deref(),
         mirror,
-        &CANCEL,
+        &cancel,
         &|phase, verified, total| {
             let stage = match phase {
                 Phase::Metadata => Stage::Metadata,
@@ -208,7 +217,7 @@ fn run(
                 Phase::Assets => Stage::Assets,
                 Phase::Authorizing => Stage::Authorizing,
                 Phase::Starting => {
-                    *PREPARING.lock().unwrap() = Some(false);
+                    *PREPARING.lock().unwrap() = None;
                     Stage::Starting
                 }
                 Phase::Running => Stage::Running,
@@ -224,13 +233,18 @@ fn run(
                 })
                 .is_err()
             {
-                cancel_launch();
+                cancel.store(true, Ordering::Release);
             }
         },
     );
     let mut state = PREPARING.lock().unwrap();
-    *state = None;
-    if CANCEL.load(Ordering::Acquire) {
+    if state
+        .as_ref()
+        .is_some_and(|(_, flag)| std::sync::Arc::ptr_eq(flag, &cancel))
+    {
+        *state = None;
+    }
+    if cancel.load(Ordering::Acquire) {
         Ok(())
     } else {
         result
@@ -300,11 +314,11 @@ pub fn list_mods(id: String, preview: bool) -> Result<Vec<GameMod>, String> {
         .collect())
 }
 pub fn import_mod(id: String, preview: bool, path: String) -> Result<(), String> {
-    let _lock = runtime::lock(&data(preview)?)?;
+    let _lock = runtime::instance_lock(&data(preview)?, &id)?;
     mods::import(&fabric_game(preview, &id)?.0, Path::new(&path))
 }
 pub fn toggle_mod(id: String, preview: bool, filename: String) -> Result<(), String> {
-    let _lock = runtime::lock(&data(preview)?)?;
+    let _lock = runtime::instance_lock(&data(preview)?, &id)?;
     mods::toggle(&fabric_game(preview, &id)?.0, &filename)
 }
 pub struct Project {
@@ -340,7 +354,7 @@ pub fn install_mod(
     project: String,
     digest: String,
 ) -> Result<(), String> {
-    let _lock = runtime::lock(&data(preview)?)?;
+    let _lock = runtime::instance_lock(&data(preview)?, &id)?;
     let (folder, mc) = fabric_game(preview, &id)?;
     modrinth::install(&folder, &project, &mc, &digest)
 }

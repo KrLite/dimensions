@@ -56,7 +56,12 @@ pub fn game_dir(root: &Path, id: &str) -> Result<PathBuf, String> {
     directory(&directory(root, "games")?, id)
 }
 
-pub fn lock(root: &Path) -> Result<File, String> {
+pub fn instance_lock(root: &Path, id: &str) -> Result<File, String> {
+    instance(root, id)?;
+    lock(&game_dir(root, id)?)
+}
+
+fn lock(root: &Path) -> Result<File, String> {
     let lock = File::options()
         .create(true)
         .truncate(false)
@@ -280,7 +285,8 @@ pub fn run(
     cancel: &AtomicBool,
     report: &Report<'_>,
 ) -> Result<(), String> {
-    let _lock = lock(root)?;
+    let _instance = instance_lock(root, id)?;
+    let preparation = lock(root)?;
     let row = instance(root, id)?;
     let cache = directory(root, "runtime")?;
     let installed = install(&cache, &row, mirror, cancel, report)?;
@@ -324,10 +330,16 @@ pub fn run(
         let _ = child.wait();
         return Err("Could not deliver Minecraft credentials.".into());
     }
+    drop(preparation);
     report(Phase::Running, 0, 0);
     let status = child.wait().map_err(message)?;
     let reached_ui = startup_evidence(&log_path)?;
     if !status.success() {
+        if let Ok(log) = log_tail(&game)
+            && let Some(reason) = crate::diagnostics::diagnose(&log)
+        {
+            return Err(reason.into());
+        }
         return Err(format!(
             "Minecraft exited with {status}. Check the session log."
         ));
@@ -341,6 +353,28 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn separate_instances_can_run_but_not_twice() {
+        let root = tempfile::tempdir().unwrap();
+        let create = || {
+            library::create(
+                &root.path().join("instances"),
+                "Game".into(),
+                "26.3".into(),
+                false,
+            )
+            .unwrap()
+            .id
+        };
+        let first = create();
+        let second = create();
+        let guard = instance_lock(root.path(), &first).unwrap();
+        assert!(instance_lock(root.path(), &first).is_err());
+        assert!(instance_lock(root.path(), &second).is_ok());
+        drop(guard);
+        assert!(instance_lock(root.path(), &first).is_ok());
+    }
+
     #[test]
     fn vm_defaults_are_non_destructive() {
         let game = tempfile::tempdir().unwrap();

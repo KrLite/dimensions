@@ -167,7 +167,49 @@ fn inspect(
         return None;
     }
     let release = fs::read_to_string(release).ok()?;
-    compatible(&release, OS, ARCH, major).then_some(path)
+    if compatible(&release, OS, ARCH, major) {
+        return Some(path);
+    }
+    // jlink runtimes bundled with Minecraft may contain only JAVA_VERSION and
+    // MODULES. Read the launcher header rather than executing it during discovery.
+    #[cfg(target_os = "macos")]
+    if !release
+        .lines()
+        .any(|s| s.starts_with("OS_NAME=") || s.starts_with("OS_ARCH="))
+        && release.lines().any(|s| s.starts_with("MODULES="))
+        && matches_major(&release, major)
+    {
+        use std::io::Read;
+        let mut header = [0u8; 16];
+        fs::File::open(&path).ok()?.read_exact(&mut header).ok()?;
+        let cpu = u32::from_le_bytes(header[4..8].try_into().unwrap());
+        if header[..4] == [0xcf, 0xfa, 0xed, 0xfe]
+            && header[12..16] == 2u32.to_le_bytes()
+            && matches!(
+                (ARCH, cpu),
+                ("aarch64", 0x0100000c) | ("x86_64", 0x01000007)
+            )
+        {
+            return Some(path);
+        }
+    }
+    None
+}
+
+fn matches_major(release: &str, major: u32) -> bool {
+    release
+        .lines()
+        .find_map(|line| line.strip_prefix("JAVA_VERSION="))
+        .and_then(|version| {
+            version
+                .trim()
+                .trim_matches('"')
+                .split(['.', '-', '+'])
+                .next()?
+                .parse::<u32>()
+                .ok()
+        })
+        == Some(major)
 }
 
 fn compatible(release: &str, os: &str, arch: &str, major: u32) -> bool {
@@ -177,20 +219,13 @@ fn compatible(release: &str, os: &str, arch: &str, major: u32) -> bool {
             (name == key).then(|| value.trim().trim_matches('"'))
         })
     };
-    let Some(version) = field("JAVA_VERSION") else {
-        return false;
-    };
     let Some(name) = field("OS_NAME") else {
         return false;
     };
     let Some(cpu) = field("OS_ARCH") else {
         return false;
     };
-    version
-        .split(['.', '-', '+'])
-        .next()
-        .and_then(|v| v.parse::<u32>().ok())
-        == Some(major)
+    matches_major(release, major)
         && (name.eq_ignore_ascii_case(os)
             || (os == "macos" && matches!(name, "Darwin" | "Mac OS X")))
         && (cpu == arch
@@ -307,6 +342,45 @@ mod tests {
         fs::remove_file(bundle).unwrap();
         assert_eq!(discover(cache.path(), 25).unwrap(), flat);
         assert!(discover(cache.path(), 17).is_err());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn jlink_uses_native_mach_header_only_when_both_platform_fields_are_absent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap();
+        let java = install(&home, "25");
+        let info = "JAVA_VERSION=\"25.0.1\"\nMODULES=\"java.base\"\n";
+        fs::write(home.join("release"), info).unwrap();
+        assert!(configured(&home, 25).is_err());
+        let mut header = [
+            0xcf,
+            0xfa,
+            0xed,
+            0xfe,
+            if ARCH == "aarch64" { 12 } else { 7 },
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            2,
+            0,
+            0,
+            0,
+        ];
+        fs::write(&java, header).unwrap();
+        assert_eq!(configured(&home, 25).unwrap(), java);
+        assert!(configured(&home, 21).is_err());
+        header[4] ^= 11;
+        fs::write(&java, header).unwrap();
+        assert!(configured(&home, 25).is_err());
+        header[4] ^= 11;
+        fs::write(&java, header).unwrap();
+        fs::write(home.join("release"), format!("{info}OS_NAME=Linux")).unwrap();
+        assert!(configured(&home, 25).is_err());
     }
 
     #[test]

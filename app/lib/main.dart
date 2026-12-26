@@ -19,6 +19,10 @@ import 'strings.dart';
 
 part 'create.dart';
 part 'library.dart';
+part 'preferences.dart';
+part 'transfers.dart';
+
+final _preferences = ValueNotifier<AppSettings?>(null);
 
 const _preview = kDebugMode && bool.fromEnvironment('DIMENSIONS_PREVIEW');
 String _message(Object e) => e is AnyhowException ? e.message : e.toString();
@@ -28,29 +32,40 @@ Future<void> main() async {
   assert(_testSessionTabs());
   await RustLib.init();
   runApp(
-    PrismApp(
-      title: _preview
-          ? tr('Dimensions Preview', 'Dimensions 预览版')
-          : 'Dimensions',
-      debugShowCheckedModeBanner: false,
-      supportedLocales: const [Locale('en'), Locale('zh')],
-      localizationsDelegates: const [
-        PrismStrings(),
-        GlobalWidgetsLocalizations.delegate,
-      ],
-      builder: (context, child) => ViewScope(
-        size: MediaQuery.sizeOf(context),
-        isMobile: false,
-        child: child!,
-      ),
-      home: const Workspace(),
+    ValueListenableBuilder<AppSettings?>(
+      valueListenable: _preferences,
+      builder: (context, config, _) {
+        final language = config?.language ?? 'system';
+        languageOverride = language == 'system' ? null : Locale(language);
+        return PrismApp(
+          locale: languageOverride,
+          theme: ThemeData(brightness: Brightness.light),
+          darkTheme: ThemeData(brightness: Brightness.dark),
+          themeMode: ThemeMode.values.byName(config?.appearance ?? 'system'),
+          title: _preview
+              ? tr('Dimensions Preview', 'Dimensions 预览版')
+              : 'Dimensions',
+          debugShowCheckedModeBanner: false,
+          supportedLocales: const [Locale('en'), Locale('zh')],
+          localizationsDelegates: const [
+            PrismStrings(),
+            GlobalWidgetsLocalizations.delegate,
+          ],
+          builder: (context, child) => ViewScope(
+            size: MediaQuery.sizeOf(context),
+            isMobile: false,
+            child: child!,
+          ),
+          home: Workspace(),
+        );
+      },
     ),
   );
 }
 
 sealed class _Destination {}
 
-enum _Page implements _Destination { home, library, settings }
+enum _Page implements _Destination { home, library, downloads, settings }
 
 enum _Stop { pause, cancel }
 
@@ -191,7 +206,14 @@ bool _testSessionTabs() {
   final tabs = _SessionTabs();
   final game = tabs.open(row('a'), player, false)!;
   assert(tabs.open(row('b'), player, false) == null);
-  game.progress = const Progress(stage: Stage.running, verified: 0, total: 0);
+  game.progress = const Progress(
+    stage: Stage.running,
+    verified: 0,
+    total: 0,
+    pid: 1,
+    speed: 0,
+    remaining: 0,
+  );
   final install = tabs.open(row('b'), player, true, verify: true)!;
   assert(install.title != game.title);
   assert(tabs.open(row('a'), player, true) == null && tabs.focused == game);
@@ -200,7 +222,14 @@ bool _testSessionTabs() {
   assert(install.paused && !tabs.preparing && tabs.focused == game);
   final other = tabs.open(row('c'), player, false)!;
   assert(!tabs.resume(install));
-  other.progress = const Progress(stage: Stage.assets, verified: 2, total: 5);
+  other.progress = const Progress(
+    stage: Stage.assets,
+    verified: 2,
+    total: 5,
+    pid: 0,
+    speed: 0,
+    remaining: 3,
+  );
   assert(other.canPause && other.indicator == '40%');
   other.stopping = _Stop.pause;
   tabs.finish(other, null);
@@ -229,6 +258,7 @@ class _WorkspaceState extends State<Workspace> {
   List<Instance> rows = [];
   List<Profile> profiles = [];
   final tabs = _SessionTabs();
+  final completed = <String>[];
   final tabScroll = ScrollController();
   String? selected, error, note;
   bool loading = true, mirror = false, signingIn = false;
@@ -253,7 +283,7 @@ class _WorkspaceState extends State<Workspace> {
               ),
               TextButton(
                 onPressed: () => Navigator.pop(context, false),
-                child: const Text('Cancel'),
+                child: Text(tr('Cancel', '取消')),
               ),
             ],
             child: Text(
@@ -292,6 +322,7 @@ class _WorkspaceState extends State<Workspace> {
   }
 
   Future<void> load() => guard(() async {
+    _preferences.value = await settingsGet(preview: _preview);
     final instances = await listInstances(preview: _preview);
     final users = await accountsList(preview: _preview);
     final source = await mirrorEnabled(preview: _preview);
@@ -315,6 +346,7 @@ class _WorkspaceState extends State<Workspace> {
   }
 
   void go(_Destination next) {
+    if (next is _Session && next.running) windowAction(next);
     setState(() {
       tabs.select(next);
       error = note = null;
@@ -374,7 +406,27 @@ class _WorkspaceState extends State<Workspace> {
   });
 
   void play(Instance row, {bool verify = false, bool retry = false}) {
-    final session = tabs.open(row, user, mirror, verify: verify, retry: retry);
+    final existing = tabs.sessions[row.id];
+    if (existing != null && existing.running) {
+      go(existing);
+      return;
+    }
+    if (retry && !verify && existing?.account?.id != user?.id) {
+      setState(
+        () => error = tr(
+          'Switch back to the original account to retry.',
+          '请切换回原账户再重试。',
+        ),
+      );
+      return;
+    }
+    final session = tabs.open(
+      row,
+      user,
+      retry && existing != null ? existing.mirror : mirror,
+      verify: verify,
+      retry: retry,
+    );
     setState(() => error = note = null);
     revealTab();
     if (session != null) run(session);
@@ -404,6 +456,8 @@ class _WorkspaceState extends State<Workspace> {
           failure == null &&
           session.stopping == null) {
         note = tr('${row.name} verified', '${row.name} 已验证');
+        completed.insert(0, row.name);
+        if (completed.length > 20) completed.removeLast();
       }
       tabs.finish(session, failure);
     });
@@ -475,7 +529,7 @@ class _WorkspaceState extends State<Workspace> {
                     : event.verified / event.total,
               ),
             if (event != null && event.total > 0)
-              Text('${event.verified} / ${event.total}'),
+              Text(_transferSummary(session)),
             if (session.canCancel || session.paused)
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -530,6 +584,20 @@ class _WorkspaceState extends State<Workspace> {
               ],
             ),
           ],
+          if (session.running)
+            Wrap(
+              spacing: 12,
+              children: [
+                FilledButton(
+                  onPressed: () => windowAction(session),
+                  child: Text(tr('Show Game', '显示游戏')),
+                ),
+                TextButton(
+                  onPressed: () => windowAction(session, closeGame: true),
+                  child: Text(tr('Quit Game…', '退出游戏…')),
+                ),
+              ],
+            ),
           if (session.running || session.failure != null)
             Expanded(
               child: _Logs(key: ValueKey(row.id), id: row.id),
@@ -608,6 +676,12 @@ class _WorkspaceState extends State<Workspace> {
                       tr('Sign in with Microsoft', '使用 Microsoft 账户登录'),
                     ),
                   ),
+                ),
+              if (_preferences.value case final config?)
+                _PreferencesPanel(
+                  config: config,
+                  guard: guard,
+                  locked: tabs.sessions.isNotEmpty,
                 ),
               const SizedBox(height: 8),
               Text(
@@ -720,6 +794,8 @@ class _WorkspaceState extends State<Workspace> {
           ),
         ),
         if (page == _Page.settings) Positioned.fill(top: 64, child: settings()),
+        if (page == _Page.downloads)
+          Positioned.fill(top: 64, child: downloads()),
         if (page is _Session)
           Positioned.fill(top: 64, child: sessionView(page)),
         Positioned(
@@ -738,7 +814,7 @@ class _WorkspaceState extends State<Workspace> {
                   scrollDirection: Axis.horizontal,
                   child: SizedBox(
                     width: tabs.sessions.isEmpty
-                        ? 344
+                        ? 420
                         : 136.0 * (_Page.values.length + tabs.sessions.length),
                     child: SegmentedControl<_Destination>(
                       value: page,
@@ -746,6 +822,7 @@ class _WorkspaceState extends State<Workspace> {
                       segments: [
                         (_Page.home, tr('Home', '主页')),
                         (_Page.library, tr('Library', '实例库')),
+                        (_Page.downloads, tr('Downloads', '下载')),
                         (_Page.settings, tr('Settings', '设置')),
                         for (final s in tabs.sessions.values)
                           (s, '${s.indicator} · ${s.title}'),

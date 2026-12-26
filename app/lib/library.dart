@@ -1,7 +1,9 @@
 part of 'main.dart';
 
+const _fabricLoader = '0.20.1';
+
 String _description(Instance row) =>
-    '${row.version} · ${row.fabric ? 'Fabric 0.20.1' : tr('Vanilla', '原版')}';
+    '${row.version} · ${row.fabric ? 'Fabric $_fabricLoader' : tr('Vanilla', '原版')}';
 
 typedef _Guard = Future<void> Function(Future<void> Function());
 
@@ -32,58 +34,156 @@ class _Library extends StatefulWidget {
 enum _Tab { settings, mods, logs }
 
 class _LibraryState extends State<_Library> {
-  String query = '';
+  final search = TextEditingController();
+  Set<String>? selection;
   bool archived = false;
   _Tab tab = _Tab.settings;
   bool compactDetail = false;
+  bool busy = false;
+
+  @override
+  void dispose() {
+    search.dispose();
+    super.dispose();
+  }
+
   @override
   void didUpdateWidget(_Library oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.current?.id != widget.current?.id) {
       tab = _Tab.settings;
       archived = false;
+      selection = null;
+    } else if (oldWidget.rows != widget.rows) {
+      retainVisible();
     }
   }
 
-  void update(
-    Instance row, {
-    String? name,
-    int? memory,
-    bool? pin,
-    bool? archive,
-  }) => widget.guard(() async {
-    await updateInstance(
+  Iterable<Instance> get visibleRows {
+    final query = search.text.toLowerCase();
+    return widget.rows.where(
+      (r) =>
+          r.archived == archived &&
+          (query.isEmpty ||
+              '${r.name} ${_description(r)}'.toLowerCase().contains(query)),
+    );
+  }
+
+  void retainVisible() {
+    if (selection?.isNotEmpty == true) {
+      selection!.retainAll(visibleRows.map((row) => row.id));
+    }
+  }
+
+  Future<void> run(Future<void> Function() operation) async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      await widget.guard(operation);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  void update(Instance row, {String? name, int? memory, bool? pin}) =>
+      run(() async {
+        await updateInstance(
+          id: row.id,
+          name: name ?? row.name,
+          memoryMb: memory ?? row.memoryMb,
+          archived: row.archived,
+          pinned: pin ?? row.pinned,
+          preview: _preview,
+        );
+        await widget.onChange(row.id);
+      });
+
+  void setArchived(List<String> ids, bool value) => run(() async {
+    await batchArchive(preview: _preview, ids: ids, archived: value);
+    await widget.onChange(value ? null : ids.first);
+    if (!mounted) return;
+    setState(() {
+      selection = null;
+      archived = false;
+      compactDetail = false;
+    });
+  });
+
+  Future<void> selectCreated(Instance row) async {
+    if (!mounted) return;
+    await widget.onChange(row.id);
+    if (!mounted) return;
+    setState(() {
+      search.clear();
+      archived = false;
+      compactDetail = true;
+    });
+  }
+
+  void duplicate(Instance row, {required bool entire}) => run(() async {
+    final copy = entire ? copyInstance : duplicateInstance;
+    final created = await copy(
       id: row.id,
-      name: name ?? row.name,
-      memoryMb: memory ?? row.memoryMb,
-      archived: archive ?? row.archived,
-      pinned: archive == true ? false : pin ?? row.pinned,
+      name: '${row.name} ${tr('Copy', '副本')}',
       preview: _preview,
     );
-    await widget.onChange(row.id);
-    if (mounted && archive != null) {
-      setState(() {
-        archived = false;
-        compactDetail = false;
-      });
-    }
+    await selectCreated(created);
   });
-  Widget sidebar(bool compact) {
-    final visible = widget.rows
-        .where(
-          (r) =>
-              r.archived == archived &&
-              '${r.name} ${_description(r)}'.toLowerCase().contains(
-                query.toLowerCase(),
-              ),
-        )
-        .toList();
+
+  void importInstance() => run(() async {
+    final source = await getDirectoryPath(
+      confirmButtonText: tr('Choose Instance Folder', '选择实例文件夹'),
+      canCreateDirectories: false,
+    );
+    if (source == null || !mounted) return;
+    final review = await inspectLauncher(source: source);
+    if (!mounted) return;
+    final options = await showFloatingDialog<_ImportOptions>(
+      context: context,
+      dismissible: false,
+      child: _LauncherReview(
+        review: review,
+        launcher: Directory(source).parent.parent.path,
+      ),
+    );
+    if (options == null || !mounted) return;
+    final created = await importLauncher(
+      preview: _preview,
+      source: source,
+      name: options.name,
+      reuse: options.reuse,
+      fingerprint: review.fingerprint,
+    );
+    await selectCreated(created);
+  });
+
+  Widget sidebar() {
+    final visible = visibleRows.toList(growable: false);
+    final selected = selection;
+    final all = selected != null && selected.length == visible.length;
+    final disabled = widget.locked || selected == null || selected.isEmpty;
     return Column(
       spacing: 10,
       children: [
-        SearchField(
-          hintText: tr('Search instances', '搜索实例'),
-          onChanged: (value) => setState(() => query = value),
+        Row(
+          children: [
+            Expanded(
+              child: SearchField(
+                controller: search,
+                hintText: tr('Search', '搜索实例'),
+                onChanged: (_) => setState(retainVisible),
+              ),
+            ),
+            if (selected != null || visible.isNotEmpty)
+              TextButton(
+                onPressed: () => setState(
+                  () => selection = selected == null ? <String>{} : null,
+                ),
+                child: Text(
+                  selected == null ? tr('Select', '选择') : tr('Cancel', '取消'),
+                ),
+              ),
+          ],
         ),
         SegmentedControl<bool>(
           value: archived,
@@ -91,13 +191,17 @@ class _LibraryState extends State<_Library> {
             (false, tr('Instances', '实例')),
             (true, tr('Archived', '已归档')),
           ],
-          onChanged: (v) => setState(() => archived = v),
+          onChanged: (v) => setState(() {
+            archived = v;
+            selection = null;
+            compactDetail = false;
+          }),
         ),
         Expanded(
           child: visible.isEmpty
               ? Center(
                   child: Text(
-                    query.isNotEmpty
+                    search.text.isNotEmpty
                         ? tr('No matches', '没有匹配的实例')
                         : archived
                         ? tr('No archived instances', '没有已归档的实例')
@@ -108,20 +212,35 @@ class _LibraryState extends State<_Library> {
                   itemCount: visible.length,
                   itemBuilder: (context, i) {
                     final row = visible[i];
+                    final checked =
+                        selected?.contains(row.id) ??
+                        (!archived && widget.current?.id == row.id);
+                    void choose() {
+                      if (selected == null) {
+                        widget.onSelect(row);
+                        setState(() => compactDetail = true);
+                      } else {
+                        setState(() {
+                          if (checked) {
+                            selected.remove(row.id);
+                          } else {
+                            selected.add(row.id);
+                          }
+                        });
+                      }
+                    }
+
+                    final inert = archived && selected == null;
                     return Padding(
+                      key: ValueKey((row.id, inert)),
                       padding: const EdgeInsets.only(bottom: 6),
                       child: Card(
-                        isSelected: !archived && widget.current?.id == row.id,
-                        inert: archived,
-                        fill: !archived && widget.current?.id == row.id
+                        isSelected: checked,
+                        inert: inert,
+                        fill: checked
                             ? context.colorScheme.primary.withValues(alpha: .16)
                             : null,
-                        onPressed: archived
-                            ? null
-                            : () {
-                                widget.onSelect(row);
-                                setState(() => compactDetail = true);
-                              },
+                        onPressed: inert ? null : choose,
                         child: ListRow(
                           title: Text(
                             row.name,
@@ -129,11 +248,19 @@ class _LibraryState extends State<_Library> {
                             overflow: TextOverflow.ellipsis,
                           ),
                           subtitle: Text(_description(row)),
-                          trailing: archived
+                          trailing: selected != null
+                              ? ExcludeFocus(
+                                  child: Checkbox(
+                                    value: checked,
+                                    onChanged: (_) => choose(),
+                                  ),
+                                )
+                              : archived
                               ? TextButton(
+                                  key: ValueKey(widget.locked),
                                   onPressed: widget.locked
                                       ? null
-                                      : () => update(row, archive: false),
+                                      : () => setArchived([row.id], false),
                                   child: Text(tr('Restore', '恢复')),
                                 )
                               : row.pinned
@@ -146,129 +273,317 @@ class _LibraryState extends State<_Library> {
                 ),
         ),
         Wrap(
+          alignment: WrapAlignment.center,
           children: [
-            TextButton(
-              onPressed: () => widget.onAdd(),
-              child: Text(tr('New Instance', '新建实例')),
-            ),
-            TextButton(
-              onPressed: () => widget.onAdd(pack: true),
-              child: Text(tr('Import…', '导入…')),
-            ),
+            if (selected != null) ...[
+              if (visible.isNotEmpty)
+                TextButton(
+                  onPressed: () => setState(() {
+                    if (all) {
+                      selected.clear();
+                    } else {
+                      selected.addAll(visible.map((row) => row.id));
+                    }
+                  }),
+                  child: Text(
+                    all
+                        ? tr('Deselect All', '取消全选')
+                        : tr('Select Visible', '选择可见项'),
+                  ),
+                ),
+              FilledButton(
+                key: ValueKey(disabled),
+                onPressed: disabled
+                    ? null
+                    : () => setArchived(
+                        selected.toList(growable: false),
+                        !archived,
+                      ),
+                child: Text(
+                  '${archived ? tr('Restore', '恢复') : tr('Archive', '归档')} (${selected.length})',
+                ),
+              ),
+            ] else ...[
+              TextButton(
+                onPressed: () => widget.onAdd(),
+                child: Text(tr('New Instance', '新建实例')),
+              ),
+              TextButton(
+                onPressed: () => widget.onAdd(pack: true),
+                child: Text(tr('Import Pack…', '导入整合包…')),
+              ),
+              TextButton(
+                onPressed: importInstance,
+                child: Text(
+                  tr('Import from Prism or Fjord…', '从 Prism 或 Fjord 导入…'),
+                ),
+              ),
+            ],
           ],
         ),
       ],
     );
   }
 
-  Widget detail(Instance row, bool compact) => Column(
-    spacing: 12,
-    children: [
-      Row(
-        spacing: 8,
-        children: [
-          if (compact)
-            TextButton(
-              onPressed: () => setState(() => compactDetail = false),
-              child: Text(tr('Back', '返回')),
-            ),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  row.name,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 20,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                Text(_description(row)),
-              ],
-            ),
-          ),
-          TextButton(
-            onPressed: () => widget.onHome(row),
-            child: Text(tr('Show on Home', '在首页显示')),
-          ),
-          FilledButton(
-            key: ValueKey(widget.locked),
-            onPressed: widget.locked ? null : () => widget.onPlay(row),
-            child: Text(tr('Play', '启动游戏')),
-          ),
-        ],
+  Widget detail(Instance row, bool compact, {bool narrow = false}) {
+    final actions = [
+      TextButton(
+        onPressed: () => widget.onHome(row),
+        child: Text(tr('Show on Home', '在首页显示')),
       ),
-      SegmentedControl<_Tab>(
-        segments: [
-          (_Tab.settings, tr('Settings', '设置')),
-          if (row.fabric) (_Tab.mods, tr('Mods', '模组')),
-          (_Tab.logs, tr('Logs', '日志')),
-        ],
-        value: tab,
-        onChanged: (t) => setState(() => tab = t),
+      FilledButton(
+        key: ValueKey(widget.locked),
+        onPressed: widget.locked ? null : () => widget.onPlay(row),
+        child: Text(tr('Play', '启动游戏')),
       ),
-      Expanded(
-        child: IndexedStack(
-          index: tab.index,
+    ];
+    return Column(
+      spacing: 12,
+      children: [
+        Row(
+          spacing: 8,
           children: [
-            _Editor(
-              key: ValueKey(('editor', row.id)),
-              row: row,
-              locked: widget.locked,
-              guard: widget.guard,
-              onSave: (name, memory) => update(row, name: name, memory: memory),
-              onPin: () => update(row, pin: !row.pinned),
-              onArchive: () => update(row, archive: true),
-              verify: () => widget.onPlay(row, verify: true),
-              refresh: widget.onChange,
+            if (compact)
+              TextButton(
+                onPressed: () => setState(() => compactDetail = false),
+                child: Text(tr('Back', '返回')),
+              ),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    row.name,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 20,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Text(_description(row)),
+                ],
+              ),
             ),
-            if (row.fabric)
-              ModsPanel(
-                key: ValueKey(('mods', row.id)),
-                instance: row,
-                preview: _preview,
-                locked: widget.locked,
-              )
-            else
-              const SizedBox.shrink(),
-            if (tab == _Tab.logs)
-              _Logs(key: ValueKey(row.id), id: row.id)
-            else
-              const SizedBox.shrink(),
+            if (!narrow) ...actions,
           ],
         ),
-      ),
-    ],
-  );
+        if (narrow) Wrap(spacing: 8, children: actions),
+        SegmentedControl<_Tab>(
+          segments: [
+            (_Tab.settings, tr('Settings', '设置')),
+            if (row.fabric) (_Tab.mods, tr('Mods', '模组')),
+            (_Tab.logs, tr('Logs', '日志')),
+          ],
+          value: tab,
+          onChanged: (t) => setState(() => tab = t),
+        ),
+        Expanded(
+          child: IndexedStack(
+            index: tab.index,
+            children: [
+              _Editor(
+                key: ValueKey(('editor', row.id)),
+                row: row,
+                locked: widget.locked,
+                guard: widget.guard,
+                onSave: (name, memory) =>
+                    update(row, name: name, memory: memory),
+                onPin: () => update(row, pin: !row.pinned),
+                onCopySettings: () => duplicate(row, entire: false),
+                onDuplicate: () => duplicate(row, entire: true),
+                onArchive: () => setArchived([row.id], true),
+                verify: () => widget.onPlay(row, verify: true),
+                refresh: widget.onChange,
+              ),
+              if (row.fabric)
+                ModsPanel(
+                  key: ValueKey(('mods', row.id)),
+                  instance: row,
+                  preview: _preview,
+                  locked: widget.locked,
+                )
+              else
+                const SizedBox.shrink(),
+              if (tab == _Tab.logs)
+                _Logs(key: ValueKey(row.id), id: row.id)
+              else
+                const SizedBox.shrink(),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget layout(BuildContext context, BoxConstraints size) {
+    final row = widget.current;
+    if (size.maxWidth < 720) {
+      return compactDetail && row != null && !archived && selection == null
+          ? detail(row, true, narrow: size.maxWidth < 420)
+          : sidebar();
+    }
+    return Row(
+      spacing: 20,
+      children: [
+        SizedBox(width: 250, child: sidebar()),
+        Expanded(
+          child: row == null || archived
+              ? const SizedBox.shrink()
+              : ExcludeFocus(
+                  excluding: selection != null,
+                  child: Offstage(
+                    offstage: selection != null,
+                    child: detail(row, false),
+                  ),
+                ),
+        ),
+      ],
+    );
+  }
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-    child: LayoutBuilder(
-      builder: (context, size) {
-        final compact = size.maxWidth < 720;
-        final row = widget.current;
-        if (compact) {
-          return compactDetail && row != null
-              ? detail(row, true)
-              : sidebar(true);
-        }
-        return Row(
-          spacing: 20,
-          children: [
-            SizedBox(width: 250, child: sidebar(false)),
-            Expanded(
-              child: row == null || archived
-                  ? const SizedBox.shrink()
-                  : detail(row, false),
-            ),
-          ],
-        );
-      },
-    ),
+  Widget build(BuildContext context) => Stack(
+    fit: StackFit.expand,
+    children: [
+      ExcludeFocus(
+        excluding: busy,
+        child: AbsorbPointer(
+          absorbing: busy,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+            child: LayoutBuilder(builder: layout),
+          ),
+        ),
+      ),
+      if (busy)
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: Semantics(
+            liveRegion: true,
+            label: tr('Working…', '正在处理…'),
+            child: const LinearProgressIndicator(),
+          ),
+        ),
+    ],
   );
+}
+
+typedef _ImportOptions = ({String name, bool reuse});
+
+class _LauncherReview extends StatefulWidget {
+  const _LauncherReview({required this.review, required this.launcher});
+  final MigrationReview review;
+  final String launcher;
+
+  @override
+  State<_LauncherReview> createState() => _LauncherReviewState();
+}
+
+class _LauncherReviewState extends State<_LauncherReview> {
+  late final name = TextEditingController(text: widget.review.name);
+  bool reuse = false;
+
+  @override
+  void dispose() {
+    name.dispose();
+    super.dispose();
+  }
+
+  String fileSize(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    const units = ['KiB', 'MiB', 'GiB', 'TiB'];
+    var size = bytes / 1024;
+    var unit = 0;
+    while (size >= 1024 && unit < units.length - 1) {
+      size /= 1024;
+      unit++;
+    }
+    return '${size.toStringAsFixed(1)} ${units[unit]}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final review = widget.review;
+    final files = tr(
+      review.files == 1 ? '1 file' : '${review.files} files',
+      '${review.files} 个文件',
+    );
+    final loader = review.loader.isEmpty ? tr('unknown', '未知') : review.loader;
+    final label = tr('Instance name', '实例名称');
+    final instanceName = name.text.trim();
+    void toggle() => setState(() => reuse = !reuse);
+    return AlertDialog(
+      title: tr('Import Instance', '导入实例'),
+      hasFields: true,
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(tr('Cancel', '取消')),
+        ),
+        TextButton(
+          key: ValueKey(instanceName.isEmpty),
+          onPressed: instanceName.isEmpty
+              ? null
+              : () => Navigator.pop<_ImportOptions>(context, (
+                  name: instanceName,
+                  reuse: reuse,
+                )),
+          child: Text(tr('Import', '导入')),
+        ),
+      ],
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        spacing: 12,
+        children: [
+          Semantics(
+            label: label,
+            child: TextField(
+              controller: name,
+              decoration: InputDecoration(hintText: label),
+              onChanged: (_) => setState(() {}),
+            ),
+          ),
+          Text(
+            review.fabric
+                ? 'Minecraft ${review.version} · Fabric $loader'
+                : 'Minecraft ${review.version} · ${tr('Vanilla', '原版')}',
+          ),
+          Text('$files · ${fileSize(review.bytes)}'),
+          MergeSemantics(
+            child: PressRegion(
+              onTap: toggle,
+              shape: AppShape.all(AppCorner.sm),
+              child: Row(
+                children: [
+                  ExcludeFocus(
+                    child: Checkbox(value: reuse, onChanged: (_) => toggle()),
+                  ),
+                  Expanded(
+                    child: Text(
+                      tr(
+                        'Reuse shared resources from ${widget.launcher}',
+                        '复用 ${widget.launcher} 中的共享资源',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Text(
+            tr(
+              'Close the game before importing. Only import from a trusted source.',
+              '导入前请关闭游戏。请只导入来源可信的实例。',
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _Editor extends StatefulWidget {
@@ -278,6 +593,8 @@ class _Editor extends StatefulWidget {
     required this.locked,
     required this.onSave,
     required this.onPin,
+    required this.onCopySettings,
+    required this.onDuplicate,
     required this.onArchive,
     required this.verify,
     required this.refresh,
@@ -286,7 +603,7 @@ class _Editor extends StatefulWidget {
   final Instance row;
   final bool locked;
   final void Function(String, int) onSave;
-  final VoidCallback onPin, onArchive, verify;
+  final VoidCallback onPin, onCopySettings, onDuplicate, onArchive, verify;
   final Future<void> Function([String?]) refresh;
   final _Guard guard;
   @override
@@ -302,14 +619,6 @@ class _EditorState extends State<_Editor> {
     super.dispose();
   }
 
-  void duplicate() => widget.guard(() async {
-    final row = await duplicateInstance(
-      id: widget.row.id,
-      name: '${widget.row.name} ${tr('Copy', '副本')}',
-      preview: _preview,
-    );
-    await widget.refresh(row.id);
-  });
   void cover(bool clear) => widget.guard(() async {
     final row = widget.row;
     final file = clear
@@ -371,6 +680,7 @@ class _EditorState extends State<_Editor> {
         ListRow(
           title: Text(tr('Pin to Home', '固定到首页')),
           trailing: Switch(
+            key: ValueKey(locked),
             value: row.pinned,
             onChanged: locked ? null : (_) => widget.onPin(),
           ),
@@ -420,8 +730,13 @@ class _EditorState extends State<_Editor> {
               ),
             TextButton(
               key: ValueKey(('copy', locked)),
-              onPressed: locked ? null : duplicate,
+              onPressed: locked ? null : widget.onCopySettings,
               child: Text(tr('Copy Settings', '复制设置')),
+            ),
+            TextButton(
+              key: ValueKey(('duplicate', locked)),
+              onPressed: locked ? null : widget.onDuplicate,
+              child: Text(tr('Duplicate Instance', '完整复制实例')),
             ),
             TextButton(
               key: ValueKey(('archive', locked)),

@@ -10,8 +10,12 @@ bool _simplifiedChinese(Locale locale) =>
         (locale.scriptCode == null &&
             !const {'TW', 'HK', 'MO'}.contains(locale.countryCode)));
 
+Locale? languageOverride;
+
 String tr(String en, String zh) =>
-    _simplifiedChinese(PlatformDispatcher.instance.locale) ? zh : en;
+    _simplifiedChinese(languageOverride ?? PlatformDispatcher.instance.locale)
+    ? zh
+    : en;
 
 class PrismStrings extends LocalizationsDelegate<UiLocalizations> {
   const PrismStrings();

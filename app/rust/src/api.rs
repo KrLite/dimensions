@@ -325,10 +325,11 @@ pub fn launch(
     id: String,
     preview: bool,
     account: Option<String>,
+    demo: bool,
     mirror: bool,
     sink: StreamSink<Progress>,
 ) {
-    if let Err(error) = run(id, preview, account, mirror, &sink) {
+    if let Err(error) = run(id, preview, account, demo, mirror, &sink) {
         let _ = sink.add_error(error);
     }
 }
@@ -336,6 +337,7 @@ fn run(
     id: String,
     preview: bool,
     account: Option<String>,
+    demo: bool,
     mirror: bool,
     sink: &StreamSink<Progress>,
 ) -> Result<(), String> {
@@ -353,7 +355,11 @@ fn run(
     let result = runtime::run(
         &root,
         &id,
-        account.as_deref(),
+        match account.as_deref() {
+            Some(id) => runtime::Launch::Profile(id),
+            None if demo => runtime::Launch::Demo,
+            None => runtime::Launch::Verify,
+        },
         mirror,
         &cancel,
         &|phase, verified, total, bytes, remaining| {
@@ -485,7 +491,7 @@ pub fn session_log(preview: bool, id: String) -> Result<SessionReport, String> {
                 .ok()
                 .and_then(|versions| versions.get(&r.id))
                 .cloned();
-            let repair = (current.is_ok() && enabled.is_none() && !blocked.contains(&r.id))
+            let repair = (current.is_ok() && enabled == r.installed && !blocked.contains(&r.id))
                 .then(|| modrinth::repair_key(&text, &r.id));
             DependencyIssue {
                 enabled,
@@ -561,6 +567,18 @@ pub fn import_mod(id: String, preview: bool, path: String) -> Result<(), String>
     let _lock = runtime::instance_lock(&data(preview)?, &id)?;
     mods::import(&fabric_game(preview, &id)?.0, Path::new(&path))
 }
+pub fn can_undo_mod(id: String, preview: bool) -> Result<bool, String> {
+    let _stable = storage(&data(preview)?, false)?;
+    Ok(modrinth::can_undo(&fabric_game(preview, &id)?.0))
+}
+
+pub fn undo_mod(id: String, preview: bool) -> Result<(), String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    let _lock = runtime::instance_lock(&root, &id)?;
+    modrinth::undo(&fabric_game(preview, &id)?.0)
+}
+
 pub fn toggle_mod(id: String, preview: bool, filename: String) -> Result<(), String> {
     let _stable = storage(&data(preview)?, false)?;
     let _lock = runtime::instance_lock(&data(preview)?, &id)?;
@@ -580,6 +598,7 @@ pub struct ModRelease {
     pub version: String,
 }
 pub struct ModPlan {
+    pub replacing: Option<String>,
     pub releases: Vec<ModRelease>,
     pub edges: Vec<RequiredMod>,
     pub files: Vec<String>,
@@ -605,6 +624,7 @@ pub fn plan_mod(
     let (folder, mc) = fabric_game(preview, &id)?;
     let plan = modrinth::plan(&folder, &project, &mc, repair.as_deref())?;
     Ok(ModPlan {
+        replacing: plan.replacing,
         releases: plan
             .releases
             .into_iter()

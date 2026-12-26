@@ -133,11 +133,13 @@ Stream<Progress> launch({
   required String id,
   required bool preview,
   String? account,
+  required bool demo,
   required bool mirror,
 }) => RustLib.instance.api.crateApiLaunch(
   id: id,
   preview: preview,
   account: account,
+  demo: demo,
   mirror: mirror,
 );
 
@@ -172,6 +174,12 @@ Future<void> importMod({
   preview: preview,
   path: path,
 );
+
+Future<bool> canUndoMod({required String id, required bool preview}) =>
+    RustLib.instance.api.crateApiCanUndoMod(id: id, preview: preview);
+
+Future<void> undoMod({required String id, required bool preview}) =>
+    RustLib.instance.api.crateApiUndoMod(id: id, preview: preview);
 
 Future<void> toggleMod({
   required String id,
@@ -447,12 +455,14 @@ class MigrationReview {
 }
 
 class ModPlan {
+  final String? replacing;
   final List<ModRelease> releases;
   final List<RequiredMod> edges;
   final List<String> files;
   final String digest;
 
   const ModPlan({
+    this.replacing,
     required this.releases,
     required this.edges,
     required this.files,
@@ -461,13 +471,18 @@ class ModPlan {
 
   @override
   int get hashCode =>
-      releases.hashCode ^ edges.hashCode ^ files.hashCode ^ digest.hashCode;
+      replacing.hashCode ^
+      releases.hashCode ^
+      edges.hashCode ^
+      files.hashCode ^
+      digest.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is ModPlan &&
           runtimeType == other.runtimeType &&
+          replacing == other.replacing &&
           releases == other.releases &&
           edges == other.edges &&
           files == other.files &&

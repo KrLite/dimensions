@@ -18,6 +18,7 @@ pub mod preferences;
 pub mod requirements;
 pub mod reuse;
 pub mod runtime;
+mod swap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target<'a> {

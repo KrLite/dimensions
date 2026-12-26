@@ -32,6 +32,7 @@ pub struct Project {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
+    pub replacing: Option<String>,
     pub releases: Vec<(String, String)>,
     pub files: Vec<String>,
     pub edges: Vec<(String, String)>,
@@ -73,8 +74,12 @@ fn constraints(game: &Path, repair: Option<&str>) -> Result<Vec<Requirement>, St
     }
     let mut issues = requirements::parse(&log);
     issues.retain(|issue| issue.id == id);
-    if issues.is_empty() || !issues.iter().all(requirements::can_install) {
-        return Err("No supported missing dependency in the current log".into());
+    if issues.is_empty()
+        || !issues
+            .iter()
+            .all(|r| requirements::can_install(r) && r.installed == issues[0].installed)
+    {
+        return Err("No unambiguous repair in the current log".into());
     }
     Ok(issues)
 }
@@ -672,8 +677,14 @@ impl Fabric {
     }
 }
 
+struct Outgoing {
+    path: PathBuf,
+    sha512: String,
+}
+
 #[derive(Default)]
 struct Installed {
+    outgoing: Option<Outgoing>,
     names: HashSet<String>,
     hashes: HashSet<String>,
 }
@@ -682,11 +693,18 @@ fn installed(
     game: &Path,
     versions: &[Rc<Release>],
     incoming: Option<&HashSet<String>>,
+    required: Option<&Requirement>,
 ) -> io::Result<Installed> {
     let mut installed = Installed::default();
     let dir = match directory(game, false) {
         Ok(dir) => dir,
-        Err(e) if e.kind() == ErrorKind::NotFound && incoming.is_none() => return Ok(installed),
+        Err(e)
+            if e.kind() == ErrorKind::NotFound
+                && incoming.is_none()
+                && required.is_none_or(|r| r.installed.is_none()) =>
+        {
+            return Ok(installed);
+        }
         Err(e) => return Err(e),
     };
     for entry in fs::read_dir(dir)? {
@@ -703,35 +721,70 @@ fn installed(
         if base.starts_with('.') || !base.ends_with(".jar") {
             continue;
         }
-        installed.names.insert(base);
         let path = entry.path();
         let meta = metadata(&path)?;
         if !meta.is_file() || meta.len() > MAX_JAR {
             return Err(io::Error::other(format!("Invalid installed mod: {name}")));
         }
         let candidate = !disabled && versions.iter().any(|v| v.file.size == meta.len());
-        if candidate || incoming.is_some() {
-            let file = File::open(path)?;
-            if candidate {
+        if candidate || incoming.is_some() || required.is_some() {
+            let file = File::open(&path)?;
+            let mut replace = false;
+            if incoming.is_some() || required.is_some() {
+                let fabric = match inspect(&file) {
+                    Ok(value) => Some(value),
+                    Err(_) if disabled => None,
+                    Err(e) => return Err(io::Error::other(format!("{name}: {e}"))),
+                };
+                if let Some(fabric) = fabric {
+                    if let Some(r) = required
+                        && fabric.ids().any(|id| id == &r.id)
+                    {
+                        if disabled
+                            || fabric.id != r.id
+                            || installed.outgoing.is_some()
+                            || r.installed.as_ref() != Some(&fabric.version)
+                        {
+                            return Err(io::Error::other(format!(
+                                "Conflicting or changed mod: {name}"
+                            )));
+                        }
+                        replace = true;
+                    }
+                    if !replace
+                        && incoming.is_some_and(|ids| fabric.ids().any(|id| ids.contains(id)))
+                    {
+                        return Err(io::Error::other(format!("Mod already installed: {name}")));
+                    }
+                }
+            }
+            if candidate || replace {
+                use std::io::{Seek, SeekFrom};
+                (&file).seek(SeekFrom::Start(0))?;
                 let mut hash = Sha512::new();
                 if io::copy(&mut (&file).take(meta.len() + 1), &mut hash)? != meta.len() {
                     return Err(io::Error::other(CHANGED));
                 }
-                installed.hashes.insert(format!("{:x}", hash.finalize()));
-            }
-            if let Some(ids) = incoming {
-                let fabric = match inspect(&file) {
-                    Ok(fabric) => fabric,
-                    Err(_) if disabled => continue,
-                    Err(e) => return Err(io::Error::other(format!("{name}: {e}"))),
-                };
-                if fabric.ids().any(|id| ids.contains(id)) {
-                    return Err(io::Error::other(format!("Mod already installed: {name}")));
+                let sha512 = format!("{:x}", hash.finalize());
+                if replace {
+                    installed.outgoing = Some(Outgoing { path, sha512 });
+                    continue;
                 }
+                installed.hashes.insert(sha512);
             }
         }
+        installed.names.insert(base);
+    }
+    if required.is_some_and(|r| r.installed.is_some()) && installed.outgoing.is_none() {
+        return Err(io::Error::other(CHANGED));
     }
     Ok(installed)
+}
+
+struct Review<'a> {
+    pending: Vec<&'a Artifact>,
+    digest: String,
+    outgoing: Option<Outgoing>,
 }
 
 fn review<'a>(
@@ -740,8 +793,9 @@ fn review<'a>(
     versions: &'a [Rc<Release>],
     incoming: Option<&HashSet<String>>,
     repair: Option<&str>,
-) -> Result<(Vec<&'a Artifact>, String), String> {
-    let installed = installed(game, versions, incoming).map_err(|e| e.to_string())?;
+    required: Option<&Requirement>,
+) -> Result<Review<'a>, String> {
+    let installed = installed(game, versions, incoming, required).map_err(|e| e.to_string())?;
     let mut pending = Vec::new();
     let mut digest = Sha256::new();
     let mut field = |bytes: &[u8]| {
@@ -751,6 +805,10 @@ fn review<'a>(
     field(game.as_os_str().as_encoded_bytes());
     field(mc.as_bytes());
     field(repair.unwrap_or_default().as_bytes());
+    if let Some(old) = &installed.outgoing {
+        field(old.path.as_os_str().as_encoded_bytes());
+        field(old.sha512.as_bytes());
+    }
     for (index, release) in versions.iter().enumerate() {
         let file = &release.file;
         let present = installed.hashes.contains(&file.hashes.sha512);
@@ -784,7 +842,11 @@ fn review<'a>(
     if pending.is_empty() {
         return Err("This mod is already installed".into());
     }
-    Ok((pending, format!("{:x}", digest.finalize())))
+    Ok(Review {
+        pending,
+        digest: format!("{:x}", digest.finalize()),
+        outgoing: installed.outgoing,
+    })
 }
 
 fn plan_with(
@@ -794,8 +856,13 @@ fn plan_with(
     mc: &str,
     repair: Option<&str>,
 ) -> Result<Plan, String> {
-    let versions = resolve(request, project, mc, &constraints(game, repair)?)?;
-    let (pending, digest) = review(game, mc, &versions, None, repair)?;
+    let required = constraints(game, repair)?;
+    let versions = resolve(request, project, mc, &required)?;
+    let Review {
+        pending,
+        digest,
+        outgoing,
+    } = review(game, mc, &versions, None, repair, required.first())?;
     let mut edges = Vec::new();
     for parent in &versions {
         let mut seen = [false; MAX_FILES];
@@ -817,6 +884,7 @@ fn plan_with(
         }
     }
     Ok(Plan {
+        replacing: outgoing.map(|old| old.path.file_name().unwrap().to_string_lossy().into_owned()),
         releases: versions
             .iter()
             .map(|v| (v.file.filename.clone(), v.version.clone()))
@@ -905,7 +973,11 @@ fn install_with(
     }
     let required = constraints(game, repair)?;
     let versions = resolve(request, project, mc, &required)?;
-    let (pending, current) = review(game, mc, &versions, None, repair)?;
+    let Review {
+        pending,
+        digest: current,
+        ..
+    } = review(game, mc, &versions, None, repair, required.first())?;
     if current != digest {
         return Err(CHANGED.into());
     }
@@ -933,12 +1005,24 @@ fn install_with(
         staged.push((temp, dir.join(&file.filename)));
     }
     let _lock = lock(game).map_err(|e| e.to_string())?;
-    if constraints(game, repair)? != required
-        || review(game, mc, &versions, Some(&ids), repair)?.1 != digest
-    {
+    let reviewed = review(game, mc, &versions, Some(&ids), repair, required.first())?;
+    if constraints(game, repair)? != required || reviewed.digest != digest {
         return Err(CHANGED.into());
     }
-    publish(staged)
+    if let Some(old) = reviewed.outgoing {
+        crate::swap::replace(game, &old.path, &old.sha512, staged)
+    } else {
+        publish(staged)
+    }
+}
+
+pub fn can_undo(game: &Path) -> bool {
+    crate::swap::available(game)
+}
+
+pub fn undo(game: &Path) -> Result<(), String> {
+    let _lock = lock(game).map_err(|e| e.to_string())?;
+    crate::swap::undo(game)
 }
 
 #[cfg(test)]
@@ -1044,6 +1128,50 @@ mod tests {
         assert_eq!(fs::read(game.join("mods/Pin.jar")).unwrap(), lib);
         fs::remove_file(game.join("mods/Pin.jar")).unwrap();
         assert!(plan_with(&request, game, "Root", MC, Some(&key)).is_err());
+    }
+
+    #[test]
+    fn replace_only_reviewed_jar_and_undo_all_new_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let game = tmp.path();
+        let dir = game.join("mods");
+        fs::create_dir(&dir).unwrap();
+        let log = "Mod 'Rain' (rain) 1 requires version 2 of mod 'Snow' (snow), but only the wrong version is present: 1!";
+        fs::write(game.join("launcher.log"), log).unwrap();
+        let key = repair_key(log, "snow");
+        let old = jar("snow", "1");
+        let path = dir.join("original.jar");
+        fs::write(&path, &old).unwrap();
+        let root = jar("snow", "2");
+        let lib = jar("dep", "1");
+        let mut routes = pair(&root, &lib);
+        routes["/v2/project/Root/version"][0]["version_number"] = json!("2");
+        let request = catalog(routes, |p| {
+            body(if p.ends_with("Main.jar") { &root } else { &lib })
+        });
+        let plan = plan_with(&request, game, "Root", MC, Some(&key)).unwrap();
+        assert_eq!(plan.replacing.as_deref(), Some("original.jar"));
+        let apply = || install_with(&request, game, "Root", MC, &plan.digest, Some(&key));
+        fs::write(dir.join("dup.jar"), &old).unwrap();
+        assert!(apply().is_err());
+        fs::remove_file(dir.join("dup.jar")).unwrap();
+        let renamed = dir.join("renamed.jar");
+        fs::rename(&path, &renamed).unwrap();
+        assert!(apply().is_err());
+        fs::rename(&renamed, &path).unwrap();
+        let mut changed = old.clone();
+        changed.extend_from_slice(b"modified");
+        fs::write(&path, &changed).unwrap();
+        assert!(apply().is_err());
+        assert_eq!(fs::read(&path).unwrap(), changed);
+        fs::write(&path, &old).unwrap();
+        apply().unwrap();
+        assert!(!path.exists());
+        assert_eq!(fs::read(dir.join("Main.jar")).unwrap(), root);
+        assert!(can_undo(game));
+        undo(game).unwrap();
+        assert_eq!(fs::read(path).unwrap(), old);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
     }
 
     #[test]

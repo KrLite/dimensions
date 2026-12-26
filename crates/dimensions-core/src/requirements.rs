@@ -123,7 +123,9 @@ pub fn parse(log: &str) -> Vec<Requirement> {
 }
 
 pub fn can_install(r: &Requirement) -> bool {
-    r.installed.is_none()
+    r.installed
+        .as_ref()
+        .is_none_or(|v| Version::parse(v).is_some() && !accepts(r, v))
         && valid_id(&r.id)
         && !matches!(
             r.id.as_str(),
@@ -333,7 +335,7 @@ mod tests {
         assert_eq!(rows[1].parent, "Iris 1.7.0+mc1.20.6");
         assert_eq!(rows[1].target, "Sodium");
         assert_eq!(rows[1].installed.as_deref(), Some("0.5.7+mc1.20.6"));
-        assert!(!can_install(&rows[1]));
+        assert!(can_install(&rows[1]));
         assert_eq!(rows[2].id, "java");
         assert_eq!(rows[2].installed.as_deref(), Some("17"));
     }

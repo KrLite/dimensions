@@ -179,8 +179,9 @@ pub fn enabled_versions(
             regular(path)?;
             if let Ok(item) = inspect(&File::open(path)?)
                 && issues.iter().any(|r| r.id == item.id)
+                && versions.insert(item.id, item.version).is_some()
             {
-                versions.insert(item.id, item.version);
+                return Err(io::Error::other("Duplicate enabled Fabric ID"));
             }
         }
         Ok(())

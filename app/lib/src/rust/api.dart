@@ -7,7 +7,53 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `data`, `fabric_game`, `game`, `instance`, `profiles`, `run`
+// These functions are ignored because they are not marked as `pub`: `data`, `fabric_game`, `game`, `instance`, `profiles`, `run`, `sample`, `storage`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Meter`
+
+Future<AppSettings> settingsGet({required bool preview}) =>
+    RustLib.instance.api.crateApiSettingsGet(preview: preview);
+
+Future<void> settingsSave({
+  required bool preview,
+  required AppSettings value,
+}) => RustLib.instance.api.crateApiSettingsSave(preview: preview, value: value);
+
+Future<MigrationReview> inspectLauncher({required String source}) =>
+    RustLib.instance.api.crateApiInspectLauncher(source: source);
+
+Future<Instance> importLauncher({
+  required bool preview,
+  required String source,
+  required String name,
+  required bool reuse,
+  required String fingerprint,
+}) => RustLib.instance.api.crateApiImportLauncher(
+  preview: preview,
+  source: source,
+  name: name,
+  reuse: reuse,
+  fingerprint: fingerprint,
+);
+
+Future<void> batchArchive({
+  required bool preview,
+  required List<String> ids,
+  required bool archived,
+}) => RustLib.instance.api.crateApiBatchArchive(
+  preview: preview,
+  ids: ids,
+  archived: archived,
+);
+
+Future<Instance> copyInstance({
+  required bool preview,
+  required String id,
+  required String name,
+}) => RustLib.instance.api.crateApiCopyInstance(
+  preview: preview,
+  id: id,
+  name: name,
+);
 
 Future<List<Instance>> listInstances({required bool preview}) =>
     RustLib.instance.api.crateApiListInstances(preview: preview);
@@ -188,6 +234,45 @@ Stream<PackEvent> installPack({
   selected: selected,
 );
 
+class AppSettings {
+  final String language;
+  final String appearance;
+  final int memoryMb;
+  final String java21;
+  final String java25;
+  final String games;
+
+  const AppSettings({
+    required this.language,
+    required this.appearance,
+    required this.memoryMb,
+    required this.java21,
+    required this.java25,
+    required this.games,
+  });
+
+  @override
+  int get hashCode =>
+      language.hashCode ^
+      appearance.hashCode ^
+      memoryMb.hashCode ^
+      java21.hashCode ^
+      java25.hashCode ^
+      games.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AppSettings &&
+          runtimeType == other.runtimeType &&
+          language == other.language &&
+          appearance == other.appearance &&
+          memoryMb == other.memoryMb &&
+          java21 == other.java21 &&
+          java25 == other.java25 &&
+          games == other.games;
+}
+
 class GameMod {
   final String filename;
   final String name;
@@ -265,6 +350,49 @@ class Instance {
           memoryMb == other.memoryMb &&
           lastPlayed == other.lastPlayed &&
           coverPath == other.coverPath;
+}
+
+class MigrationReview {
+  final String fingerprint;
+  final String name;
+  final String version;
+  final bool fabric;
+  final String loader;
+  final int files;
+  final PlatformInt64 bytes;
+
+  const MigrationReview({
+    required this.fingerprint,
+    required this.name,
+    required this.version,
+    required this.fabric,
+    required this.loader,
+    required this.files,
+    required this.bytes,
+  });
+
+  @override
+  int get hashCode =>
+      fingerprint.hashCode ^
+      name.hashCode ^
+      version.hashCode ^
+      fabric.hashCode ^
+      loader.hashCode ^
+      files.hashCode ^
+      bytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MigrationReview &&
+          runtimeType == other.runtimeType &&
+          fingerprint == other.fingerprint &&
+          name == other.name &&
+          version == other.version &&
+          fabric == other.fabric &&
+          loader == other.loader &&
+          files == other.files &&
+          bytes == other.bytes;
 }
 
 class ModPlan {
@@ -372,15 +500,27 @@ class Progress {
   final Stage stage;
   final int verified;
   final int total;
+  final PlatformInt64 remaining;
+  final PlatformInt64 speed;
+  final int pid;
 
   const Progress({
     required this.stage,
     required this.verified,
     required this.total,
+    required this.remaining,
+    required this.speed,
+    required this.pid,
   });
 
   @override
-  int get hashCode => stage.hashCode ^ verified.hashCode ^ total.hashCode;
+  int get hashCode =>
+      stage.hashCode ^
+      verified.hashCode ^
+      total.hashCode ^
+      remaining.hashCode ^
+      speed.hashCode ^
+      pid.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -389,7 +529,10 @@ class Progress {
           runtimeType == other.runtimeType &&
           stage == other.stage &&
           verified == other.verified &&
-          total == other.total;
+          total == other.total &&
+          remaining == other.remaining &&
+          speed == other.speed &&
+          pid == other.pid;
 }
 
 class Project {

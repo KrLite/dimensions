@@ -34,7 +34,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
+  AppSettings dco_decode_app_settings(dynamic raw);
+
+  @protected
   bool dco_decode_bool(dynamic raw);
+
+  @protected
+  AppSettings dco_decode_box_autoadd_app_settings(dynamic raw);
 
   @protected
   Instance dco_decode_box_autoadd_instance(dynamic raw);
@@ -68,6 +74,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Project> dco_decode_list_project(dynamic raw);
+
+  @protected
+  MigrationReview dco_decode_migration_review(dynamic raw);
 
   @protected
   ModPlan dco_decode_mod_plan(dynamic raw);
@@ -122,7 +131,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  AppSettings sse_decode_app_settings(SseDeserializer deserializer);
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
+  AppSettings sse_decode_box_autoadd_app_settings(SseDeserializer deserializer);
 
   @protected
   Instance sse_decode_box_autoadd_instance(SseDeserializer deserializer);
@@ -156,6 +171,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Project> sse_decode_list_project(SseDeserializer deserializer);
+
+  @protected
+  MigrationReview sse_decode_migration_review(SseDeserializer deserializer);
 
   @protected
   ModPlan sse_decode_mod_plan(SseDeserializer deserializer);
@@ -215,7 +233,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
+  void sse_encode_app_settings(AppSettings self, SseSerializer serializer);
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_app_settings(
+    AppSettings self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_instance(Instance self, SseSerializer serializer);
@@ -252,6 +279,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_project(List<Project> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_migration_review(
+    MigrationReview self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_mod_plan(ModPlan self, SseSerializer serializer);

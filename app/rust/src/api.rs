@@ -1,6 +1,6 @@
 use crate::frb_generated::StreamSink;
 use dimensions_core::{
-    accounts, library, modrinth, mods, pack,
+    accounts, library, migration, modrinth, mods, pack, preferences, reuse,
     runtime::{self, Phase},
 };
 use std::{
@@ -22,6 +22,140 @@ fn data(preview: bool) -> Result<PathBuf, String> {
             })
         })
         .ok_or_else(|| "Cannot locate application data".into())
+}
+
+// Keep published game paths stable while the launcher or an importer uses them.
+fn storage(root: &Path, exclusive: bool) -> Result<fs::File, String> {
+    fs::create_dir_all(root).map_err(|e| e.to_string())?;
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(root.join("storage.lock"))
+        .map_err(|e| e.to_string())?;
+    let result = if exclusive {
+        file.try_lock()
+    } else {
+        file.try_lock_shared()
+    };
+    result
+        .map_err(|_| "Game storage is in use. Finish active tasks before moving it.".to_string())?;
+    Ok(file)
+}
+
+pub struct AppSettings {
+    pub language: String,
+    pub appearance: String,
+    pub memory_mb: u32,
+    pub java21: String,
+    pub java25: String,
+    pub games: String,
+}
+
+pub fn settings_get(preview: bool) -> Result<AppSettings, String> {
+    let value = preferences::load(&data(preview)?)?;
+    Ok(AppSettings {
+        language: value.language,
+        appearance: value.appearance,
+        memory_mb: value.memory_mb,
+        java21: value.java21,
+        java25: value.java25,
+        games: value.games,
+    })
+}
+
+pub fn settings_save(preview: bool, value: AppSettings) -> Result<(), String> {
+    let root = data(preview)?;
+    fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    let _configuration = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(root.join("settings.lock"))
+        .map_err(|e| e.to_string())?;
+    _configuration
+        .try_lock()
+        .map_err(|_| "Another settings change is in progress")?;
+    let _lock = storage(&root, preferences::load(&root)?.games != value.games)?;
+    preferences::save(
+        &root,
+        preferences::Preferences {
+            language: value.language,
+            appearance: value.appearance,
+            memory_mb: value.memory_mb,
+            java21: value.java21,
+            java25: value.java25,
+            games: value.games,
+        },
+    )
+}
+
+pub struct MigrationReview {
+    pub fingerprint: String,
+    pub name: String,
+    pub version: String,
+    pub fabric: bool,
+    pub loader: String,
+    pub files: u32,
+    pub bytes: i64,
+}
+
+pub fn inspect_launcher(source: String) -> Result<MigrationReview, String> {
+    let review = migration::inspect(Path::new(&source))?;
+    Ok(MigrationReview {
+        fingerprint: review.fingerprint,
+        name: review.name,
+        version: review.version,
+        fabric: review.fabric,
+        loader: review.loader,
+        files: review.files,
+        bytes: review.bytes as i64,
+    })
+}
+
+pub fn import_launcher(
+    preview: bool,
+    source: String,
+    name: String,
+    reuse: bool,
+    fingerprint: String,
+) -> Result<Instance, String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    let source = Path::new(&source);
+    if reuse {
+        let launcher = source
+            .parent()
+            .filter(|parent| parent.ends_with("instances"))
+            .and_then(Path::parent)
+            .ok_or("Select a folder under the launcher's instances directory")?;
+        let review = migration::inspect(source)?;
+        if review.fingerprint != fingerprint {
+            return Err("Source changed. Review it again.".into());
+        }
+        let _lock = runtime::lock(&root)?;
+        reuse::reuse(&root, launcher, &review.version, review.fabric)?;
+    }
+    migration::import(&root, source, name, &fingerprint).map(|row| instance(&root, row))
+}
+
+pub fn batch_archive(preview: bool, ids: Vec<String>, archived: bool) -> Result<(), String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    let mut locks = Vec::new();
+    if archived {
+        for id in &ids {
+            locks.push(runtime::instance_lock(&root, id)?);
+        }
+    }
+    library::batch_archive(&root.join("instances"), &ids, archived)
+}
+
+pub fn copy_instance(preview: bool, id: String, name: String) -> Result<Instance, String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    migration::duplicate(&root, &id, name).map(|row| instance(&root, row))
 }
 
 pub struct Instance {
@@ -65,7 +199,14 @@ pub fn create_instance(
     preview: bool,
 ) -> Result<Instance, String> {
     let root = data(preview)?;
-    library::create(&root.join("instances"), name, version, fabric).map(|v| instance(&root, v))
+    library::create_with_memory(
+        &root.join("instances"),
+        name,
+        version,
+        fabric,
+        preferences::load(&root)?.memory_mb,
+    )
+    .map(|v| instance(&root, v))
 }
 pub fn update_instance(
     id: String,
@@ -76,6 +217,7 @@ pub fn update_instance(
     preview: bool,
 ) -> Result<Instance, String> {
     let root = data(preview)?;
+    let _stable = storage(&root, false)?;
     let _lock = if archived {
         Some(runtime::instance_lock(&root, &id)?)
     } else {
@@ -158,6 +300,9 @@ pub struct Progress {
     pub stage: Stage,
     pub verified: u32,
     pub total: u32,
+    pub remaining: i64,
+    pub speed: i64,
+    pub pid: u32,
 }
 static PREPARING: Mutex<Option<(String, std::sync::Arc<AtomicBool>)>> = Mutex::new(None);
 
@@ -195,6 +340,8 @@ fn run(
     sink: &StreamSink<Progress>,
 ) -> Result<(), String> {
     let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    let meter = Mutex::new(Meter { last: None });
     let cancel = std::sync::Arc::new(AtomicBool::new(false));
     {
         let mut state = PREPARING.lock().unwrap();
@@ -209,7 +356,12 @@ fn run(
         account.as_deref(),
         mirror,
         &cancel,
-        &|phase, verified, total| {
+        &|phase, verified, total, bytes, remaining| {
+            let pid = if let Phase::Running(pid) = phase {
+                pid
+            } else {
+                0
+            };
             let stage = match phase {
                 Phase::Metadata => Stage::Metadata,
                 Phase::Java => Stage::Java,
@@ -220,16 +372,24 @@ fn run(
                     *PREPARING.lock().unwrap() = None;
                     Stage::Starting
                 }
-                Phase::Running => Stage::Running,
+                Phase::Running(_) => Stage::Running,
             };
-            if total > 200 && verified != total && !verified.is_multiple_of(20) {
+            let Some(speed) =
+                meter
+                    .lock()
+                    .unwrap()
+                    .sample(phase, bytes, verified == total || bytes == 0)
+            else {
                 return;
-            }
+            };
             if sink
                 .add(Progress {
                     stage,
                     verified: verified as u32,
                     total: total as u32,
+                    remaining: remaining as i64,
+                    speed,
+                    pid,
                 })
                 .is_err()
             {
@@ -248,6 +408,29 @@ fn run(
         Ok(())
     } else {
         result
+    }
+}
+
+struct Meter {
+    last: Option<(Phase, std::time::Instant, u64)>,
+}
+impl Meter {
+    fn sample(&mut self, phase: Phase, bytes: u64, finished: bool) -> Option<i64> {
+        let now = std::time::Instant::now();
+        let mut speed = 0;
+        if let Some((previous, then, start)) = self.last {
+            if previous == phase && bytes >= start {
+                let elapsed = now.duration_since(then);
+                if !finished && elapsed.as_millis() < 200 {
+                    return None;
+                }
+                if elapsed.as_millis() >= 100 {
+                    speed = ((bytes - start) as f64 / elapsed.as_secs_f64()) as i64;
+                }
+            }
+        }
+        self.last = Some((phase, now, bytes));
+        Some(speed)
     }
 }
 
@@ -314,10 +497,12 @@ pub fn list_mods(id: String, preview: bool) -> Result<Vec<GameMod>, String> {
         .collect())
 }
 pub fn import_mod(id: String, preview: bool, path: String) -> Result<(), String> {
+    let _stable = storage(&data(preview)?, false)?;
     let _lock = runtime::instance_lock(&data(preview)?, &id)?;
     mods::import(&fabric_game(preview, &id)?.0, Path::new(&path))
 }
 pub fn toggle_mod(id: String, preview: bool, filename: String) -> Result<(), String> {
+    let _stable = storage(&data(preview)?, false)?;
     let _lock = runtime::instance_lock(&data(preview)?, &id)?;
     mods::toggle(&fabric_game(preview, &id)?.0, &filename)
 }
@@ -354,6 +539,7 @@ pub fn install_mod(
     project: String,
     digest: String,
 ) -> Result<(), String> {
+    let _stable = storage(&data(preview)?, false)?;
     let _lock = runtime::instance_lock(&data(preview)?, &id)?;
     let (folder, mc) = fabric_game(preview, &id)?;
     modrinth::install(&folder, &project, &mc, &digest)
@@ -404,6 +590,7 @@ pub fn install_pack(
     };
     PACK_CANCEL.store(false, Ordering::Release);
     let result = data(preview).and_then(|root| {
+        let _stable = storage(&root, false)?;
         pack::install(
             &root,
             Path::new(&path),
@@ -438,5 +625,34 @@ pub fn install_pack(
             let _ = sink.add_error(e);
         }
         Err(_) => (),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn samples_do_not_carry_bytes_across_phases_or_retries() {
+        let mut meter = Meter {
+            last: Some((
+                Phase::Assets,
+                std::time::Instant::now() - std::time::Duration::from_secs(1),
+                1000,
+            )),
+        };
+        let speed = meter.sample(Phase::Assets, 2000, false).unwrap();
+        assert!(speed > 0 && speed <= 1000);
+        assert_eq!(meter.sample(Phase::Libraries, 50, false), Some(0));
+        assert_eq!(meter.sample(Phase::Libraries, 0, true), Some(0));
+    }
+    #[test]
+    fn relocation_excludes_publishers_without_serializing_clients() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = storage(tmp.path(), false).unwrap();
+        let b = storage(tmp.path(), false).unwrap();
+        assert!(storage(tmp.path(), true).is_err());
+        drop((a, b));
+        let _moving = storage(tmp.path(), true).unwrap();
+        assert!(storage(tmp.path(), false).is_err());
     }
 }

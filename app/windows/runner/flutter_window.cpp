@@ -1,8 +1,112 @@
 #include "flutter_window.h"
 
+#include <flutter/method_channel.h>
+#include <flutter/standard_method_codec.h>
+#include <tlhelp32.h>
+
+#include <cstdint>
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
+
+namespace {
+
+constexpr bool IsGamePid(int64_t pid, uint32_t self) {
+  return pid > 0 && pid <= UINT32_MAX && pid != self;
+}
+
+static_assert(IsGamePid(42, 7) && IsGamePid(0x80000000LL, 7));
+static_assert(!IsGamePid(7, 7) && !IsGamePid(-1, 7) && !IsGamePid(0, 7));
+static_assert(!IsGamePid(0x10000002aLL, 7));  // Must not truncate to PID 42.
+
+bool IsDirectChild(DWORD pid, HANDLE process) {
+  HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snapshot == INVALID_HANDLE_VALUE) {
+    return false;
+  }
+  PROCESSENTRY32W entry{};
+  entry.dwSize = sizeof(entry);
+  BOOL found = Process32FirstW(snapshot, &entry);
+  while (found && entry.th32ProcessID != pid) {
+    found = Process32NextW(snapshot, &entry);
+  }
+  CloseHandle(snapshot);
+  if (!found || entry.th32ParentProcessID != GetCurrentProcessId()) {
+    return false;
+  }
+
+  // A process can outlive its parent and retain a since-reused parent PID.
+  FILETIME parent_start, child_start, exit, kernel, user;
+  return GetProcessTimes(GetCurrentProcess(), &parent_start, &exit, &kernel,
+                         &user) &&
+         GetProcessTimes(process, &child_start, &exit, &kernel, &user) &&
+         CompareFileTime(&parent_start, &child_start) <= 0;
+}
+
+struct WindowSearch {
+  DWORD pid;
+  HWND window;
+};
+
+BOOL CALLBACK FindGameWindow(HWND window, LPARAM data) {
+  auto& search = *reinterpret_cast<WindowSearch*>(data);
+  DWORD owner = 0;
+  GetWindowThreadProcessId(window, &owner);
+  if (owner != search.pid || !IsWindowVisible(window) ||
+      GetWindow(window, GW_OWNER) != nullptr) {
+    return TRUE;
+  }
+  search.window = window;
+  return FALSE;
+}
+
+bool RequestGameWindow(int64_t pid, bool close) {
+  if (!IsGamePid(pid, GetCurrentProcessId())) {
+    return false;
+  }
+  WindowSearch search{static_cast<DWORD>(pid), nullptr};
+  HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE,
+                               FALSE, search.pid);
+  if (!process) {
+    return false;
+  }
+  bool success = false;
+  if (IsDirectChild(search.pid, process)) {
+    EnumWindows(FindGameWindow, reinterpret_cast<LPARAM>(&search));
+    if (search.window && WaitForSingleObject(process, 0) == WAIT_TIMEOUT) {
+      if (close) {
+        success = PostMessageW(search.window, WM_CLOSE, 0, 0) != FALSE;
+      } else {
+        if (IsIconic(search.window)) {
+          ShowWindowAsync(search.window, SW_RESTORE);
+        }
+        success = SetForegroundWindow(search.window) != FALSE;
+      }
+    }
+  }
+  CloseHandle(process);
+  return success;
+}
+
+void RegisterGameWindowChannel(flutter::FlutterEngine* engine) {
+  flutter::MethodChannel<flutter::EncodableValue> channel(
+      engine->messenger(), "dev.krlite.dimensions/game-window",
+      &flutter::StandardMethodCodec::GetInstance());
+  channel.SetMethodCallHandler([](const auto& call, auto result) {
+    const bool close = call.method_name() == "close";
+    if (!close && call.method_name() != "focus") {
+      result->NotImplemented();
+      return;
+    }
+    const auto* args = call.arguments();
+    const auto* small = std::get_if<int32_t>(args);
+    const auto* large = std::get_if<int64_t>(args);
+    const int64_t pid = small ? *small : (large ? *large : 0);
+    result->Success(flutter::EncodableValue(RequestGameWindow(pid, close)));
+  });
+}
+
+}  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -25,6 +129,7 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  RegisterGameWindowChannel(flutter_controller_->engine());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {

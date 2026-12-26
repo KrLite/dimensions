@@ -6,20 +6,24 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge.dart'
 import 'package:prism_ui/prism_ui.dart';
 
 import 'src/rust/api.dart';
+import 'strings.dart';
 
 Future<Instance?> importPack(BuildContext context, bool preview) async {
   final XFile? file;
   try {
     file = await openFile(
-      acceptedTypeGroups: const [
-        XTypeGroup(label: 'Modrinth modpack', extensions: ['mrpack']),
+      acceptedTypeGroups: [
+        XTypeGroup(
+          label: tr('Modrinth modpack', 'Modrinth 整合包'),
+          extensions: const ['mrpack'],
+        ),
       ],
     );
   } on PlatformException {
     if (!context.mounted) return null;
     return showFloatingDialog<Instance>(
       context: context,
-      child: const _ImportError('Could not open the file picker.'),
+      child: _ImportError(tr('Could not open the file picker.', '无法打开文件选择器。')),
     );
   }
   if (file == null || !context.mounted) return null;
@@ -36,11 +40,11 @@ class _ImportError extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: 'Cannot Import Modpack',
+    title: tr('Cannot Import Modpack', '无法导入整合包'),
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('Close'),
+        child: Text(tr('Close', '关闭')),
       ),
     ],
     child: Text(message),
@@ -168,12 +172,12 @@ class _PackDialogState extends State<_PackDialog> {
                       actions: [
                         TextButton(
                           onPressed: () => Navigator.pop(context),
-                          child: const Text('Cancel'),
+                          child: Text(tr('Cancel', '取消')),
                         ),
                         TextButton(
                           key: ValueKey(name.text.trim().isEmpty),
                           onPressed: name.text.trim().isEmpty ? null : install,
-                          child: const Text('Install'),
+                          child: Text(tr('Install', '安装')),
                         ),
                       ],
                     ),
@@ -193,10 +197,10 @@ class _PackDialogState extends State<_PackDialog> {
       canPop: !installing,
       child: AlertDialog(
         title: !installing
-            ? 'Reading Modpack'
+            ? tr('Reading Modpack', '正在读取整合包')
             : cancelling
-            ? 'Cancelling…'
-            : 'Installing Modpack',
+            ? tr('Cancelling…', '正在取消…')
+            : tr('Installing Modpack', '正在安装整合包'),
         actions: [
           TextButton(
             key: ValueKey(cancelling),
@@ -205,7 +209,7 @@ class _PackDialogState extends State<_PackDialog> {
                 : installing
                 ? cancel
                 : () => Navigator.pop(context),
-            child: const Text('Cancel'),
+            child: Text(tr('Cancel', '取消')),
           ),
         ],
         child: Column(
@@ -214,7 +218,7 @@ class _PackDialogState extends State<_PackDialog> {
           children: [
             if (event != null && event.total > 0) ...[
               LinearProgressIndicator(value: event.done / event.total),
-              Text('${event.done} of ${event.total}'),
+              Text('${event.done} ${tr('of', '/')} ${event.total}'),
             ] else
               const LinearProgressIndicator(),
             if (error != null) problem(),
@@ -232,29 +236,37 @@ class _PackDialogState extends State<_PackDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 12,
           children: [
-            Text('Import Modpack', style: AppTextStyle.headline.of(context)),
+            Text(
+              tr('Import Modpack', '导入整合包'),
+              style: AppTextStyle.headline.of(context),
+            ),
             if (error != null) problem(),
             FilledInputTheme(
               child: Semantics(
-                label: 'Instance name',
+                label: tr('Instance name', '实例名称'),
                 child: TextField(
                   controller: name,
-                  decoration: const InputDecoration(hintText: 'Instance name'),
+                  decoration: InputDecoration(
+                    hintText: tr('Instance name', '实例名称'),
+                  ),
                 ),
               ),
             ),
             Text(
-              'Minecraft ${pack.version} · ${pack.fabric ? 'Fabric' : 'Vanilla'}',
+              'Minecraft ${pack.version} · ${pack.fabric ? 'Fabric' : tr('Vanilla', '原版')}',
             ),
-            const Text(
-              'Modpacks can run code on your computer. Only install packs you trust.',
+            Text(
+              tr(
+                'Modpacks can run code on your computer. Only install packs you trust.',
+                '整合包可以在你的电脑上运行代码。请只安装你信任的整合包。',
+              ),
             ),
           ],
         ),
       ),
-      ...files('Optional files', pack.optional, optional: true),
-      ...files('Required files', pack.requiredFiles),
-      ...files('Included files', pack.overrides),
+      ...files(tr('Optional files', '可选文件'), pack.optional, optional: true),
+      ...files(tr('Required files', '必需文件'), pack.requiredFiles),
+      ...files(tr('Included files', '内置文件'), pack.overrides),
     ],
   );
 

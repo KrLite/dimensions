@@ -5,6 +5,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge.dart'
 import 'package:prism_ui/prism_ui.dart';
 
 import 'src/rust/api.dart';
+import 'strings.dart';
 
 class ModsPanel extends StatefulWidget {
   const ModsPanel({
@@ -65,7 +66,7 @@ class _ModsPanelState extends State<ModsPanel> {
 
   String _message(Object error) => error is AnyhowException
       ? error.message
-      : 'Could not complete the mod operation.';
+      : tr('Could not complete the mod operation.', '无法完成模组操作。');
 
   Future<void> _run<T>(
     String activity,
@@ -100,7 +101,7 @@ class _ModsPanelState extends State<ModsPanel> {
   void _toggle(GameMod mod) {
     if (!_canChange) return;
     _run<void>(
-      'Updating ${mod.name}',
+      '${tr('Updating', '正在更新')} ${mod.name}',
       () => toggleMod(id: _id, preview: widget.preview, filename: mod.filename),
       (_) => _mods = null,
     );
@@ -109,7 +110,7 @@ class _ModsPanelState extends State<ModsPanel> {
   void _import() {
     if (!_canChange) return;
     _run<bool>(
-      'Importing JAR',
+      tr('Importing JAR', '正在导入 JAR'),
       () async {
         final request = _request;
         final file = await openFile(
@@ -142,7 +143,7 @@ class _ModsPanelState extends State<ModsPanel> {
     final query = _query.text.trim();
     if (query.isEmpty) return;
     _run<List<Project>>(
-      'Searching Modrinth',
+      tr('Searching Modrinth', '正在搜索 Modrinth'),
       () => searchMods(id: _id, preview: widget.preview, query: query),
       (projects) => _projects = projects,
     );
@@ -150,7 +151,7 @@ class _ModsPanelState extends State<ModsPanel> {
 
   void _plan(Project project) {
     _run<ModPlan>(
-      'Checking files',
+      tr('Checking files', '正在检查文件'),
       () => planMod(id: _id, preview: widget.preview, project: project.id),
       (plan) => _review = (project: project, plan: plan),
     );
@@ -159,7 +160,7 @@ class _ModsPanelState extends State<ModsPanel> {
   void _install(_Review review) {
     if (!_canChange) return;
     _run<void>(
-      'Installing ${review.project.title}',
+      '${tr('Installing', '正在安装')} ${review.project.title}',
       () => installMod(
         id: _id,
         preview: widget.preview,
@@ -203,17 +204,20 @@ class _ModsPanelState extends State<ModsPanel> {
     if (ready && snapshot.hasError) {
       return _problem(
         _message(snapshot.error!),
-        'Retry',
+        tr('Retry', '重试'),
         () => setState(() => _mods = null),
       );
     }
     final mods = snapshot.data;
     if (mods == null) {
-      return const Center(
-        child: ActivityIndicator(size: 24, semanticLabel: 'Loading mods'),
+      return Center(
+        child: ActivityIndicator(
+          size: 24,
+          semanticLabel: tr('Loading mods', '正在加载模组'),
+        ),
       );
     }
-    if (mods.isEmpty) return _notice('No mods installed');
+    if (mods.isEmpty) return _notice(tr('No mods installed', '尚未安装模组'));
     final filter = _filter.text.trim().toLowerCase();
     final matches = filter.isEmpty
         ? mods
@@ -225,7 +229,7 @@ class _ModsPanelState extends State<ModsPanel> {
                     mod.version.toLowerCase().contains(filter),
               )
               .toList(growable: false);
-    if (matches.isEmpty) return _notice('No matching mods');
+    if (matches.isEmpty) return _notice(tr('No matching mods', '没有匹配的模组'));
     return ListView.builder(
       itemCount: matches.length,
       itemBuilder: (context, index) {
@@ -253,7 +257,7 @@ class _ModsPanelState extends State<ModsPanel> {
   Widget _results() {
     final projects = _projects;
     if (projects == null) return const SizedBox.shrink();
-    if (projects.isEmpty) return _notice('No matching mods');
+    if (projects.isEmpty) return _notice(tr('No matching mods', '没有匹配的模组'));
     return ListView.builder(
       itemCount: projects.length,
       itemBuilder: (context, index) {
@@ -272,7 +276,7 @@ class _ModsPanelState extends State<ModsPanel> {
           trailing: TextButton(
             key: ValueKey(_busy),
             onPressed: _busy ? null : () => _plan(project),
-            child: const Text('Review'),
+            child: Text(tr('Review', '查看详情')),
           ),
         );
       },
@@ -289,12 +293,14 @@ class _ModsPanelState extends State<ModsPanel> {
             _resetSearch();
             _browsing = false;
           }),
-          child: const Text('Back'),
+          child: Text(tr('Back', '返回')),
         ),
       Expanded(
         child: SearchField(
           controller: _browsing ? _query : _filter,
-          hintText: _browsing ? 'Search Modrinth' : 'Filter mods',
+          hintText: _browsing
+              ? tr('Search Modrinth', '搜索 Modrinth')
+              : tr('Filter mods', '筛选模组'),
           autofocus: _browsing,
           autocorrect: false,
           fill: context.colorScheme.surfaceContainerHigh,
@@ -309,13 +315,13 @@ class _ModsPanelState extends State<ModsPanel> {
           // Prism 0.2 synchronously dirties the old button when enabled changes.
           key: ValueKey(_busy || _query.text.trim().isEmpty),
           onPressed: _busy || _query.text.trim().isEmpty ? null : _search,
-          child: const Text('Search'),
+          child: Text(tr('Search', '搜索')),
         )
       else ...[
         TextButton(
           key: ValueKey(('import', _canChange)),
           onPressed: _canChange ? _import : null,
-          child: const Text('Import JAR'),
+          child: Text(tr('Import JAR', '导入 JAR')),
         ),
         FilledButton(
           key: ValueKey(('browse', _busy)),
@@ -342,7 +348,10 @@ class _ModsPanelState extends State<ModsPanel> {
           _toolbar()
         else
           Text(
-            'Install ${review.project.title}?',
+            tr(
+              'Install ${review.project.title}?',
+              '要安装 ${review.project.title} 吗？',
+            ),
             style: AppTextStyle.headline.of(context),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
@@ -350,11 +359,15 @@ class _ModsPanelState extends State<ModsPanel> {
         if (_activity case final activity?)
           Center(child: ActivityIndicator(size: 20, semanticLabel: activity)),
         if (_error case final error?)
-          _problem(error, 'Dismiss', () => setState(() => _error = null)),
+          _problem(
+            error,
+            tr('Dismiss', '关闭'),
+            () => setState(() => _error = null),
+          ),
         if (review != null) ...[
           Expanded(
             child: review.plan.files.isEmpty
-                ? _notice('No files to install')
+                ? _notice(tr('No files to install', '没有需要安装的文件'))
                 : ListView.builder(
                     itemCount: review.plan.files.length,
                     itemBuilder: (context, index) => Padding(
@@ -378,13 +391,13 @@ class _ModsPanelState extends State<ModsPanel> {
                         _review = null;
                         _error = null;
                       }),
-                child: const Text('Cancel'),
+                child: Text(tr('Cancel', '取消')),
               ),
               FilledButton(
                 onPressed: _canChange && review.plan.files.isNotEmpty
                     ? () => _install(review)
                     : null,
-                child: const Text('Install'),
+                child: Text(tr('Install', '安装')),
               ),
             ],
           ),

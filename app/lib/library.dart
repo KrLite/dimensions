@@ -1,7 +1,7 @@
 part of 'main.dart';
 
 String _description(Instance row) =>
-    '${row.version} · ${row.fabric ? 'Fabric 0.20.1' : 'Vanilla'}';
+    '${row.version} · ${row.fabric ? 'Fabric 0.20.1' : tr('Vanilla', '原版')}';
 
 typedef _Guard = Future<void> Function(Future<void> Function());
 
@@ -82,12 +82,15 @@ class _LibraryState extends State<_Library> {
       spacing: 10,
       children: [
         SearchField(
-          hintText: 'Search instances',
+          hintText: tr('Search instances', '搜索实例'),
           onChanged: (value) => setState(() => query = value),
         ),
         SegmentedControl<bool>(
           value: archived,
-          segments: const [(false, 'Instances'), (true, 'Archived')],
+          segments: [
+            (false, tr('Instances', '实例')),
+            (true, tr('Archived', '已归档')),
+          ],
           onChanged: (v) => setState(() => archived = v),
         ),
         Expanded(
@@ -95,10 +98,10 @@ class _LibraryState extends State<_Library> {
               ? Center(
                   child: Text(
                     query.isNotEmpty
-                        ? 'No matches'
+                        ? tr('No matches', '没有匹配的实例')
                         : archived
-                        ? 'No archived instances'
-                        : 'No instances',
+                        ? tr('No archived instances', '没有已归档的实例')
+                        : tr('No instances', '还没有实例'),
                   ),
                 )
               : ListView.builder(
@@ -131,10 +134,10 @@ class _LibraryState extends State<_Library> {
                                   onPressed: widget.locked
                                       ? null
                                       : () => update(row, archive: false),
-                                  child: const Text('Restore'),
+                                  child: Text(tr('Restore', '恢复')),
                                 )
                               : row.pinned
-                              ? const Text('Pinned')
+                              ? Text(tr('Pinned', '已固定'))
                               : null,
                         ),
                       ),
@@ -146,11 +149,11 @@ class _LibraryState extends State<_Library> {
           children: [
             TextButton(
               onPressed: () => widget.onAdd(),
-              child: const Text('New Instance'),
+              child: Text(tr('New Instance', '新建实例')),
             ),
             TextButton(
               onPressed: () => widget.onAdd(pack: true),
-              child: const Text('Import…'),
+              child: Text(tr('Import…', '导入…')),
             ),
           ],
         ),
@@ -167,7 +170,7 @@ class _LibraryState extends State<_Library> {
           if (compact)
             TextButton(
               onPressed: () => setState(() => compactDetail = false),
-              child: const Text('Back'),
+              child: Text(tr('Back', '返回')),
             ),
           Expanded(
             child: Column(
@@ -188,20 +191,20 @@ class _LibraryState extends State<_Library> {
           ),
           TextButton(
             onPressed: () => widget.onHome(row),
-            child: const Text('Show on Home'),
+            child: Text(tr('Show on Home', '在首页显示')),
           ),
           FilledButton(
             key: ValueKey(widget.locked),
             onPressed: widget.locked ? null : () => widget.onPlay(row),
-            child: const Text('Play'),
+            child: Text(tr('Play', '启动游戏')),
           ),
         ],
       ),
       SegmentedControl<_Tab>(
         segments: [
-          (_Tab.settings, 'Settings'),
-          if (row.fabric) (_Tab.mods, 'Mods'),
-          (_Tab.logs, 'Logs'),
+          (_Tab.settings, tr('Settings', '设置')),
+          if (row.fabric) (_Tab.mods, tr('Mods', '模组')),
+          (_Tab.logs, tr('Logs', '日志')),
         ],
         value: tab,
         onChanged: (t) => setState(() => tab = t),
@@ -302,7 +305,7 @@ class _EditorState extends State<_Editor> {
   void duplicate() => widget.guard(() async {
     final row = await duplicateInstance(
       id: widget.row.id,
-      name: '${widget.row.name} Copy',
+      name: '${widget.row.name} ${tr('Copy', '副本')}',
       preview: _preview,
     );
     await widget.refresh(row.id);
@@ -312,10 +315,10 @@ class _EditorState extends State<_Editor> {
     final file = clear
         ? null
         : await openFile(
-            acceptedTypeGroups: const [
+            acceptedTypeGroups: [
               XTypeGroup(
-                label: 'Cover image',
-                extensions: ['jpg', 'jpeg', 'png', 'webp'],
+                label: tr('Cover image', '封面图片'),
+                extensions: const ['jpg', 'jpeg', 'png', 'webp'],
               ),
             ],
           );
@@ -332,13 +335,13 @@ class _EditorState extends State<_Editor> {
       children: [
         TextField(
           controller: name,
-          decoration: const InputDecoration(hintText: 'Instance name'),
+          decoration: InputDecoration(hintText: tr('Instance name', '实例名称')),
           onChanged: (_) => setState(() {}),
         ),
         const SizedBox(height: 10),
         Row(
           children: [
-            Text('Memory · ${memory.round()} MB'),
+            Text('${tr('Memory', '内存')} · ${memory.round()} MB'),
             Expanded(
               child: Slider(
                 value: memory,
@@ -360,31 +363,31 @@ class _EditorState extends State<_Editor> {
                       (name.text == row.name && memory == row.memoryMb)
                   ? null
                   : () => widget.onSave(name.text, memory.round()),
-              child: const Text('Save'),
+              child: Text(tr('Save', '保存')),
             ),
           ],
         ),
         const SizedBox(height: 10),
         ListRow(
-          title: const Text('Pin to Home'),
+          title: Text(tr('Pin to Home', '固定到首页')),
           trailing: Switch(
             value: row.pinned,
             onChanged: locked ? null : (_) => widget.onPin(),
           ),
         ),
         ListRow(
-          title: const Text('Cover'),
+          title: Text(tr('Cover', '封面')),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               if (row.coverPath != null)
                 TextButton(
                   onPressed: () => cover(true),
-                  child: const Text('Reset'),
+                  child: Text(tr('Reset', '重置')),
                 ),
               TextButton(
                 onPressed: () => cover(false),
-                child: const Text('Choose Image…'),
+                child: Text(tr('Choose Image…', '选取图片…')),
               ),
             ],
           ),
@@ -394,7 +397,7 @@ class _EditorState extends State<_Editor> {
           trailing: TextButton(
             key: ValueKey(locked),
             onPressed: locked ? null : widget.verify,
-            child: const Text('Install or Repair'),
+            child: Text(tr('Install or Repair', '安装或修复')),
           ),
         ),
         Wrap(
@@ -409,17 +412,21 @@ class _EditorState extends State<_Editor> {
                     screenshots: screenshots,
                   ),
                 ),
-                child: Text(screenshots ? 'Screenshots' : 'Open Folder'),
+                child: Text(
+                  screenshots
+                      ? tr('Screenshots', '游戏截图')
+                      : tr('Open Folder', '打开文件夹'),
+                ),
               ),
             TextButton(
               key: ValueKey(('copy', locked)),
               onPressed: locked ? null : duplicate,
-              child: const Text('Copy Settings'),
+              child: Text(tr('Copy Settings', '复制设置')),
             ),
             TextButton(
               key: ValueKey(('archive', locked)),
               onPressed: locked ? null : widget.onArchive,
-              child: const Text('Archive'),
+              child: Text(tr('Archive', '归档')),
             ),
           ],
         ),
@@ -446,7 +453,7 @@ class _LogsState extends State<_Logs> {
           onPressed: () => setState(
             () => log = sessionLog(preview: _preview, id: widget.id),
           ),
-          child: const Text('Refresh'),
+          child: Text(tr('Refresh', '刷新')),
         ),
       ),
       Expanded(
@@ -458,7 +465,7 @@ class _LogsState extends State<_Logs> {
               return const Center(child: ActivityIndicator(size: 22));
             }
             if (snapshot.data!.isEmpty) {
-              return const Center(child: Text('No session log yet'));
+              return Center(child: Text(tr('No session log yet', '还没有运行日志')));
             }
             return SingleChildScrollView(
               reverse: true,

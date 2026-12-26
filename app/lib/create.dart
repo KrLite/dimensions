@@ -47,20 +47,23 @@ class _NewInstanceState extends State<_NewInstance> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: name,
     builder: (context, _) => AlertDialog(
-      title: 'New Instance',
+      title: tr('New Instance', '新建实例'),
       hasFields: true,
       actions: [
         TextButton(
           key: ValueKey(('cancel', busy)),
           onPressed: busy ? null : () => Navigator.pop(context),
-          child: const Text('Cancel'),
+          child: Text(tr('Cancel', '取消')),
         ),
         TextButton(
           key: ValueKey(('create', busy || name.text.trim().isEmpty)),
           onPressed: busy || name.text.trim().isEmpty ? null : save,
           child: busy
-              ? const ActivityIndicator(size: 18, semanticLabel: 'Creating')
-              : const Text('Create'),
+              ? ActivityIndicator(
+                  size: 18,
+                  semanticLabel: tr('Creating', '正在创建'),
+                )
+              : Text(tr('Create', '创建')),
         ),
       ],
       child: IgnorePointer(
@@ -72,7 +75,9 @@ class _NewInstanceState extends State<_NewInstance> {
             TextField(
               controller: name,
               autofocus: true,
-              decoration: const InputDecoration(hintText: 'Instance name'),
+              decoration: InputDecoration(
+                hintText: tr('Instance name', '实例名称'),
+              ),
               onSubmitted: (_) => save(),
             ),
             SegmentedControl<String>(
@@ -85,7 +90,7 @@ class _NewInstanceState extends State<_NewInstance> {
               onChanged: (v) => setState(() => version = v),
             ),
             SegmentedControl<bool>(
-              segments: const [(false, 'Vanilla'), (true, 'Fabric')],
+              segments: [(false, tr('Vanilla', '原版')), (true, 'Fabric')],
               value: fabric,
               onChanged: (v) => setState(() => fabric = v),
             ),

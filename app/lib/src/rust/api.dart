@@ -75,7 +75,13 @@ Future<List<Profile>> chooseProfile({
   remove: remove,
 );
 
-Future<bool> cancelLaunch() => RustLib.instance.api.crateApiCancelLaunch();
+Future<List<String>> panorama({
+  required String version,
+  required bool preview,
+}) => RustLib.instance.api.crateApiPanorama(version: version, preview: preview);
+
+Future<bool> cancelLaunch({required String id}) =>
+    RustLib.instance.api.crateApiCancelLaunch(id: id);
 
 Stream<Progress> launch({
   required String id,

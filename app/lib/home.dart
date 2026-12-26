@@ -7,6 +7,10 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import 'src/rust/api.dart';
+import 'strings.dart';
+import 'panorama.dart';
+
+import 'package:flutter/foundation.dart' show kDebugMode;
 
 const _white = Color(0xffffffff);
 const _shadow = [
@@ -49,7 +53,15 @@ class Home extends StatelessWidget {
   Widget build(BuildContext context) => Stack(
     fit: StackFit.expand,
     children: [
-      _Cover(id: current.id, path: coverPath),
+      if (coverPath != null)
+        _Cover(id: current.id, path: coverPath)
+      else
+        Panorama(
+          version: current.version,
+          preview:
+              kDebugMode && const bool.fromEnvironment('DIMENSIONS_PREVIEW'),
+          fallback: _Cover(id: current.id, path: null),
+        ),
       const DecoratedBox(
         decoration: BoxDecoration(
           gradient: LinearGradient(
@@ -164,7 +176,7 @@ class Home extends StatelessWidget {
         ),
         const SizedBox(height: 7),
         Text(
-          '${current.fabric ? 'Fabric' : 'Vanilla'}   ·   ${current.version}',
+          '${current.fabric ? 'Fabric' : tr('Vanilla', '原版')}   ·   ${current.version}',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(
@@ -203,7 +215,7 @@ class Home extends StatelessWidget {
               ),
             ),
             IconButton(
-              tooltip: 'Edit Instance',
+              tooltip: tr('Edit Instance', '编辑实例'),
               onPressed: onEdit,
               style: ButtonStyle(
                 fixedSize: Size.square(height),
@@ -331,12 +343,12 @@ class _DeckState extends State<_Deck> {
         children: [
           Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Text(
-                  'Recently Played',
+                  tr('Recently Played', '最近游玩'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
+                  style: const TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.w600,
                     color: _white,
@@ -346,12 +358,12 @@ class _DeckState extends State<_Deck> {
               ),
               if (last > 0) ...[
                 _pageButton(
-                  'Previous Instances',
+                  tr('Previous Instances', '上一组实例'),
                   Glyphs.chevronBack,
                   math.max(0, _first - count),
                 ),
                 _pageButton(
-                  'Next Instances',
+                  tr('Next Instances', '下一组实例'),
                   Glyphs.chevronForward,
                   math.min(last, _first + count),
                 ),

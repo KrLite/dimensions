@@ -5,6 +5,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart'
     show AnyhowException;
 import 'package:prism_ui/prism_ui.dart';
@@ -24,12 +25,19 @@ String _message(Object e) => e is AnyhowException ? e.message : e.toString();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  assert(_testSessionTabs());
   await RustLib.init();
   runApp(
     PrismApp(
-      title: _preview ? 'Dimensions Preview' : 'Dimensions',
+      title: _preview
+          ? tr('Dimensions Preview', 'Dimensions 预览版')
+          : 'Dimensions',
       debugShowCheckedModeBanner: false,
-      localizationsDelegates: const [PrismStrings()],
+      supportedLocales: const [Locale('en'), Locale('zh')],
+      localizationsDelegates: const [
+        PrismStrings(),
+        GlobalWidgetsLocalizations.delegate,
+      ],
       builder: (context, child) => ViewScope(
         size: MediaQuery.sizeOf(context),
         isMobile: false,
@@ -40,7 +48,176 @@ Future<void> main() async {
   );
 }
 
-enum _Page { home, library, settings, session }
+sealed class _Destination {}
+
+enum _Page implements _Destination { home, library, settings }
+
+enum _Stop { pause, cancel }
+
+class _Session implements _Destination {
+  _Session(this.row, this.title, this.account, this.mirror);
+
+  final Instance row;
+  final String title;
+  final Profile? account;
+  final bool mirror;
+  Progress? progress;
+  String? failure;
+  _Stop? stopping;
+  Future<void>? stopRequest;
+  bool paused = false;
+
+  bool get running => failure == null && progress?.stage == Stage.running;
+  bool get preparing => !running && !paused && failure == null;
+  bool get canCancel =>
+      preparing && progress != null && progress!.stage != Stage.starting;
+  bool get canPause => canCancel && progress!.stage != Stage.authorizing;
+
+  String get stageText {
+    if (failure != null) return tr('Failed', '失败');
+    if (paused) return tr('Paused', '已暂停');
+    if (stopping == _Stop.pause) return tr('Pausing…', '正在暂停…');
+    if (stopping == _Stop.cancel) return tr('Cancelling…', '正在取消…');
+    return switch (progress?.stage) {
+      Stage.java => tr('Preparing Java', '正在准备 Java'),
+      Stage.libraries => tr('Checking libraries', '正在检查依赖库'),
+      Stage.assets => tr('Checking assets', '正在检查资源'),
+      Stage.authorizing => tr('Verifying account', '正在验证账户'),
+      Stage.starting => tr('Starting Minecraft', '正在启动 Minecraft'),
+      Stage.running => tr('Running', '运行中'),
+      Stage.metadata || null => tr('Preparing', '准备中'),
+    };
+  }
+
+  String get indicator {
+    if (!preparing || stopping != null) return stageText;
+    final event = progress;
+    if (event != null && event.total > 0) {
+      return '${event.verified * 100 ~/ event.total}%';
+    }
+    return switch (event?.stage) {
+      Stage.java => 'Java',
+      Stage.libraries => tr('Libraries', '依赖库'),
+      Stage.assets => tr('Assets', '资源'),
+      Stage.authorizing => tr('Verifying', '验证中'),
+      Stage.starting => tr('Starting', '启动中'),
+      _ => stageText,
+    };
+  }
+}
+
+class _SessionTabs {
+  final sessions = <String, _Session>{};
+  _Page launcher = _Page.home;
+  _Session? focused;
+  _Destination get page => focused ?? launcher;
+  bool get preparing => sessions.values.any((s) => s.preparing);
+
+  void select(_Destination next) {
+    switch (next) {
+      case _Page():
+        launcher = next;
+        focused = null;
+      case _Session():
+        focused = next;
+    }
+  }
+
+  _Session? open(
+    Instance row,
+    Profile? account,
+    bool mirror, {
+    bool verify = false,
+    bool retry = false,
+  }) {
+    final existing = sessions[row.id];
+    if (existing != null && (!retry || existing.failure == null)) {
+      focused = existing;
+      return null;
+    }
+    if (!verify && account == null) {
+      select(_Page.settings);
+      return null;
+    }
+    if (preparing) return null;
+    var title = existing?.title ?? row.name;
+    var number = 1;
+    while (sessions.values.any((s) => s != existing && s.title == title)) {
+      title = '${++number} · ${row.name}';
+    }
+    final session = _Session(row, title, verify ? null : account, mirror);
+    sessions[row.id] = session;
+    focused = session;
+    return session;
+  }
+
+  bool resume(_Session session) {
+    if (!session.paused || preparing) return false;
+    session.paused = false;
+    session.progress = null;
+    return true;
+  }
+
+  void close(_Session session) {
+    sessions.remove(session.row.id);
+    if (focused == session) focused = null;
+  }
+
+  void finish(_Session session, String? failure) {
+    if (session.stopping == _Stop.pause) {
+      session.paused = true;
+      session.stopping = null;
+      session.stopRequest = null;
+    } else if (session.stopping == _Stop.cancel || failure == null) {
+      close(session);
+    } else {
+      session.failure = failure;
+    }
+  }
+}
+
+bool _testSessionTabs() {
+  Instance row(String id) => Instance(
+    id: id,
+    name: 'Test',
+    version: '26.4.1',
+    fabric: false,
+    archived: false,
+    pinned: false,
+    memoryMb: 2048,
+    lastPlayed: 0,
+  );
+  const player = Profile(id: 'player', name: 'Player', selected: true);
+  final tabs = _SessionTabs();
+  final game = tabs.open(row('a'), player, false)!;
+  assert(tabs.open(row('b'), player, false) == null);
+  game.progress = const Progress(stage: Stage.running, verified: 0, total: 0);
+  final install = tabs.open(row('b'), player, true, verify: true)!;
+  assert(install.title != game.title);
+  assert(tabs.open(row('a'), player, true) == null && tabs.focused == game);
+  install.stopping = _Stop.pause;
+  tabs.finish(install, null);
+  assert(install.paused && !tabs.preparing && tabs.focused == game);
+  final other = tabs.open(row('c'), player, false)!;
+  assert(!tabs.resume(install));
+  other.progress = const Progress(stage: Stage.assets, verified: 2, total: 5);
+  assert(other.canPause && other.indicator == '40%');
+  other.stopping = _Stop.pause;
+  tabs.finish(other, null);
+  assert(tabs.resume(other) && other.account == player && !other.mirror);
+  other.progress = game.progress;
+  assert(tabs.resume(install) && install.account == null && install.mirror);
+  assert(!tabs.resume(install));
+  tabs.finish(game, 'crash');
+  assert(!game.running && game.failure != null && tabs.focused == other);
+  tabs.close(game);
+  install.stopping = _Stop.cancel;
+  tabs.finish(install, null);
+  assert(tabs.focused == other && tabs.sessions.length == 1);
+  tabs.finish(other, null);
+  assert(tabs.page == _Page.home && tabs.sessions.isEmpty);
+  return true;
+}
 
 class Workspace extends StatefulWidget {
   const Workspace({super.key});
@@ -51,16 +228,10 @@ class Workspace extends StatefulWidget {
 class _WorkspaceState extends State<Workspace> {
   List<Instance> rows = [];
   List<Profile> profiles = [];
-  _Page page = _Page.home, origin = _Page.home;
-  String? selected, error, failure, note;
-  bool loading = true,
-      mirror = false,
-      signingIn = false,
-      cancelling = false,
-      working = false;
-  Instance? session;
-  String? player;
-  Progress? progress;
+  final tabs = _SessionTabs();
+  final tabScroll = ScrollController();
+  String? selected, error, note;
+  bool loading = true, mirror = false, signingIn = false;
   late final AppLifecycleListener lifecycle;
 
   @override
@@ -68,15 +239,17 @@ class _WorkspaceState extends State<Workspace> {
     super.initState();
     lifecycle = AppLifecycleListener(
       onExitRequested: () async {
-        if (!working && !signingIn) return AppExitResponse.exit;
+        final running = tabs.sessions.values.any((s) => s.running);
+        final busy = tabs.preparing || signingIn;
+        if (!running && !busy) return AppExitResponse.exit;
         final leave = await showFloatingDialog<bool>(
           context: context,
           child: AlertDialog(
-            title: 'Quit Dimensions?',
+            title: tr('Quit Dimensions?', '退出 Dimensions？'),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(context, true),
-                child: const Text('Quit'),
+                child: Text(tr('Quit', '退出')),
               ),
               TextButton(
                 onPressed: () => Navigator.pop(context, false),
@@ -84,9 +257,12 @@ class _WorkspaceState extends State<Workspace> {
               ),
             ],
             child: Text(
-              progress?.stage == Stage.running
-                  ? 'Minecraft will keep running in its own window.'
-                  : 'This interrupts the current operation.',
+              [
+                if (busy)
+                  tr('This interrupts the current operation.', '当前操作将中断。'),
+                if (running)
+                  tr('Minecraft will keep running.', 'Minecraft 将继续运行。'),
+              ].join('\n'),
             ),
           ),
         );
@@ -99,6 +275,7 @@ class _WorkspaceState extends State<Workspace> {
   @override
   void dispose() {
     lifecycle.dispose();
+    tabScroll.dispose();
     super.dispose();
   }
 
@@ -137,10 +314,36 @@ class _WorkspaceState extends State<Workspace> {
     }
   }
 
-  void go(_Page next) => setState(() {
-    page = next;
-    error = note = null;
-  });
+  void go(_Destination next) {
+    setState(() {
+      tabs.select(next);
+      error = note = null;
+    });
+    revealTab();
+  }
+
+  void revealTab() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !tabScroll.hasClients) return;
+      final position = tabScroll.position;
+      if (position.maxScrollExtent == 0) return;
+      final index = tabs.focused == null
+          ? tabs.launcher.index
+          : _Page.values.length +
+                tabs.sessions.values.takeWhile((s) => s != tabs.focused).length;
+      final width =
+          (position.viewportDimension + position.maxScrollExtent) /
+          (_Page.values.length + tabs.sessions.length);
+      final left = index * width;
+      final right = left + width - position.viewportDimension;
+      if (left < position.pixels) {
+        tabScroll.jumpTo(left);
+      } else if (right > position.pixels) {
+        tabScroll.jumpTo(right);
+      }
+    });
+  }
+
   void select(Instance row, _Page next) {
     selected = row.id;
     go(next);
@@ -170,72 +373,78 @@ class _WorkspaceState extends State<Workspace> {
     }
   });
 
-  void play(Instance row, {bool verify = false}) => guard(() async {
-    if (working) return;
-    final account = user;
-    if (!verify && account == null) {
-      go(_Page.settings);
-      return;
-    }
-    if (page != _Page.session) origin = page;
-    setState(() {
-      session = row;
-      working = true;
-      progress = null;
-      failure = null;
-      cancelling = false;
-      player = verify ? null : account!.name;
-      if (verify) page = _Page.session;
-    });
+  void play(Instance row, {bool verify = false, bool retry = false}) {
+    final session = tabs.open(row, user, mirror, verify: verify, retry: retry);
+    setState(() => error = note = null);
+    revealTab();
+    if (session != null) run(session);
+  }
+
+  Future<void> run(_Session session) async {
+    final row = session.row;
+    String? failure;
     try {
       await for (final event in launch(
         id: row.id,
         preview: _preview,
-        account: verify ? null : account!.id,
-        mirror: mirror,
+        account: session.account?.id,
+        mirror: session.mirror,
       )) {
         if (!mounted) return;
-        setState(() => progress = event);
+        setState(() => session.progress = event);
       }
-      if (!mounted) return;
-      setState(() {
-        if (page == _Page.session) page = origin;
-        session = null;
-        if (verify && !cancelling) note = '${row.name} verified';
-      });
+    } catch (e) {
+      failure = _message(e);
+    }
+    // The stream may close before Rust's cancellation acknowledgement arrives.
+    if (session.stopRequest case final request?) await request;
+    if (!mounted) return;
+    setState(() {
+      if (session.account == null &&
+          failure == null &&
+          session.stopping == null) {
+        note = tr('${row.name} verified', '${row.name} 已验证');
+      }
+      tabs.finish(session, failure);
+    });
+    if (session.paused || session.failure != null) return;
+    revealTab();
+    try {
       await refresh();
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          failure = _message(e);
-          page = _Page.session;
-        });
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          working = false;
-          cancelling = false;
-        });
-      }
+      if (mounted) setState(() => error = _message(e));
     }
-  });
+  }
 
-  String get stageText => cancelling
-      ? 'Cancelling…'
-      : switch (progress?.stage) {
-          Stage.java => 'Preparing Java',
-          Stage.libraries => 'Checking libraries',
-          Stage.assets => 'Checking assets',
-          Stage.authorizing => 'Verifying account',
-          Stage.starting => 'Starting Minecraft',
-          Stage.running => 'Running',
-          _ => 'Preparing',
-        };
+  void stop(_Session session, _Stop action) {
+    if (!session.canCancel || session.stopping != null) return;
+    setState(() => session.stopping = action);
+    session.stopRequest = guard(() async {
+      var accepted = false;
+      try {
+        accepted = await cancelLaunch(id: session.row.id);
+      } finally {
+        if (!accepted && mounted) setState(() => session.stopping = null);
+      }
+    });
+  }
 
-  Widget sessionView(Instance row) {
-    final event = progress;
-    final running = event?.stage == Stage.running;
+  void resume(_Session session) {
+    if (!tabs.resume(session)) return;
+    setState(() => error = note = null);
+    run(session);
+  }
+
+  void close(_Session session) {
+    setState(() => tabs.close(session));
+    revealTab();
+  }
+
+  Widget sessionView(_Session session) {
+    final row = session.row;
+    final event = session.progress;
+    final stopping = session.stopping != null;
+    final busy = tabs.preparing;
     return Padding(
       padding: const EdgeInsets.all(24),
       child: Column(
@@ -243,140 +452,186 @@ class _WorkspaceState extends State<Workspace> {
         spacing: 14,
         children: [
           Text(
-            row.name,
+            session.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
           ),
-          Text(
-            [?player, _description(row), if (working) stageText].join(' · '),
-          ),
-          if (working && !running) ...[
-            LinearProgressIndicator(
-              value: event == null || event.total == 0
-                  ? null
-                  : event.verified / event.total,
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              [
+                ?session.account?.name,
+                _description(row),
+                session.stageText,
+              ].join(' · '),
             ),
+          ),
+          if (session.preparing || session.paused) ...[
+            if (!session.paused || (event != null && event.total > 0))
+              LinearProgressIndicator(
+                value: event == null || event.total == 0
+                    ? null
+                    : event.verified / event.total,
+              ),
             if (event != null && event.total > 0)
               Text('${event.verified} / ${event.total}'),
-            if (event != null && event.stage != Stage.starting)
-              Center(
-                child: TextButton(
-                  key: ValueKey(cancelling),
-                  onPressed: cancelling
-                      ? null
-                      : () async {
-                          setState(() => cancelling = true);
-                          if (!await cancelLaunch() && mounted) {
-                            setState(() => cancelling = false);
-                          }
-                        },
-                  child: const Text('Cancel'),
-                ),
+            if (session.canCancel || session.paused)
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                spacing: 8,
+                children: [
+                  if (session.paused)
+                    FilledButton(
+                      key: ValueKey(busy),
+                      onPressed: busy ? null : () => resume(session),
+                      child: Text(tr('Resume', '继续')),
+                    )
+                  else if (session.canPause)
+                    TextButton(
+                      key: ValueKey((_Stop.pause, stopping)),
+                      onPressed: stopping
+                          ? null
+                          : () => stop(session, _Stop.pause),
+                      child: Text(tr('Pause', '暂停')),
+                    ),
+                  TextButton(
+                    key: ValueKey((_Stop.cancel, stopping)),
+                    onPressed: stopping
+                        ? null
+                        : session.paused
+                        ? () => close(session)
+                        : () => stop(session, _Stop.cancel),
+                    child: Text(tr('Cancel', '取消')),
+                  ),
+                ],
               ),
           ],
-          if (failure != null) ...[
-            Text(failure!, maxLines: 5, overflow: TextOverflow.ellipsis),
+          if (session.failure case final failure?) ...[
+            Text(failure, maxLines: 5, overflow: TextOverflow.ellipsis),
             Row(
               spacing: 8,
               children: [
                 FilledButton(
-                  onPressed: () => play(row, verify: player == null),
-                  child: const Text('Retry'),
+                  key: ValueKey(busy),
+                  onPressed: busy
+                      ? null
+                      : () => play(
+                          row,
+                          verify: session.account == null,
+                          retry: true,
+                        ),
+                  child: Text(tr('Retry', '重试')),
                 ),
                 TextButton(
-                  onPressed: () {
-                    session = null;
-                    go(origin);
-                  },
-                  child: const Text('Close'),
+                  onPressed: () => close(session),
+                  child: Text(tr('Close', '关闭')),
                 ),
               ],
             ),
           ],
-          if (running || failure != null) Expanded(child: _Logs(id: row.id)),
+          if (session.running || session.failure != null)
+            Expanded(
+              child: _Logs(key: ValueKey(row.id), id: row.id),
+            ),
         ],
       ),
     );
   }
 
-  Widget settings() => Center(
-    child: SingleChildScrollView(
-      padding: const EdgeInsets.all(24),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560),
-        child: Column(
-          spacing: 12,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Text(
-              'Accounts',
-              style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600),
-            ),
-            for (final p in profiles)
-              Card(
-                inert: true,
-                child: ListRow(
-                  title: Text(p.name),
-                  subtitle: Text(
-                    p.selected ? 'Active · Microsoft' : 'Microsoft',
-                  ),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (!p.selected)
+  Widget settings() {
+    final working = tabs.preparing;
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: Column(
+            spacing: 12,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                tr('Accounts', '账户'),
+                style: const TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              for (final p in profiles)
+                Card(
+                  inert: true,
+                  child: ListRow(
+                    title: Text(p.name),
+                    subtitle: Text(
+                      p.selected
+                          ? tr('Active · Microsoft', '当前账户 · Microsoft')
+                          : 'Microsoft',
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (!p.selected)
+                          TextButton(
+                            key: ValueKey(('select', working || signingIn)),
+                            onPressed: working || signingIn
+                                ? null
+                                : () => choose(p, false),
+                            child: Text(tr('Use', '使用')),
+                          ),
                         TextButton(
-                          key: ValueKey(('select', working || signingIn)),
+                          key: ValueKey(('remove', working || signingIn)),
                           onPressed: working || signingIn
                               ? null
-                              : () => choose(p, false),
-                          child: const Text('Use'),
+                              : () => choose(p, true),
+                          child: Text(tr('Sign out', '退出登录')),
                         ),
-                      TextButton(
-                        key: ValueKey(('remove', working || signingIn)),
-                        onPressed: working || signingIn
-                            ? null
-                            : () => choose(p, true),
-                        child: const Text('Sign out'),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            if (signingIn)
-              ListRow(
-                leading: const ActivityIndicator(size: 20),
-                title: const Text('Continue in your browser'),
-                trailing: TextButton(
-                  onPressed: cancelLogin,
-                  child: const Text('Cancel'),
+              if (signingIn)
+                ListRow(
+                  leading: const ActivityIndicator(size: 20),
+                  title: Text(tr('Continue in your browser', '请在浏览器中继续')),
+                  trailing: TextButton(
+                    onPressed: cancelLogin,
+                    child: Text(tr('Cancel', '取消')),
+                  ),
+                )
+              else
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: FilledButton(
+                    key: ValueKey(working),
+                    onPressed: working ? null : login,
+                    child: Text(
+                      tr('Sign in with Microsoft', '使用 Microsoft 账户登录'),
+                    ),
+                  ),
                 ),
-              )
-            else
-              Align(
-                alignment: Alignment.centerLeft,
-                child: FilledButton(
-                  key: ValueKey(working),
-                  onPressed: working ? null : login,
-                  child: const Text('Sign in with Microsoft'),
+              const SizedBox(height: 8),
+              Text(
+                tr('Game downloads', '游戏下载'),
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
-            const SizedBox(height: 8),
-            const Text(
-              'Game downloads',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-            ),
-            SegmentedControl<bool>(
-              segments: const [(false, 'Mojang'), (true, 'BMCLAPI → Mojang')],
-              value: mirror,
-              onChanged: (value) => guard(() async {
-                await setMirror(preview: _preview, enabled: value);
-                if (mounted) setState(() => mirror = value);
-              }),
-            ),
-          ],
+              SegmentedControl<bool>(
+                segments: const [(false, 'Mojang'), (true, 'BMCLAPI → Mojang')],
+                value: mirror,
+                onChanged: (value) => guard(() async {
+                  await setMirror(preview: _preview, enabled: value);
+                  if (mounted) setState(() => mirror = value);
+                }),
+              ),
+            ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
+
   void choose(Profile p, bool remove) => guard(() async {
     final next = await chooseProfile(
       preview: _preview,
@@ -401,6 +656,9 @@ class _WorkspaceState extends State<Workspace> {
         active.where((r) => r.id == selected).firstOrNull ??
         recent.firstOrNull ??
         active.firstOrNull;
+    final page = tabs.page;
+    final session = tabs.sessions[current?.id];
+    final preparing = tabs.preparing;
     final immersive = page == _Page.home && current != null;
     final content = Stack(
       fit: StackFit.expand,
@@ -410,7 +668,7 @@ class _WorkspaceState extends State<Workspace> {
             Center(
               child: error == null
                   ? const ActivityIndicator.page()
-                  : TextButton(onPressed: load, child: const Text('Retry')),
+                  : TextButton(onPressed: load, child: Text(tr('Retry', '重试'))),
             )
           else if (current == null)
             Center(
@@ -419,11 +677,11 @@ class _WorkspaceState extends State<Workspace> {
                 children: [
                   FilledButton(
                     onPressed: () => add(),
-                    child: const Text('New Instance'),
+                    child: Text(tr('New Instance', '新建实例')),
                   ),
                   TextButton(
                     onPressed: () => add(pack: true),
-                    child: const Text('Import Modpack…'),
+                    child: Text(tr('Import Modpack…', '导入整合包…')),
                   ),
                 ],
               ),
@@ -435,12 +693,10 @@ class _WorkspaceState extends State<Workspace> {
               coverPath: current.coverPath,
               onEdit: () => select(current, _Page.library),
               onSelect: (r) => select(r, _Page.home),
-              playLabel: working && current.id == session?.id
-                  ? stageText
-                  : user == null
-                  ? 'Sign in'
-                  : 'Play',
-              onPlay: working ? () => go(_Page.session) : () => play(current),
+              playLabel:
+                  session?.stageText ??
+                  (user == null ? tr('Sign in', '登录') : tr('Play', '启动')),
+              onPlay: preparing && session == null ? null : () => play(current),
             ),
         Positioned.fill(
           key: const ValueKey('library'),
@@ -450,7 +706,10 @@ class _WorkspaceState extends State<Workspace> {
             child: _Library(
               rows: rows,
               current: current,
-              locked: working,
+              locked:
+                  preparing ||
+                  session?.running == true ||
+                  session?.paused == true,
               onSelect: (r) => select(r, _Page.library),
               onHome: (r) => select(r, _Page.home),
               onChange: refresh,
@@ -461,31 +720,37 @@ class _WorkspaceState extends State<Workspace> {
           ),
         ),
         if (page == _Page.settings) Positioned.fill(top: 64, child: settings()),
-        if (page == _Page.session && session != null)
-          Positioned.fill(top: 64, child: sessionView(session!)),
+        if (page is _Session)
+          Positioned.fill(top: 64, child: sessionView(page)),
         Positioned(
           top: 10,
           left: 12,
           right: 12,
           child: Center(
-            child: SizedBox(
-              width: session == null ? 344 : 520,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(24),
-                child: Surface(
-                  color: context.colorScheme.surface.withValues(
-                    alpha: immersive ? .94 : 1,
-                  ),
-                  child: SegmentedControl<_Page>(
-                    value: page,
-                    onChanged: go,
-                    segments: [
-                      (_Page.home, 'Home'),
-                      (_Page.library, 'Library'),
-                      (_Page.settings, 'Settings'),
-                      if (session != null)
-                        (_Page.session, working ? stageText : 'Launch failed'),
-                    ],
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(24),
+              child: Surface(
+                color: context.colorScheme.surface.withValues(
+                  alpha: immersive ? .94 : 1,
+                ),
+                child: SingleChildScrollView(
+                  controller: tabScroll,
+                  scrollDirection: Axis.horizontal,
+                  child: SizedBox(
+                    width: tabs.sessions.isEmpty
+                        ? 344
+                        : 136.0 * (_Page.values.length + tabs.sessions.length),
+                    child: SegmentedControl<_Destination>(
+                      value: page,
+                      onChanged: go,
+                      segments: [
+                        (_Page.home, tr('Home', '主页')),
+                        (_Page.library, tr('Library', '实例库')),
+                        (_Page.settings, tr('Settings', '设置')),
+                        for (final s in tabs.sessions.values)
+                          (s, '${s.indicator} · ${s.title}'),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -510,7 +775,7 @@ class _WorkspaceState extends State<Workspace> {
                   onPressed: () => setState(() {
                     error = note = null;
                   }),
-                  child: const Text('Close'),
+                  child: Text(tr('Close', '关闭')),
                 ),
               ),
             ),

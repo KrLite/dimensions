@@ -1236,6 +1236,7 @@ impl SseDecode for crate::api::DependencyIssue {
         let mut var_modId = <String>::sse_decode(deserializer);
         let mut var_constraint = <String>::sse_decode(deserializer);
         let mut var_installed = <Option<String>>::sse_decode(deserializer);
+        let mut var_enabled = <Option<String>>::sse_decode(deserializer);
         let mut var_repair = <Option<String>>::sse_decode(deserializer);
         return crate::api::DependencyIssue {
             line: var_line,
@@ -1244,6 +1245,7 @@ impl SseDecode for crate::api::DependencyIssue {
             mod_id: var_modId,
             constraint: var_constraint,
             installed: var_installed,
+            enabled: var_enabled,
             repair: var_repair,
         };
     }
@@ -1721,6 +1723,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::DependencyIssue {
             self.mod_id.into_into_dart().into_dart(),
             self.constraint.into_into_dart().into_dart(),
             self.installed.into_into_dart().into_dart(),
+            self.enabled.into_into_dart().into_dart(),
             self.repair.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -2036,6 +2039,7 @@ impl SseEncode for crate::api::DependencyIssue {
         <String>::sse_encode(self.mod_id, serializer);
         <String>::sse_encode(self.constraint, serializer);
         <Option<String>>::sse_encode(self.installed, serializer);
+        <Option<String>>::sse_encode(self.enabled, serializer);
         <Option<String>>::sse_encode(self.repair, serializer);
     }
 }

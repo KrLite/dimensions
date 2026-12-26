@@ -159,6 +159,35 @@ fn visit(dir: &Path, mut f: impl FnMut(String, &Path) -> io::Result<()>) -> io::
     Ok(())
 }
 
+// A launcher.log outlives a repair. Match the actual Fabric ID, never the
+// filename or display name, before offering another download.
+pub fn enabled_versions(
+    game: &Path,
+    issues: &[crate::requirements::Requirement],
+) -> io::Result<std::collections::HashMap<String, String>> {
+    let mut versions = std::collections::HashMap::new();
+    if !issues.iter().any(crate::requirements::can_install) {
+        return Ok(versions);
+    }
+    let dir = match directory(game, false) {
+        Ok(dir) => dir,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(versions),
+        Err(e) => return Err(e),
+    };
+    visit(&dir, |name, path| {
+        if name.ends_with(".jar") {
+            regular(path)?;
+            if let Ok(item) = inspect(&File::open(path)?)
+                && issues.iter().any(|r| r.id == item.id)
+            {
+                versions.insert(item.id, item.version);
+            }
+        }
+        Ok(())
+    })?;
+    Ok(versions)
+}
+
 pub fn list(game: &Path) -> Result<Vec<Mod>, String> {
     let dir = match directory(game, false) {
         Ok(dir) => dir,
@@ -390,6 +419,21 @@ mod tests {
             assert!(import(&game, &source).is_err());
         }
         assert!(fs::read_dir(game.join("mods")).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn stale_log_tracks_installed_dependency_across_toggles() {
+        let tmp = tempfile::tempdir().unwrap();
+        let game = tmp.path();
+        let issues = crate::requirements::parse(
+            "Mod 'Seed' (seed) 1 requires any version of leaf, which is missing!",
+        );
+        assert!(enabled_versions(game, &issues).unwrap().is_empty());
+        let dir = directory(game, true).unwrap();
+        jar(&dir.join("not-the-id.jar"), &[("fabric.mod.json", LEAF)]);
+        assert_eq!(enabled_versions(game, &issues).unwrap()["leaf"], "1.2");
+        toggle(game, "not-the-id.jar").unwrap();
+        assert!(enabled_versions(game, &issues).unwrap().is_empty());
     }
 
     #[test]

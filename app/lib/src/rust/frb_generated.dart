@@ -1359,8 +1359,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   DependencyIssue dco_decode_dependency_issue(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return DependencyIssue(
       line: dco_decode_u_32(arr[0]),
       parent: dco_decode_String(arr[1]),
@@ -1368,7 +1368,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       modId: dco_decode_String(arr[3]),
       constraint: dco_decode_String(arr[4]),
       installed: dco_decode_opt_String(arr[5]),
-      repair: dco_decode_opt_String(arr[6]),
+      enabled: dco_decode_opt_String(arr[6]),
+      repair: dco_decode_opt_String(arr[7]),
     );
   }
 
@@ -1726,6 +1727,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_modId = sse_decode_String(deserializer);
     var var_constraint = sse_decode_String(deserializer);
     var var_installed = sse_decode_opt_String(deserializer);
+    var var_enabled = sse_decode_opt_String(deserializer);
     var var_repair = sse_decode_opt_String(deserializer);
     return DependencyIssue(
       line: var_line,
@@ -1734,6 +1736,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       modId: var_modId,
       constraint: var_constraint,
       installed: var_installed,
+      enabled: var_enabled,
       repair: var_repair,
     );
   }
@@ -2171,6 +2174,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.modId, serializer);
     sse_encode_String(self.constraint, serializer);
     sse_encode_opt_String(self.installed, serializer);
+    sse_encode_opt_String(self.enabled, serializer);
     sse_encode_opt_String(self.repair, serializer);
   }
 

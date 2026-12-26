@@ -284,6 +284,7 @@ class DependencyIssue {
   final String modId;
   final String constraint;
   final String? installed;
+  final String? enabled;
   final String? repair;
 
   const DependencyIssue({
@@ -293,6 +294,7 @@ class DependencyIssue {
     required this.modId,
     required this.constraint,
     this.installed,
+    this.enabled,
     this.repair,
   });
 
@@ -304,6 +306,7 @@ class DependencyIssue {
       modId.hashCode ^
       constraint.hashCode ^
       installed.hashCode ^
+      enabled.hashCode ^
       repair.hashCode;
 
   @override
@@ -317,6 +320,7 @@ class DependencyIssue {
           modId == other.modId &&
           constraint == other.constraint &&
           installed == other.installed &&
+          enabled == other.enabled &&
           repair == other.repair;
 }
 

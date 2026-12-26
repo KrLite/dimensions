@@ -446,6 +446,7 @@ pub struct DependencyIssue {
     pub mod_id: String,
     pub constraint: String,
     pub installed: Option<String>,
+    pub enabled: Option<String>,
     pub repair: Option<String>,
 }
 
@@ -470,6 +471,7 @@ pub fn session_log(preview: bool, id: String) -> Result<SessionReport, String> {
     };
     use dimensions_core::requirements;
     let parsed = requirements::parse(&text);
+    let current = mods::enabled_versions(&folder, &parsed);
     let blocked: std::collections::HashSet<_> = parsed
         .iter()
         .filter(|r| !requirements::can_install(r))
@@ -478,8 +480,15 @@ pub fn session_log(preview: bool, id: String) -> Result<SessionReport, String> {
     let issues = parsed
         .into_iter()
         .map(|r| {
-            let repair = (!blocked.contains(&r.id)).then(|| modrinth::repair_key(&text, &r.id));
+            let enabled = current
+                .as_ref()
+                .ok()
+                .and_then(|versions| versions.get(&r.id))
+                .cloned();
+            let repair = (current.is_ok() && enabled.is_none() && !blocked.contains(&r.id))
+                .then(|| modrinth::repair_key(&text, &r.id));
             DependencyIssue {
+                enabled,
                 line: r.line as u32,
                 parent: r.parent,
                 target: r.target,

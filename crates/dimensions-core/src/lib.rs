@@ -1,6 +1,11 @@
 //! Home launch selection. History is supplied newest first.
 
+mod download;
+mod java;
+mod jre;
 pub mod library;
+mod manifest;
+pub mod runtime;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target<'a> {

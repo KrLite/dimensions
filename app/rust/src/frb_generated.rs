@@ -532,11 +532,17 @@ fn wire__crate__api__install_mod_impl(
             let api_preview = <bool>::sse_decode(&mut deserializer);
             let api_project = <String>::sse_decode(&mut deserializer);
             let api_digest = <String>::sse_decode(&mut deserializer);
+            let api_repair = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, String>((move || {
-                    let output_ok =
-                        crate::api::install_mod(api_id, api_preview, api_project, api_digest)?;
+                    let output_ok = crate::api::install_mod(
+                        api_id,
+                        api_preview,
+                        api_project,
+                        api_digest,
+                        api_repair,
+                    )?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -829,10 +835,12 @@ fn wire__crate__api__plan_mod_impl(
             let api_id = <String>::sse_decode(&mut deserializer);
             let api_preview = <bool>::sse_decode(&mut deserializer);
             let api_project = <String>::sse_decode(&mut deserializer);
+            let api_repair = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, String>((move || {
-                    let output_ok = crate::api::plan_mod(api_id, api_preview, api_project)?;
+                    let output_ok =
+                        crate::api::plan_mod(api_id, api_preview, api_project, api_repair)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -1219,6 +1227,28 @@ impl SseDecode for bool {
     }
 }
 
+impl SseDecode for crate::api::DependencyIssue {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_line = <u32>::sse_decode(deserializer);
+        let mut var_parent = <String>::sse_decode(deserializer);
+        let mut var_target = <String>::sse_decode(deserializer);
+        let mut var_modId = <String>::sse_decode(deserializer);
+        let mut var_constraint = <String>::sse_decode(deserializer);
+        let mut var_installed = <Option<String>>::sse_decode(deserializer);
+        let mut var_repair = <Option<String>>::sse_decode(deserializer);
+        return crate::api::DependencyIssue {
+            line: var_line,
+            parent: var_parent,
+            target: var_target,
+            mod_id: var_modId,
+            constraint: var_constraint,
+            installed: var_installed,
+            repair: var_repair,
+        };
+    }
+}
+
 impl SseDecode for crate::api::GameMod {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1287,6 +1317,18 @@ impl SseDecode for Vec<String> {
     }
 }
 
+impl SseDecode for Vec<crate::api::DependencyIssue> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::DependencyIssue>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::GameMod> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1306,6 +1348,18 @@ impl SseDecode for Vec<crate::api::Instance> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::Instance>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::ModRelease> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::ModRelease>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -1384,13 +1438,27 @@ impl SseDecode for crate::api::MigrationReview {
 impl SseDecode for crate::api::ModPlan {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_releases = <Vec<crate::api::ModRelease>>::sse_decode(deserializer);
         let mut var_edges = <Vec<crate::api::RequiredMod>>::sse_decode(deserializer);
         let mut var_files = <Vec<String>>::sse_decode(deserializer);
         let mut var_digest = <String>::sse_decode(deserializer);
         return crate::api::ModPlan {
+            releases: var_releases,
             edges: var_edges,
             files: var_files,
             digest: var_digest,
+        };
+    }
+}
+
+impl SseDecode for crate::api::ModRelease {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_filename = <String>::sse_decode(deserializer);
+        let mut var_version = <String>::sse_decode(deserializer);
+        return crate::api::ModRelease {
+            filename: var_filename,
+            version: var_version,
         };
     }
 }
@@ -1518,10 +1586,12 @@ impl SseDecode for crate::api::SessionReport {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_text = <String>::sse_decode(deserializer);
         let mut var_culprit = <i32>::sse_decode(deserializer);
+        let mut var_issues = <Vec<crate::api::DependencyIssue>>::sse_decode(deserializer);
         let mut var_advice = <String>::sse_decode(deserializer);
         return crate::api::SessionReport {
             text: var_text,
             culprit: var_culprit,
+            issues: var_issues,
             advice: var_advice,
         };
     }
@@ -1642,6 +1712,29 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::AppSettings> for crate::api::
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::DependencyIssue {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.line.into_into_dart().into_dart(),
+            self.parent.into_into_dart().into_dart(),
+            self.target.into_into_dart().into_dart(),
+            self.mod_id.into_into_dart().into_dart(),
+            self.constraint.into_into_dart().into_dart(),
+            self.installed.into_into_dart().into_dart(),
+            self.repair.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::DependencyIssue {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::DependencyIssue>
+    for crate::api::DependencyIssue
+{
+    fn into_into_dart(self) -> crate::api::DependencyIssue {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::GameMod {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -1709,6 +1802,7 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::MigrationReview>
 impl flutter_rust_bridge::IntoDart for crate::api::ModPlan {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.releases.into_into_dart().into_dart(),
             self.edges.into_into_dart().into_dart(),
             self.files.into_into_dart().into_dart(),
             self.digest.into_into_dart().into_dart(),
@@ -1719,6 +1813,22 @@ impl flutter_rust_bridge::IntoDart for crate::api::ModPlan {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::ModPlan {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::ModPlan> for crate::api::ModPlan {
     fn into_into_dart(self) -> crate::api::ModPlan {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::ModRelease {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.filename.into_into_dart().into_dart(),
+            self.version.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::ModRelease {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::ModRelease> for crate::api::ModRelease {
+    fn into_into_dart(self) -> crate::api::ModRelease {
         self
     }
 }
@@ -1836,6 +1946,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::SessionReport {
         [
             self.text.into_into_dart().into_dart(),
             self.culprit.into_into_dart().into_dart(),
+            self.issues.into_into_dart().into_dart(),
             self.advice.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -1916,6 +2027,19 @@ impl SseEncode for bool {
     }
 }
 
+impl SseEncode for crate::api::DependencyIssue {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u32>::sse_encode(self.line, serializer);
+        <String>::sse_encode(self.parent, serializer);
+        <String>::sse_encode(self.target, serializer);
+        <String>::sse_encode(self.mod_id, serializer);
+        <String>::sse_encode(self.constraint, serializer);
+        <Option<String>>::sse_encode(self.installed, serializer);
+        <Option<String>>::sse_encode(self.repair, serializer);
+    }
+}
+
 impl SseEncode for crate::api::GameMod {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -1965,6 +2089,16 @@ impl SseEncode for Vec<String> {
     }
 }
 
+impl SseEncode for Vec<crate::api::DependencyIssue> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::DependencyIssue>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::GameMod> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -1981,6 +2115,16 @@ impl SseEncode for Vec<crate::api::Instance> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::Instance>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::ModRelease> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::ModRelease>::sse_encode(item, serializer);
         }
     }
 }
@@ -2041,9 +2185,18 @@ impl SseEncode for crate::api::MigrationReview {
 impl SseEncode for crate::api::ModPlan {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<crate::api::ModRelease>>::sse_encode(self.releases, serializer);
         <Vec<crate::api::RequiredMod>>::sse_encode(self.edges, serializer);
         <Vec<String>>::sse_encode(self.files, serializer);
         <String>::sse_encode(self.digest, serializer);
+    }
+}
+
+impl SseEncode for crate::api::ModRelease {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.filename, serializer);
+        <String>::sse_encode(self.version, serializer);
     }
 }
 
@@ -2132,6 +2285,7 @@ impl SseEncode for crate::api::SessionReport {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.text, serializer);
         <i32>::sse_encode(self.culprit, serializer);
+        <Vec<crate::api::DependencyIssue>>::sse_encode(self.issues, serializer);
         <String>::sse_encode(self.advice, serializer);
     }
 }

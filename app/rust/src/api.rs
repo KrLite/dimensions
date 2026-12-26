@@ -439,9 +439,20 @@ fn game(preview: bool, id: &str) -> Result<PathBuf, String> {
     runtime::instance(&root, id)?;
     runtime::game_dir(&root, id)
 }
+pub struct DependencyIssue {
+    pub line: u32,
+    pub parent: String,
+    pub target: String,
+    pub mod_id: String,
+    pub constraint: String,
+    pub installed: Option<String>,
+    pub repair: Option<String>,
+}
+
 pub struct SessionReport {
     pub text: String,
     pub culprit: i32,
+    pub issues: Vec<DependencyIssue>,
     pub advice: String,
 }
 
@@ -457,7 +468,30 @@ pub fn session_log(preview: bool, id: String) -> Result<SessionReport, String> {
     } else {
         (String::new(), None, None)
     };
+    use dimensions_core::requirements;
+    let parsed = requirements::parse(&text);
+    let blocked: std::collections::HashSet<_> = parsed
+        .iter()
+        .filter(|r| !requirements::can_install(r))
+        .map(|r| r.id.clone())
+        .collect();
+    let issues = parsed
+        .into_iter()
+        .map(|r| {
+            let repair = (!blocked.contains(&r.id)).then(|| modrinth::repair_key(&text, &r.id));
+            DependencyIssue {
+                line: r.line as u32,
+                parent: r.parent,
+                target: r.target,
+                mod_id: r.id,
+                constraint: r.constraint,
+                installed: r.installed,
+                repair,
+            }
+        })
+        .collect();
     Ok(SessionReport {
+        issues,
         culprit: line.map_or(-1, |line| line as i32),
         advice: advice.unwrap_or_default().to_owned(),
         text,
@@ -532,7 +566,12 @@ pub struct RequiredMod {
     pub parent: String,
     pub child: String,
 }
+pub struct ModRelease {
+    pub filename: String,
+    pub version: String,
+}
 pub struct ModPlan {
+    pub releases: Vec<ModRelease>,
     pub edges: Vec<RequiredMod>,
     pub files: Vec<String>,
     pub digest: String,
@@ -547,10 +586,21 @@ pub fn search_mods(id: String, preview: bool, query: String) -> Result<Vec<Proje
         })
         .collect())
 }
-pub fn plan_mod(id: String, preview: bool, project: String) -> Result<ModPlan, String> {
+pub fn plan_mod(
+    id: String,
+    preview: bool,
+    project: String,
+    repair: Option<String>,
+) -> Result<ModPlan, String> {
+    let _stable = storage(&data(preview)?, false)?;
     let (folder, mc) = fabric_game(preview, &id)?;
-    let plan = modrinth::plan(&folder, &project, &mc)?;
+    let plan = modrinth::plan(&folder, &project, &mc, repair.as_deref())?;
     Ok(ModPlan {
+        releases: plan
+            .releases
+            .into_iter()
+            .map(|(filename, version)| ModRelease { filename, version })
+            .collect(),
         edges: plan
             .edges
             .into_iter()
@@ -565,11 +615,12 @@ pub fn install_mod(
     preview: bool,
     project: String,
     digest: String,
+    repair: Option<String>,
 ) -> Result<(), String> {
     let _stable = storage(&data(preview)?, false)?;
     let _lock = runtime::instance_lock(&data(preview)?, &id)?;
     let (folder, mc) = fabric_game(preview, &id)?;
-    modrinth::install(&folder, &project, &mc, &digest)
+    modrinth::install(&folder, &project, &mc, &digest, repair.as_deref())
 }
 
 pub struct PackReview {

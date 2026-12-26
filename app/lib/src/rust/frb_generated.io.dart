@@ -46,6 +46,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Instance dco_decode_box_autoadd_instance(dynamic raw);
 
   @protected
+  DependencyIssue dco_decode_dependency_issue(dynamic raw);
+
+  @protected
   GameMod dco_decode_game_mod(dynamic raw);
 
   @protected
@@ -61,10 +64,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
+  List<DependencyIssue> dco_decode_list_dependency_issue(dynamic raw);
+
+  @protected
   List<GameMod> dco_decode_list_game_mod(dynamic raw);
 
   @protected
   List<Instance> dco_decode_list_instance(dynamic raw);
+
+  @protected
+  List<ModRelease> dco_decode_list_mod_release(dynamic raw);
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
@@ -83,6 +92,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ModPlan dco_decode_mod_plan(dynamic raw);
+
+  @protected
+  ModRelease dco_decode_mod_release(dynamic raw);
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
@@ -152,6 +164,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Instance sse_decode_box_autoadd_instance(SseDeserializer deserializer);
 
   @protected
+  DependencyIssue sse_decode_dependency_issue(SseDeserializer deserializer);
+
+  @protected
   GameMod sse_decode_game_mod(SseDeserializer deserializer);
 
   @protected
@@ -167,10 +182,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
+  List<DependencyIssue> sse_decode_list_dependency_issue(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<GameMod> sse_decode_list_game_mod(SseDeserializer deserializer);
 
   @protected
   List<Instance> sse_decode_list_instance(SseDeserializer deserializer);
+
+  @protected
+  List<ModRelease> sse_decode_list_mod_release(SseDeserializer deserializer);
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
@@ -189,6 +212,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ModPlan sse_decode_mod_plan(SseDeserializer deserializer);
+
+  @protected
+  ModRelease sse_decode_mod_release(SseDeserializer deserializer);
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
@@ -266,6 +292,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_instance(Instance self, SseSerializer serializer);
 
   @protected
+  void sse_encode_dependency_issue(
+    DependencyIssue self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_game_mod(GameMod self, SseSerializer serializer);
 
   @protected
@@ -281,10 +313,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_dependency_issue(
+    List<DependencyIssue> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_game_mod(List<GameMod> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_instance(List<Instance> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_mod_release(
+    List<ModRelease> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_prim_u_8_strict(
@@ -312,6 +356,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_mod_plan(ModPlan self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_mod_release(ModRelease self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);

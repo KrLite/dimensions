@@ -197,10 +197,12 @@ Future<ModPlan> planMod({
   required String id,
   required bool preview,
   required String project,
+  String? repair,
 }) => RustLib.instance.api.crateApiPlanMod(
   id: id,
   preview: preview,
   project: project,
+  repair: repair,
 );
 
 Future<void> installMod({
@@ -208,11 +210,13 @@ Future<void> installMod({
   required bool preview,
   required String project,
   required String digest,
+  String? repair,
 }) => RustLib.instance.api.crateApiInstallMod(
   id: id,
   preview: preview,
   project: project,
   digest: digest,
+  repair: repair,
 );
 
 Future<PackReview> inspectPack({required String path}) =>
@@ -271,6 +275,49 @@ class AppSettings {
           java21 == other.java21 &&
           java25 == other.java25 &&
           games == other.games;
+}
+
+class DependencyIssue {
+  final int line;
+  final String parent;
+  final String target;
+  final String modId;
+  final String constraint;
+  final String? installed;
+  final String? repair;
+
+  const DependencyIssue({
+    required this.line,
+    required this.parent,
+    required this.target,
+    required this.modId,
+    required this.constraint,
+    this.installed,
+    this.repair,
+  });
+
+  @override
+  int get hashCode =>
+      line.hashCode ^
+      parent.hashCode ^
+      target.hashCode ^
+      modId.hashCode ^
+      constraint.hashCode ^
+      installed.hashCode ^
+      repair.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DependencyIssue &&
+          runtimeType == other.runtimeType &&
+          line == other.line &&
+          parent == other.parent &&
+          target == other.target &&
+          modId == other.modId &&
+          constraint == other.constraint &&
+          installed == other.installed &&
+          repair == other.repair;
 }
 
 class GameMod {
@@ -396,27 +443,49 @@ class MigrationReview {
 }
 
 class ModPlan {
+  final List<ModRelease> releases;
   final List<RequiredMod> edges;
   final List<String> files;
   final String digest;
 
   const ModPlan({
+    required this.releases,
     required this.edges,
     required this.files,
     required this.digest,
   });
 
   @override
-  int get hashCode => edges.hashCode ^ files.hashCode ^ digest.hashCode;
+  int get hashCode =>
+      releases.hashCode ^ edges.hashCode ^ files.hashCode ^ digest.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is ModPlan &&
           runtimeType == other.runtimeType &&
+          releases == other.releases &&
           edges == other.edges &&
           files == other.files &&
           digest == other.digest;
+}
+
+class ModRelease {
+  final String filename;
+  final String version;
+
+  const ModRelease({required this.filename, required this.version});
+
+  @override
+  int get hashCode => filename.hashCode ^ version.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ModRelease &&
+          runtimeType == other.runtimeType &&
+          filename == other.filename &&
+          version == other.version;
 }
 
 class PackEvent {
@@ -586,16 +655,19 @@ class RequiredMod {
 class SessionReport {
   final String text;
   final int culprit;
+  final List<DependencyIssue> issues;
   final String advice;
 
   const SessionReport({
     required this.text,
     required this.culprit,
+    required this.issues,
     required this.advice,
   });
 
   @override
-  int get hashCode => text.hashCode ^ culprit.hashCode ^ advice.hashCode;
+  int get hashCode =>
+      text.hashCode ^ culprit.hashCode ^ issues.hashCode ^ advice.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -604,6 +676,7 @@ class SessionReport {
           runtimeType == other.runtimeType &&
           text == other.text &&
           culprit == other.culprit &&
+          issues == other.issues &&
           advice == other.advice;
 }
 

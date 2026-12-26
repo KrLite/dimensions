@@ -14,8 +14,10 @@ use std::{
 use sha1::{Digest, Sha1};
 use tempfile::NamedTempFile;
 use ureq::{Agent, Body, Error, http::Response};
+use url::Url;
 
 const WORKERS: usize = 8;
+const MAX_REDIRECTS: usize = 5;
 
 type Request<'a> = dyn Fn(&str) -> Result<Response<Body>, Error> + Sync + 'a;
 type Check<'a> = dyn Fn() -> io::Result<()> + 'a;
@@ -34,6 +36,32 @@ pub fn fetch(
     cancel: &AtomicBool,
     progress: &(dyn Fn(usize, usize) + Sync),
 ) -> Result<(), String> {
+    download(root, files, cancel, progress, Policy::Java)
+}
+
+pub fn fetch_game(
+    root: &Path,
+    files: &[Artifact],
+    cancel: &AtomicBool,
+    progress: &(dyn Fn(usize, usize) + Sync),
+    mirror: bool,
+) -> Result<(), String> {
+    download(root, files, cancel, progress, Policy::Game { mirror })
+}
+
+#[derive(Clone, Copy)]
+enum Policy {
+    Java,
+    Game { mirror: bool },
+}
+
+fn download(
+    root: &Path,
+    files: &[Artifact],
+    cancel: &AtomicBool,
+    progress: &(dyn Fn(usize, usize) + Sync),
+    policy: Policy,
+) -> Result<(), String> {
     let agent = LazyLock::new(|| {
         let timeout = Some(Duration::from_secs(10));
         Agent::new_with_config(
@@ -42,13 +70,13 @@ pub fn fetch(
                 .max_redirects(0)
                 .timeout_resolve(timeout)
                 .timeout_connect(timeout)
-                .timeout_per_read(timeout)
+                // Limit stalls, not the total duration of a progressing download.
+                .timeout_per_read(Some(Duration::from_secs(30)))
                 .timeout_per_write(timeout)
-                .timeout_global(Some(Duration::from_secs(300)))
                 .build(),
         )
     });
-    fetch_with(root, files, cancel, progress, &|url| {
+    fetch_with(root, files, cancel, progress, policy, &|url| {
         agent.get(url).header("Accept-Encoding", "identity").call()
     })
 }
@@ -57,6 +85,55 @@ struct Job<'a> {
     file: &'a Artifact,
     sha1: [u8; 20],
     copies: usize,
+    mirror: Option<Mirror<'a>>,
+}
+
+struct Mirror<'a> {
+    prefix: &'static str,
+    path: &'a str,
+}
+
+impl Mirror<'_> {
+    fn get(&self, request: &Request<'_>, check: &Check<'_>) -> Result<Response<Body>, Error> {
+        let mut url = format!(
+            "https://bmclapi2.bangbang93.com{}/{}",
+            self.prefix, self.path
+        );
+        let mut remaining = MAX_REDIRECTS;
+        loop {
+            check()?;
+            let response = request(&url)?;
+            let status = response.status().as_u16();
+            if !matches!(status, 301 | 302 | 303 | 307 | 308) || remaining == 0 {
+                return Ok(response);
+            }
+            remaining -= 1;
+            url = response
+                .headers()
+                .get("location")
+                .and_then(|value| value.to_str().ok())
+                .and_then(|location| mirror_redirect(&url, location))
+                .ok_or(Error::StatusCode(status))?;
+        }
+    }
+}
+
+fn mirror_redirect(from: &str, location: &str) -> Option<String> {
+    // URL parsing normalizes away an empty userinfo section.
+    if location.split('?').next()?.contains('@') || location.contains('\\') {
+        return None;
+    }
+    let url = Url::parse(from).ok()?.join(location).ok()?;
+    let host = url.domain()?;
+    (url.scheme() == "https"
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.fragment().is_none()
+        && [".bangbang93.com", ".mcsw.io", ".sakura.sld.tw"]
+            .into_iter()
+            .any(|suffix| host.ends_with(suffix)))
+    .then(|| url.into())
 }
 
 fn fetch_with(
@@ -64,6 +141,7 @@ fn fetch_with(
     files: &[Artifact],
     cancel: &AtomicBool,
     progress: &(dyn Fn(usize, usize) + Sync),
+    policy: Policy,
     request: &Request<'_>,
 ) -> Result<(), String> {
     let failure = OnceLock::new();
@@ -79,11 +157,12 @@ fn fetch_with(
     let mut jobs = HashMap::with_capacity(files.len());
     for file in files {
         check().map_err(|e| e.to_string())?;
-        let sha1 = validate(file)?;
+        let (sha1, mirror) = validate(file, policy)?;
         let job = jobs.entry(&file.path).or_insert(Job {
             file,
             sha1,
             copies: 0,
+            mirror,
         });
         if job.sha1 != sha1 || job.file.size != file.size {
             return Err(format!("Conflicting downloads for {}", file.path.display()));
@@ -127,7 +206,7 @@ fn fetch_with(
     Ok(())
 }
 
-fn validate(file: &Artifact) -> Result<[u8; 20], String> {
+fn validate(file: &Artifact, policy: Policy) -> Result<([u8; 20], Option<Mirror<'_>>), String> {
     let path = &file.path;
     if !path.to_str().is_some_and(|s| {
         s.split(is_separator).all(|part| {
@@ -136,29 +215,32 @@ fn validate(file: &Artifact) -> Result<[u8; 20], String> {
     }) {
         return Err(format!("Invalid cache path: {}", path.display()));
     }
-    let authority = file
+    let untrusted = || format!("Untrusted download URL for {}", path.display());
+    let (host, remote_path) = file
         .url
         .strip_prefix("https://")
         .and_then(|url| url.split_once('/'))
-        .map(|(host, _)| host);
-    if !matches!(
-        authority,
-        Some(
-            "piston-meta.mojang.com"
-                | "piston-data.mojang.com"
-                | "libraries.minecraft.net"
-                | "resources.download.minecraft.net"
-        )
-    ) {
-        return Err(format!("Untrusted download URL for {}", path.display()));
-    }
+        .filter(|(_, path)| !path.contains(['?', '#', '\\']) && !path.contains(char::is_control))
+        .ok_or_else(untrusted)?;
+    let prefix = match host.strip_suffix(":443").unwrap_or(host) {
+        "piston-meta.mojang.com" | "piston-data.mojang.com" => Some(""),
+        "libraries.minecraft.net" => Some("/maven"),
+        "resources.download.minecraft.net" => Some("/assets"),
+        "maven.fabricmc.net" if matches!(policy, Policy::Game { .. }) => None,
+        _ => return Err(untrusted()),
+    };
+    let mirror = prefix
+        .filter(|_| matches!(policy, Policy::Game { mirror: true }))
+        .map(|prefix| Mirror {
+            prefix,
+            path: remote_path,
+        });
     let hash = &file.sha1;
     if hash.len() != 40 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(format!("Invalid SHA-1 for {}", path.display()));
     }
-    Ok(std::array::from_fn(|i| {
-        u8::from_str_radix(&hash[i * 2..i * 2 + 2], 16).unwrap()
-    }))
+    let sha1 = std::array::from_fn(|i| u8::from_str_radix(&hash[i * 2..i * 2 + 2], 16).unwrap());
+    Ok((sha1, mirror))
 }
 
 fn metadata(path: &Path) -> io::Result<fs::Metadata> {
@@ -171,6 +253,27 @@ fn metadata(path: &Path) -> io::Result<fs::Metadata> {
         return Err(io::Error::other("Link in download cache"));
     }
     Ok(meta)
+}
+
+// Only source failures can be fixed by changing servers or retrying.
+enum TransferError {
+    Local(io::Error),
+    Source(Error),
+}
+
+impl From<io::Error> for TransferError {
+    fn from(error: io::Error) -> Self {
+        Self::Local(error)
+    }
+}
+
+impl From<TransferError> for io::Error {
+    fn from(error: TransferError) -> Self {
+        match error {
+            TransferError::Local(error) => error,
+            TransferError::Source(error) => error.into_io(),
+        }
+    }
 }
 
 impl Job<'_> {
@@ -205,12 +308,14 @@ impl Job<'_> {
         mut output: impl Write,
         buffer: &mut [u8],
         check: &Check<'_>,
-    ) -> io::Result<bool> {
+    ) -> Result<bool, TransferError> {
         let mut digest = Sha1::new();
         let mut remaining = self.file.size;
         loop {
             check()?;
-            let n = input.read(buffer)?;
+            let n = input
+                .read(buffer)
+                .map_err(|e| TransferError::Source(Error::Io(e)))?;
             if n == 0 {
                 return Ok(remaining == 0 && digest.finalize()[..] == self.sha1);
             }
@@ -236,25 +341,36 @@ impl Job<'_> {
         {
             return Ok(());
         }
-        retry(check, || {
-            let response = request(&self.file.url)?;
+        let mut save = |response: Response<Body>| {
             let status = response.status().as_u16();
             if status != 200 {
-                return Err(Error::StatusCode(status));
+                return Err(TransferError::Source(Error::StatusCode(status)));
             }
             check()?;
             self.destination(root, path)?;
             let mut temp = NamedTempFile::new_in(path.parent().unwrap())?;
             let body = response.into_body().into_reader();
             if !self.verify(body, &mut temp, buffer, check)? {
-                return Err(
-                    io::Error::new(ErrorKind::InvalidData, "Size or SHA-1 mismatch").into(),
-                );
+                return Err(TransferError::Source(Error::Io(io::Error::new(
+                    ErrorKind::InvalidData,
+                    "Size or SHA-1 mismatch",
+                ))));
             }
             self.destination(root, path)?;
             check()?;
             temp.persist(&*path).map_err(|e| e.error)?;
             Ok(())
+        };
+        if let Some(mirror) = &self.mirror
+            && let Ok(response) = mirror.get(request, check)
+        {
+            match save(response) {
+                Err(TransferError::Source(_)) => (),
+                result => return result.map_err(Into::into),
+            }
+        }
+        retry(check, || {
+            save(request(&self.file.url).map_err(TransferError::Source)?)
         })
     }
 }
@@ -283,12 +399,17 @@ fn transient(error: &Error) -> bool {
     }
 }
 
-fn retry(check: &Check<'_>, mut attempt: impl FnMut() -> Result<(), Error>) -> io::Result<()> {
+fn retry(
+    check: &Check<'_>,
+    mut attempt: impl FnMut() -> Result<(), TransferError>,
+) -> io::Result<()> {
     let mut delays = [8, 16].into_iter();
     loop {
         check()?;
-        let Err(error) = attempt() else {
-            return Ok(());
+        let error = match attempt() {
+            Ok(()) => return Ok(()),
+            Err(TransferError::Local(error)) => return Err(error),
+            Err(TransferError::Source(error)) => error,
         };
         let Some(ticks) = delays.next().filter(|_| transient(&error)) else {
             return Err(error.into_io());
@@ -315,7 +436,193 @@ mod tests {
     }
 
     fn offline(root: &Path, files: &[Artifact], request: &Request<'_>) -> Result<(), String> {
-        fetch_with(root, files, &AtomicBool::new(false), &|_, _| {}, request)
+        fetch_with(
+            root,
+            files,
+            &AtomicBool::new(false),
+            &|_, _| {},
+            Policy::Java,
+            request,
+        )
+    }
+
+    const MIRRORED: Policy = Policy::Game { mirror: true };
+    const ASSET: &str = "https://bmclapi2.bangbang93.com/assets/a9/object";
+
+    #[test]
+    fn only_game_minecraft_sources_use_the_mirror() {
+        for (origin, target) in [
+            (
+                "libraries.minecraft.net/org/lib%20a.jar",
+                "bmclapi2.bangbang93.com/maven/org/lib%20a.jar",
+            ),
+            (
+                "resources.download.minecraft.net/a9/object",
+                "bmclapi2.bangbang93.com/assets/a9/object",
+            ),
+            (
+                "piston-meta.mojang.com/v1/version.json",
+                "bmclapi2.bangbang93.com/v1/version.json",
+            ),
+            (
+                "piston-data.mojang.com/v1/client.jar",
+                "bmclapi2.bangbang93.com/v1/client.jar",
+            ),
+            (
+                "maven.fabricmc.net/net/loader.jar",
+                "maven.fabricmc.net/net/loader.jar",
+            ),
+        ] {
+            let mut file = artifact("file");
+            file.url = format!("https://{origin}");
+            for mirror in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let expected = format!("https://{}", if mirror { target } else { origin });
+                fetch_with(
+                    dir.path(),
+                    std::slice::from_ref(&file),
+                    &AtomicBool::new(false),
+                    &|_, _| {},
+                    Policy::Game { mirror },
+                    &|url| {
+                        assert_eq!(url, expected);
+                        Ok(Response::new(Body::builder().data("abc")))
+                    },
+                )
+                .unwrap();
+                assert_eq!(fs::read(dir.path().join("file")).unwrap(), b"abc");
+            }
+        }
+    }
+
+    #[test]
+    fn follows_only_trusted_mirror_hops_then_falls_back_to_the_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = artifact("file");
+        let first = "https://cdn.mcsw.io/download/a?id=1";
+        let second = "https://cdn.sakura.sld.tw/b";
+        let calls = AtomicUsize::new(0);
+        fetch_with(
+            dir.path(),
+            std::slice::from_ref(&file),
+            &AtomicBool::new(false),
+            &|_, _| {},
+            MIRRORED,
+            &|url| {
+                let i = calls.fetch_add(1, Ordering::Relaxed);
+                assert_eq!(url, [ASSET, first, second, &file.url][i]);
+                if i == 3 {
+                    return Ok(Response::new(Body::builder().data("abc")));
+                }
+                Ok(Response::builder()
+                    .status(302)
+                    .header("location", [first, second, "https://evil.test/"][i])
+                    .body(Body::builder().data("abc"))?)
+            },
+        )
+        .unwrap();
+        assert_eq!(calls.into_inner(), 4);
+    }
+
+    #[test]
+    fn fabric_cannot_redirect_to_a_mirror() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = artifact("loader.jar");
+        file.url = "https://maven.fabricmc.net/net/loader.jar".into();
+        let result = fetch_with(
+            dir.path(),
+            std::slice::from_ref(&file),
+            &AtomicBool::new(false),
+            &|_, _| unreachable!(),
+            MIRRORED,
+            &|url| {
+                assert_eq!(url, file.url);
+                Ok(Response::builder()
+                    .status(302)
+                    .header("location", ASSET)
+                    .body(Body::builder().data("abc"))?)
+            },
+        );
+        assert!(result.is_err());
+        assert!(!dir.path().join(&file.path).exists());
+    }
+
+    #[test]
+    fn redirect_policy_checks_the_resolved_authority() {
+        assert_eq!(
+            mirror_redirect(ASSET, "../other").as_deref(),
+            Some("https://bmclapi2.bangbang93.com/assets/other")
+        );
+        for location in [
+            "http://cdn.mcsw.io/a",
+            "//cdn.mcsw.io.evil.test/a",
+            "https://mcsw.io/a",
+            "https://localhost/a",
+            "https://cdn.bangbang93.com:8080/a",
+            "https://user@cdn.mcsw.io/a",
+            "https://@cdn.mcsw.io/a",
+            "https://cdn.sakura.sld.tw/a#fragment",
+            "https://libraries.minecraft.net/lib.jar",
+        ] {
+            assert!(mirror_redirect(ASSET, location).is_none());
+        }
+    }
+
+    #[test]
+    fn mirror_errors_fall_back_once_and_resume_from_verified_files() {
+        for failure in ["transport", "http", "digest", "size"] {
+            let dir = tempfile::tempdir().unwrap();
+            let files = [artifact("cached"), artifact("file")];
+            fs::write(dir.path().join("cached"), b"abc").unwrap();
+            let calls = AtomicUsize::new(0);
+            fetch_with(
+                dir.path(),
+                &files,
+                &AtomicBool::new(false),
+                &|_, _| {},
+                MIRRORED,
+                &|url| match calls.fetch_add(1, Ordering::Relaxed) {
+                    0 => {
+                        assert_eq!(url, ASSET);
+                        match failure {
+                            "transport" => Err(Error::ConnectionFailed),
+                            "http" => Err(Error::StatusCode(503)),
+                            "digest" => Ok(Response::new(Body::builder().data("bad"))),
+                            _ => Ok(Response::new(Body::builder().data("ab"))),
+                        }
+                    }
+                    1 => {
+                        assert_eq!(url, files[1].url);
+                        Ok(Response::new(Body::builder().data("abc")))
+                    }
+                    _ => unreachable!(),
+                },
+            )
+            .unwrap();
+            assert_eq!(calls.into_inner(), 2);
+            assert_eq!(fs::read(dir.path().join("file")).unwrap(), b"abc");
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+        }
+    }
+
+    #[test]
+    fn cancelling_mirror_failure_skips_official_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let cancel = AtomicBool::new(false);
+        let result = fetch_with(
+            dir.path(),
+            &[artifact("file")],
+            &cancel,
+            &|_, _| unreachable!(),
+            MIRRORED,
+            &|url| {
+                assert_eq!(url, ASSET);
+                cancel.store(true, Ordering::Relaxed);
+                Err(Error::ConnectionFailed)
+            },
+        );
+        assert!(result.unwrap_err().contains("cancelled"));
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     #[test]
@@ -336,6 +643,11 @@ mod tests {
             "https://piston-data.mojang.com@evil.test/file",
             "https://evil.test/piston-meta.mojang.com/file",
             "https://resources.download.minecraft.net:8443/file",
+            "https://user@libraries.minecraft.net/file",
+            "https://libraries.minecraft.net/file?version=1",
+            "https://libraries.minecraft.net/file#fragment",
+            "https://bmclapi2.bangbang93.com/file",
+            "https://maven.fabricmc.net/file",
         ] {
             let mut bad = artifact("other");
             bad.url = url.into();
@@ -383,6 +695,7 @@ mod tests {
                 &[artifact("file")],
                 &AtomicBool::new(false),
                 &|_, _| unreachable!(),
+                Policy::Java,
                 &|_| {
                     assert!(!called.swap(true, Ordering::Relaxed));
                     Ok(Response::builder()
@@ -430,6 +743,7 @@ mod tests {
                 &files,
                 &cancel,
                 &|done, total| reports.lock().unwrap().push((done, total)),
+                Policy::Java,
                 &|_| {
                     assert!(!cached);
                     Ok(Response::new(Body::builder().data("abc")))
@@ -448,7 +762,14 @@ mod tests {
         let cancel = AtomicBool::new(true);
         let files = [artifact("file")];
         let run = |request: &Request<'_>| {
-            fetch_with(dir.path(), &files, &cancel, &|_, _| unreachable!(), request)
+            fetch_with(
+                dir.path(),
+                &files,
+                &cancel,
+                &|_, _| unreachable!(),
+                Policy::Java,
+                request,
+            )
         };
         assert!(run(&|_| unreachable!()).is_err());
         cancel.store(false, Ordering::Relaxed);

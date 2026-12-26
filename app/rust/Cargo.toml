@@ -11,3 +11,5 @@ crate-type = ["cdylib"]
 dimensions-core = { path = "../../crates/dimensions-core" }
 dirs = "6"
 flutter_rust_bridge = "=2.13.0"
+open = "5"
+tempfile = "3"

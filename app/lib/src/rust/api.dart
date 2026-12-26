@@ -7,8 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `data`, `run_demo`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `from`
+// These functions are ignored because they are not marked as `pub`: `data`, `fabric_game`, `game`, `instance`, `profiles`, `run`
 
 Future<List<Instance>> listInstances({required bool preview}) =>
     RustLib.instance.api.crateApiListInstances(preview: preview);
@@ -25,17 +24,350 @@ Future<Instance> createInstance({
   preview: preview,
 );
 
-Future<bool> cancelDemo() => RustLib.instance.api.crateApiCancelDemo();
+Future<Instance> updateInstance({
+  required String id,
+  required String name,
+  required int memoryMb,
+  required bool archived,
+  required bool pinned,
+  required bool preview,
+}) => RustLib.instance.api.crateApiUpdateInstance(
+  id: id,
+  name: name,
+  memoryMb: memoryMb,
+  archived: archived,
+  pinned: pinned,
+  preview: preview,
+);
 
-Stream<DemoProgress> playDemo({required String id, required bool preview}) =>
-    RustLib.instance.api.crateApiPlayDemo(id: id, preview: preview);
+Future<Instance> duplicateInstance({
+  required String id,
+  required String name,
+  required bool preview,
+}) => RustLib.instance.api.crateApiDuplicateInstance(
+  id: id,
+  name: name,
+  preview: preview,
+);
 
-class DemoProgress {
-  final DemoStage stage;
+Future<void> setCover({
+  required bool preview,
+  required String id,
+  String? path,
+}) =>
+    RustLib.instance.api.crateApiSetCover(preview: preview, id: id, path: path);
+
+Future<List<Profile>> accountsList({required bool preview}) =>
+    RustLib.instance.api.crateApiAccountsList(preview: preview);
+
+Future<List<Profile>> signIn({required bool preview}) =>
+    RustLib.instance.api.crateApiSignIn(preview: preview);
+
+Future<void> cancelLogin() => RustLib.instance.api.crateApiCancelLogin();
+
+Future<List<Profile>> chooseProfile({
+  required bool preview,
+  required String id,
+  required bool remove,
+}) => RustLib.instance.api.crateApiChooseProfile(
+  preview: preview,
+  id: id,
+  remove: remove,
+);
+
+Future<bool> cancelLaunch() => RustLib.instance.api.crateApiCancelLaunch();
+
+Stream<Progress> launch({
+  required String id,
+  required bool preview,
+  String? account,
+  required bool mirror,
+}) => RustLib.instance.api.crateApiLaunch(
+  id: id,
+  preview: preview,
+  account: account,
+  mirror: mirror,
+);
+
+Future<String> sessionLog({required bool preview, required String id}) =>
+    RustLib.instance.api.crateApiSessionLog(preview: preview, id: id);
+
+Future<void> openFolder({
+  required bool preview,
+  required String id,
+  required bool screenshots,
+}) => RustLib.instance.api.crateApiOpenFolder(
+  preview: preview,
+  id: id,
+  screenshots: screenshots,
+);
+
+Future<bool> mirrorEnabled({required bool preview}) =>
+    RustLib.instance.api.crateApiMirrorEnabled(preview: preview);
+
+Future<void> setMirror({required bool preview, required bool enabled}) =>
+    RustLib.instance.api.crateApiSetMirror(preview: preview, enabled: enabled);
+
+Future<List<GameMod>> listMods({required String id, required bool preview}) =>
+    RustLib.instance.api.crateApiListMods(id: id, preview: preview);
+
+Future<void> importMod({
+  required String id,
+  required bool preview,
+  required String path,
+}) => RustLib.instance.api.crateApiImportMod(
+  id: id,
+  preview: preview,
+  path: path,
+);
+
+Future<void> toggleMod({
+  required String id,
+  required bool preview,
+  required String filename,
+}) => RustLib.instance.api.crateApiToggleMod(
+  id: id,
+  preview: preview,
+  filename: filename,
+);
+
+Future<List<Project>> searchMods({
+  required String id,
+  required bool preview,
+  required String query,
+}) => RustLib.instance.api.crateApiSearchMods(
+  id: id,
+  preview: preview,
+  query: query,
+);
+
+Future<ModPlan> planMod({
+  required String id,
+  required bool preview,
+  required String project,
+}) => RustLib.instance.api.crateApiPlanMod(
+  id: id,
+  preview: preview,
+  project: project,
+);
+
+Future<void> installMod({
+  required String id,
+  required bool preview,
+  required String project,
+  required String digest,
+}) => RustLib.instance.api.crateApiInstallMod(
+  id: id,
+  preview: preview,
+  project: project,
+  digest: digest,
+);
+
+Future<PackReview> inspectPack({required String path}) =>
+    RustLib.instance.api.crateApiInspectPack(path: path);
+
+Future<void> cancelPack() => RustLib.instance.api.crateApiCancelPack();
+
+Stream<PackEvent> installPack({
+  required bool preview,
+  required String path,
+  required String digest,
+  required String name,
+  required List<String> selected,
+}) => RustLib.instance.api.crateApiInstallPack(
+  preview: preview,
+  path: path,
+  digest: digest,
+  name: name,
+  selected: selected,
+);
+
+class GameMod {
+  final String filename;
+  final String name;
+  final String version;
+  final bool enabled;
+
+  const GameMod({
+    required this.filename,
+    required this.name,
+    required this.version,
+    required this.enabled,
+  });
+
+  @override
+  int get hashCode =>
+      filename.hashCode ^ name.hashCode ^ version.hashCode ^ enabled.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GameMod &&
+          runtimeType == other.runtimeType &&
+          filename == other.filename &&
+          name == other.name &&
+          version == other.version &&
+          enabled == other.enabled;
+}
+
+class Instance {
+  final String id;
+  final String name;
+  final String version;
+  final bool fabric;
+  final bool archived;
+  final bool pinned;
+  final int memoryMb;
+  final PlatformInt64 lastPlayed;
+  final String? coverPath;
+
+  const Instance({
+    required this.id,
+    required this.name,
+    required this.version,
+    required this.fabric,
+    required this.archived,
+    required this.pinned,
+    required this.memoryMb,
+    required this.lastPlayed,
+    this.coverPath,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      version.hashCode ^
+      fabric.hashCode ^
+      archived.hashCode ^
+      pinned.hashCode ^
+      memoryMb.hashCode ^
+      lastPlayed.hashCode ^
+      coverPath.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Instance &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          version == other.version &&
+          fabric == other.fabric &&
+          archived == other.archived &&
+          pinned == other.pinned &&
+          memoryMb == other.memoryMb &&
+          lastPlayed == other.lastPlayed &&
+          coverPath == other.coverPath;
+}
+
+class ModPlan {
+  final List<String> files;
+  final String digest;
+
+  const ModPlan({required this.files, required this.digest});
+
+  @override
+  int get hashCode => files.hashCode ^ digest.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ModPlan &&
+          runtimeType == other.runtimeType &&
+          files == other.files &&
+          digest == other.digest;
+}
+
+class PackEvent {
+  final int done;
+  final int total;
+  final Instance? instance;
+
+  const PackEvent({required this.done, required this.total, this.instance});
+
+  @override
+  int get hashCode => done.hashCode ^ total.hashCode ^ instance.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PackEvent &&
+          runtimeType == other.runtimeType &&
+          done == other.done &&
+          total == other.total &&
+          instance == other.instance;
+}
+
+class PackReview {
+  final String name;
+  final String version;
+  final bool fabric;
+  final List<String> requiredFiles;
+  final List<String> optional;
+  final List<String> overrides;
+  final String digest;
+
+  const PackReview({
+    required this.name,
+    required this.version,
+    required this.fabric,
+    required this.requiredFiles,
+    required this.optional,
+    required this.overrides,
+    required this.digest,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^
+      version.hashCode ^
+      fabric.hashCode ^
+      requiredFiles.hashCode ^
+      optional.hashCode ^
+      overrides.hashCode ^
+      digest.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PackReview &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          version == other.version &&
+          fabric == other.fabric &&
+          requiredFiles == other.requiredFiles &&
+          optional == other.optional &&
+          overrides == other.overrides &&
+          digest == other.digest;
+}
+
+class Profile {
+  final String id;
+  final String name;
+  final bool selected;
+
+  const Profile({required this.id, required this.name, required this.selected});
+
+  @override
+  int get hashCode => id.hashCode ^ name.hashCode ^ selected.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Profile &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          selected == other.selected;
+}
+
+class Progress {
+  final Stage stage;
   final int verified;
   final int total;
 
-  const DemoProgress({
+  const Progress({
     required this.stage,
     required this.verified,
     required this.total,
@@ -47,39 +379,35 @@ class DemoProgress {
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      other is DemoProgress &&
+      other is Progress &&
           runtimeType == other.runtimeType &&
           stage == other.stage &&
           verified == other.verified &&
           total == other.total;
 }
 
-enum DemoStage { metadata, java, libraries, assets, starting, running }
-
-class Instance {
+class Project {
   final String id;
-  final String name;
-  final String version;
-  final bool fabric;
+  final String title;
+  final String description;
 
-  const Instance({
+  const Project({
     required this.id,
-    required this.name,
-    required this.version,
-    required this.fabric,
+    required this.title,
+    required this.description,
   });
 
   @override
-  int get hashCode =>
-      id.hashCode ^ name.hashCode ^ version.hashCode ^ fabric.hashCode;
+  int get hashCode => id.hashCode ^ title.hashCode ^ description.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      other is Instance &&
+      other is Project &&
           runtimeType == other.runtimeType &&
           id == other.id &&
-          name == other.name &&
-          version == other.version &&
-          fabric == other.fabric;
+          title == other.title &&
+          description == other.description;
 }
+
+enum Stage { metadata, java, libraries, assets, authorizing, starting, running }

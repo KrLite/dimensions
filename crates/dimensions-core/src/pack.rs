@@ -1,0 +1,845 @@
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    fs::{self, File},
+    io::{self, Cursor, Read, Seek, Write},
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
+
+use serde::Deserialize;
+use sha1::Sha1;
+use sha2::{Digest, Sha256, Sha512};
+use tempfile::{Builder, TempPath};
+use ureq::Agent;
+use zip::ZipArchive;
+
+use crate::library::{self, Instance};
+
+const MIB: u64 = 1024 * 1024;
+const INDEX: &str = "modrinth.index.json";
+
+#[derive(Debug)]
+pub struct Review {
+    pub name: String,
+    pub version: String,
+    pub fabric: bool,
+    pub required: Vec<String>,
+    pub optional: Vec<String>,
+    pub overrides: Vec<String>,
+    pub digest: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Index {
+    format_version: u32,
+    game: String,
+    name: String,
+    version_id: String,
+    dependencies: Dependencies,
+    files: Vec<Download>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Dependencies {
+    minecraft: String,
+    #[serde(rename = "fabric-loader")]
+    fabric: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Download {
+    path: String,
+    file_size: u64,
+    hashes: Hashes,
+    downloads: Vec<String>,
+    env: Option<Environment>,
+}
+
+#[derive(Deserialize)]
+struct Hashes {
+    sha1: String,
+    sha512: String,
+}
+
+#[derive(Deserialize)]
+struct Environment {
+    client: Side,
+    #[serde(rename = "server")]
+    _server: Option<Side>,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Side {
+    Required,
+    Optional,
+    Unsupported,
+}
+
+struct Plan<'a> {
+    archive: ZipArchive<Cursor<&'a [u8]>>,
+    name: String,
+    version: String,
+    fabric: bool,
+    files: Vec<Download>,
+    overrides: BTreeMap<&'a str, usize>,
+}
+
+pub fn inspect(path: &Path) -> Result<Review, String> {
+    let cancel = AtomicBool::new(false);
+    let (bytes, digest) = snapshot(path, &cancel).map_err(|e| e.to_string())?;
+    let plan = plan(&bytes, &cancel).map_err(|e| e.to_string())?;
+    let mut review = Review {
+        name: plan.name,
+        version: plan.version,
+        fabric: plan.fabric,
+        required: Vec::new(),
+        optional: Vec::new(),
+        overrides: plan.overrides.into_keys().map(str::to_owned).collect(),
+        digest,
+    };
+    for file in plan.files {
+        if file.optional() {
+            review.optional.push(file.path);
+        } else {
+            review.required.push(file.path);
+        }
+    }
+    Ok(review)
+}
+
+pub fn install(
+    root: &Path,
+    path: &Path,
+    digest: &str,
+    name: String,
+    selected: Vec<String>,
+    cancel: &AtomicBool,
+    progress: &dyn Fn(usize, usize),
+) -> Result<Instance, String> {
+    let (bytes, actual) = snapshot(path, cancel).map_err(|e| e.to_string())?;
+    if digest != actual {
+        return Err("The modpack changed. Review it again before importing.".into());
+    }
+    let plan = plan(&bytes, cancel).map_err(|e| e.to_string())?;
+    plan.publish(root, name, selected, cancel, progress)
+        .map_err(|e| e.to_string())
+}
+
+fn check(cancel: &AtomicBool) -> io::Result<()> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(io::Error::other("Import cancelled"));
+    }
+    Ok(())
+}
+
+// Read through EOF (including the ZIP CRC check), never trusting a declared size alone.
+fn transfer(
+    mut input: impl Read,
+    mut remaining: u64,
+    cancel: &AtomicBool,
+    mut consume: impl FnMut(&[u8]) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        check(cancel)?;
+        let count = input.read(&mut buffer)?;
+        if count == 0 && remaining == 0 {
+            return Ok(());
+        }
+        if count == 0 || count as u64 > remaining {
+            return Err(io::Error::other("Unexpected modpack file size"));
+        }
+        remaining -= count as u64;
+        consume(&buffer[..count])?;
+    }
+}
+
+// Hash and extract the same immutable bytes, even if the source is replaced mid-import.
+fn snapshot(path: &Path, cancel: &AtomicBool) -> io::Result<(Vec<u8>, String)> {
+    check(cancel)?;
+    let meta = path.symlink_metadata()?;
+    if !meta.is_file() || meta.len() > 256 * MIB {
+        return Err(io::Error::other("Invalid or oversized modpack archive"));
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    let mut hash = Sha256::new();
+    transfer(File::open(path)?, meta.len(), cancel, |chunk| {
+        hash.update(chunk);
+        bytes.extend_from_slice(chunk);
+        Ok(())
+    })?;
+    Ok((bytes, format!("{:x}", hash.finalize())))
+}
+
+// zip indexes entries by name, so its length alone cannot detect duplicate members.
+// Require a complete, single-disk, non-ZIP64 directory before allocating the index.
+fn entry_count(bytes: &[u8]) -> io::Result<usize> {
+    let tail = &bytes[bytes.len().saturating_sub(22 + 65535)..];
+    for (offset, end) in tail.windows(22).enumerate().rev() {
+        if !end.starts_with(b"PK\x05\x06") {
+            continue;
+        }
+        let word = |i: usize| u16::from_le_bytes([end[i], end[i + 1]]) as usize;
+        let dword = |i: usize| u32::from_le_bytes(end[i..i + 4].try_into().unwrap()) as u64;
+        if offset + 22 + word(20) != tail.len() {
+            continue;
+        }
+        let count = word(10);
+        if dword(4) == 0
+            && word(8) == count
+            && (1..=20_000).contains(&count)
+            && dword(16) + dword(12) == (bytes.len() - tail.len() + offset) as u64
+        {
+            return Ok(count);
+        }
+        break;
+    }
+    Err(io::Error::other("Invalid or oversized ZIP directory"))
+}
+
+fn plan<'a>(bytes: &'a [u8], cancel: &AtomicBool) -> io::Result<Plan<'a>> {
+    let count = entry_count(bytes)?;
+    let mut archive = ZipArchive::new(Cursor::new(bytes))?;
+    if archive.len() != count {
+        return Err(io::Error::other("Duplicate ZIP entries"));
+    }
+    let mut members = Names::default();
+    let mut targets = Names::default();
+    let mut overrides = BTreeMap::new();
+    let mut index = None;
+    let mut total = 0;
+    for i in 0..count {
+        check(cancel)?;
+        let entry = archive.by_index(i)?;
+        let size = entry.size();
+        if size > 256 * MIB || total + size > 1024 * MIB {
+            return Err(io::Error::other(
+                "Modpack archive expands beyond the size limit",
+            ));
+        }
+        total += size;
+        let directory = entry.is_dir();
+        let kind = entry.unix_mode().unwrap_or(0) & 0o170000;
+        let expected = if directory { 0o040000 } else { 0o100000 };
+        if (directory && size != 0) || (kind != 0 && kind != expected) {
+            return Err(io::Error::other("Invalid ZIP entry type"));
+        }
+        // Use only UTF-8 names shared by the local header and central directory.
+        let local = bytes
+            .get(entry.header_start() as usize..)
+            .unwrap_or_default();
+        if local.len() < 30 || !local.starts_with(b"PK\x03\x04") {
+            return Err(io::Error::other("Invalid ZIP header"));
+        }
+        let length = u16::from_le_bytes([local[26], local[27]]) as usize;
+        let raw = local.get(30..30 + length).unwrap_or_default();
+        if raw != entry.name_raw() || length > 1042 {
+            return Err(io::Error::other("Invalid ZIP entry name"));
+        }
+        let name = std::str::from_utf8(raw).map_err(io::Error::other)?;
+        let path = name.strip_suffix('/').unwrap_or(name);
+        validate_path(path, 33)?;
+        members.register(path, directory)?;
+        if name == INDEX {
+            if size > 4 * MIB || index.is_some() {
+                return Err(io::Error::other("Invalid modpack index size or count"));
+            }
+            let mut data = Vec::with_capacity(size as usize);
+            transfer(entry, size, cancel, |chunk| {
+                data.extend_from_slice(chunk);
+                Ok(())
+            })?;
+            index = Some(serde_json::from_slice::<Index>(&data)?);
+        } else if let Some((layer @ ("overrides" | "client-overrides"), target)) =
+            path.split_once('/')
+        {
+            targets.register(target, directory)?;
+            if !directory {
+                if layer == "client-overrides" {
+                    overrides.insert(target, i);
+                } else {
+                    overrides.entry(target).or_insert(i);
+                }
+            }
+        }
+    }
+    drop(members);
+    let mut index = index.ok_or_else(|| io::Error::other("Missing modrinth.index.json"))?;
+    if index.format_version != 1
+        || index.game != "minecraft"
+        || index.files.len() > 10_000
+        || index.name.trim().is_empty()
+        || index.name.chars().nth(256).is_some()
+        || index.version_id.is_empty()
+        || index.version_id.chars().nth(256).is_some()
+    {
+        return Err(io::Error::other("Invalid Modrinth modpack index"));
+    }
+    let version = index.dependencies.minecraft;
+    if !matches!(version.as_str(), "26.4.1" | "26.3" | "1.21.11") {
+        return Err(io::Error::other("Unsupported Minecraft version"));
+    }
+    let fabric = match index.dependencies.fabric.as_deref() {
+        None => false,
+        Some("0.20.1") => true,
+        Some(_) => return Err(io::Error::other("Unsupported Fabric Loader version")),
+    };
+    for path in overrides.keys() {
+        validate_target(path, fabric)?;
+    }
+    index.files.retain(|file| {
+        !file
+            .env
+            .as_ref()
+            .is_some_and(|env| env.client == Side::Unsupported)
+    });
+    let mut seen = HashSet::new();
+    let mut downloads = 0;
+    for file in &index.files {
+        check(cancel)?;
+        file.validate(fabric)?;
+        if !seen.insert(file.path.as_str()) {
+            return Err(io::Error::other("Duplicate modpack download"));
+        }
+        if !overrides.contains_key(file.path.as_str()) {
+            targets.register(&file.path, false)?;
+            downloads += file.file_size;
+            if downloads > 8192 * MIB {
+                return Err(io::Error::other("Modpack downloads exceed the size limit"));
+            }
+        }
+    }
+    index
+        .files
+        .retain(|file| !overrides.contains_key(file.path.as_str()));
+    let mut name = index.name;
+    name.truncate(name.trim_end().len());
+    name.drain(..name.len() - name.trim_start().len());
+    Ok(Plan {
+        archive,
+        name,
+        version,
+        fabric,
+        files: index.files,
+        overrides,
+    })
+}
+
+// Include implicit directories: config/A and Config/B alias on insensitive volumes.
+#[derive(Default)]
+struct Names<'a>(HashMap<String, (&'a str, bool)>);
+
+impl<'a> Names<'a> {
+    fn register(&mut self, mut path: &'a str, mut directory: bool) -> io::Result<()> {
+        loop {
+            let key = path.to_lowercase();
+            if let Some(previous) = self.0.get(&key) {
+                if *previous != (path, directory) {
+                    return Err(io::Error::other("Conflicting modpack paths"));
+                }
+                return Ok(());
+            }
+            if self.0.len() >= 40_000 {
+                return Err(io::Error::other("Too many modpack paths"));
+            }
+            self.0.insert(key, (path, directory));
+            let Some((parent, _)) = path.rsplit_once('/') else {
+                return Ok(());
+            };
+            path = parent;
+            directory = true;
+        }
+    }
+}
+
+fn validate_path(path: &str, depth: usize) -> io::Result<()> {
+    for (i, part) in path.split('/').enumerate() {
+        let stem = part.split('.').next().unwrap().trim_end();
+        if i >= depth
+            || part.is_empty()
+            || part.len() > 255
+            || part.ends_with(['.', ' '])
+            || part.contains(['\\', ':', '<', '>', '"', '|', '?', '*'])
+            || part.chars().any(char::is_control)
+            || ["con", "prn", "aux", "nul", "conin$", "conout$"]
+                .iter()
+                .any(|s| stem.eq_ignore_ascii_case(s))
+            || (stem
+                .get(..3)
+                .is_some_and(|s| s.eq_ignore_ascii_case("com") || s.eq_ignore_ascii_case("lpt"))
+                && matches!(
+                    &stem[3..],
+                    "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                ))
+        {
+            return Err(io::Error::other("Unsafe modpack path"));
+        }
+    }
+    Ok(())
+}
+
+fn validate_target(path: &str, fabric: bool) -> io::Result<()> {
+    let (first, rest) = path.split_once('/').unwrap_or((path, ""));
+    if path.len() > 1024 || first.starts_with('.') || first.eq_ignore_ascii_case("tmp") {
+        return Err(io::Error::other("Reserved modpack path"));
+    }
+    if first.eq_ignore_ascii_case("mods")
+        && (!fabric
+            || first != "mods"
+            || rest.contains('/')
+            || rest.starts_with('.')
+            || !(rest.ends_with(".jar") || rest.ends_with(".jar.disabled")))
+    {
+        return Err(io::Error::other("Expected a Fabric mod in mods/"));
+    }
+    Ok(())
+}
+
+impl Download {
+    fn optional(&self) -> bool {
+        self.env
+            .as_ref()
+            .is_some_and(|env| env.client == Side::Optional)
+    }
+
+    fn validate(&self, fabric: bool) -> io::Result<()> {
+        validate_path(&self.path, 32)?;
+        validate_target(&self.path, fabric)?;
+        let hex = |s: &str, len| s.len() == len && s.bytes().all(|b| b.is_ascii_hexdigit());
+        if self.file_size > 1024 * MIB
+            || !hex(&self.hashes.sha1, 40)
+            || !hex(&self.hashes.sha512, 128)
+            || !(1..=16).contains(&self.downloads.len())
+            || !self.downloads.iter().all(|url| allowed(url))
+        {
+            return Err(io::Error::other("Invalid or untrusted modpack download"));
+        }
+        Ok(())
+    }
+
+    fn verify(
+        &self,
+        input: impl Read,
+        mut output: impl Write,
+        cancel: &AtomicBool,
+    ) -> io::Result<()> {
+        let mut sha1 = Sha1::new();
+        let mut sha512 = Sha512::new();
+        transfer(input, self.file_size, cancel, |chunk| {
+            sha1.update(chunk);
+            sha512.update(chunk);
+            output.write_all(chunk)
+        })?;
+        if !self
+            .hashes
+            .sha512
+            .eq_ignore_ascii_case(&format!("{:x}", sha512.finalize()))
+            || !self
+                .hashes
+                .sha1
+                .eq_ignore_ascii_case(&format!("{:x}", sha1.finalize()))
+        {
+            return Err(io::Error::other("Modpack download checksum mismatch"));
+        }
+        Ok(())
+    }
+
+    fn fetch(&self, agent: &Agent, mut output: File, cancel: &AtomicBool) -> io::Result<()> {
+        for url in &self.downloads {
+            check(cancel)?;
+            let Ok(response) = agent
+                .get(url.as_str())
+                .header("Accept-Encoding", "identity")
+                .call()
+            else {
+                continue;
+            };
+            if response.status() != 200 {
+                continue;
+            }
+            output.rewind()?;
+            if self
+                .verify(response.into_body().into_reader(), &mut output, cancel)
+                .is_ok()
+            {
+                return Ok(());
+            }
+        }
+        check(cancel)?;
+        Err(io::Error::other(format!(
+            "Could not download and verify {}",
+            self.path
+        )))
+    }
+}
+
+fn allowed(url: &str) -> bool {
+    let Some((authority, _)) = url.strip_prefix("https://").and_then(|s| s.split_once('/')) else {
+        return false;
+    };
+    authority
+        .strip_suffix(":443")
+        .unwrap_or(authority)
+        .eq_ignore_ascii_case("cdn.modrinth.com")
+        && !url.contains(['\\', '#'])
+        && url.bytes().all(|b| b.is_ascii_graphic())
+        && url::Url::parse(url).is_ok()
+}
+
+fn directory(path: &Path) -> io::Result<()> {
+    fs::create_dir_all(path)?;
+    let meta = path.symlink_metadata()?;
+    #[cfg(windows)]
+    let linked = std::os::windows::fs::MetadataExt::file_attributes(&meta) & 0x400 != 0;
+    #[cfg(not(windows))]
+    let linked = meta.is_symlink();
+    if !meta.is_dir() || linked {
+        return Err(io::Error::other("Unsafe modpack directory"));
+    }
+    Ok(())
+}
+
+fn output(root: &Path, path: &str) -> io::Result<File> {
+    let mut target = root.to_path_buf();
+    for part in path.split('/') {
+        directory(&target)?;
+        target.push(part);
+    }
+    File::create_new(target)
+}
+
+impl Plan<'_> {
+    fn publish(
+        mut self,
+        root: &Path,
+        name: String,
+        selected: Vec<String>,
+        cancel: &AtomicBool,
+        progress: &dyn Fn(usize, usize),
+    ) -> io::Result<Instance> {
+        check(cancel)?;
+        let instances = root.join("instances");
+        let games = root.join("games");
+        directory(root)?;
+        directory(&instances)?;
+        directory(&games)?;
+        let staging = tempfile::tempdir_in(&instances)?;
+        let instance = library::create(staging.path(), name, self.version, self.fabric)
+            .map_err(io::Error::other)?;
+        let filename = format!("{}.json", instance.id);
+        let record = TempPath::try_from_path(staging.path().join(&filename))?;
+        // The UUID is already unique. Keep the exact directory under a rollback guard
+        // until the record is visible, without replacing an existing game on collision.
+        let game = Builder::new()
+            .prefix(&instance.id)
+            .rand_bytes(0)
+            .tempdir_in(&games)?;
+        let selected: HashSet<_> = selected.into_iter().collect();
+        self.files
+            .retain(|file| !file.optional() || selected.contains(&file.path));
+        let total = self.files.len() + self.overrides.len();
+        progress(0, total);
+        let mut done = 0;
+        if !self.files.is_empty() {
+            let timeout = Some(Duration::from_secs(10));
+            let agent = Agent::new_with_config(
+                Agent::config_builder()
+                    .https_only(true)
+                    .max_redirects(0)
+                    .timeout_resolve(timeout)
+                    .timeout_connect(timeout)
+                    .timeout_per_read(timeout)
+                    .timeout_per_write(timeout)
+                    .timeout_global(Some(Duration::from_secs(300)))
+                    .build(),
+            );
+            for file in self.files {
+                check(cancel)?;
+                file.fetch(&agent, output(game.path(), &file.path)?, cancel)?;
+                done += 1;
+                progress(done, total);
+            }
+        }
+        for (path, i) in self.overrides {
+            check(cancel)?;
+            let entry = self.archive.by_index(i)?;
+            let size = entry.size();
+            let mut file = output(game.path(), path)?;
+            transfer(entry, size, cancel, |chunk| file.write_all(chunk))?;
+            done += 1;
+            progress(done, total);
+        }
+        check(cancel)?;
+        record
+            .persist_noclobber(instances.join(filename))
+            .map_err(|e| e.error)?;
+        let _ = game.keep();
+        Ok(instance)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+    use zip::{ZipWriter, write::SimpleFileOptions};
+
+    fn index(files: Vec<Value>) -> Value {
+        json!({
+            "formatVersion": 1, "game": "minecraft", "versionId": "2.0", "name": " Mountain ",
+            "dependencies": {"minecraft": "1.21.11", "fabric-loader": "0.20.1"}, "files": files
+        })
+    }
+
+    fn download(path: &str, client: &str) -> Value {
+        json!({
+            "path": path, "fileSize": 3, "downloads": ["https://cdn.modrinth.com/item"],
+            "env": {"client": client, "server": "required"},
+            "hashes": {"sha1": format!("{:x}", Sha1::digest(b"abc")),
+                       "sha512": format!("{:x}", Sha512::digest(b"abc"))}
+        })
+    }
+
+    fn pack(path: &Path, index: Value, entries: &[(&str, &str)]) {
+        let mut zip = ZipWriter::new(File::create(path).unwrap());
+        let options = SimpleFileOptions::default();
+        zip.start_file(INDEX, options).unwrap();
+        serde_json::to_writer(&mut zip, &index).unwrap();
+        for &(name, data) in entries {
+            zip.start_file(name, options).unwrap();
+            zip.write_all(data.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn client_overrides_win_in_either_order_and_publish_last() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("different.mrpack");
+        let mut entries = [
+            ("client-overrides/config/options", "client"),
+            ("overrides/config/options", "common"),
+            ("overrides/mods/item.jar", "item"),
+            ("server-overrides/server.txt", "server"),
+        ];
+        for i in 0..2 {
+            let root = dir.path().join(i.to_string());
+            pack(
+                &path,
+                index(vec![
+                    download("config/options", "required"),
+                    download("mods/optional.jar", "optional"),
+                    download("mods/server.jar", "unsupported"),
+                ]),
+                &entries,
+            );
+            let review = inspect(&path).unwrap();
+            assert_eq!(review.name, "Mountain");
+            assert_eq!(review.version, "1.21.11");
+            assert!(review.fabric && review.required.is_empty());
+            assert_eq!(review.optional, ["mods/optional.jar"]);
+            assert_eq!(review.overrides, ["config/options", "mods/item.jar"]);
+            assert_eq!(
+                review.digest,
+                format!("{:x}", Sha256::digest(fs::read(&path).unwrap()))
+            );
+            let instances = root.join("instances");
+            let installed = install(
+                &root,
+                &path,
+                &review.digest,
+                "Custom".into(),
+                vec![],
+                &AtomicBool::new(false),
+                &|_, _| {
+                    assert!(library::list(&instances).unwrap().is_empty());
+                    fs::write(&path, b"changed").unwrap();
+                },
+            )
+            .unwrap();
+            let game = root.join("games").join(&installed.id);
+            assert_eq!(installed.name, "Custom");
+            assert_eq!(library::list(&instances).unwrap(), [installed]);
+            assert_eq!(fs::read(game.join("config/options")).unwrap(), b"client");
+            assert_eq!(fs::read(game.join("mods/item.jar")).unwrap(), b"item");
+            assert!(!game.join("mods/optional.jar").exists());
+            assert!(!game.join("server.txt").exists());
+            entries.reverse();
+        }
+    }
+
+    #[test]
+    fn changed_archive_and_late_cancellation_leave_no_instance_or_game() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pack.mrpack");
+        let root = dir.path().join("data");
+        pack(&path, index(vec![]), &[]);
+        let old = inspect(&path).unwrap();
+        pack(&path, index(vec![]), &[("overrides/config/options", "new")]);
+        let cancel = AtomicBool::new(false);
+        let run = |digest: &str| {
+            install(
+                &root,
+                &path,
+                digest,
+                "New".into(),
+                vec![],
+                &cancel,
+                &|done, _| cancel.store(done == 1, Ordering::Relaxed),
+            )
+        };
+        assert!(run(&old.digest).is_err());
+        assert!(!root.exists());
+        assert!(run(&inspect(&path).unwrap().digest).is_err());
+        assert!(cancel.load(Ordering::Relaxed));
+        for folder in ["instances", "games"] {
+            assert!(fs::read_dir(root.join(folder)).unwrap().next().is_none());
+        }
+    }
+
+    #[test]
+    fn rejects_unsafe_archive_members_and_conflicting_targets() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pack.mrpack");
+        for name in [
+            "server-overrides/../escape",
+            "overrides/a\\b",
+            "overrides/C:/x",
+            "overrides/.hidden/x",
+            "overrides/mods/bad.txt",
+            "overrides/config/NUL.txt",
+            "overrides/config/other",
+            "overrides/Config",
+            "client-overrides/Config/OTHER",
+        ] {
+            pack(
+                &path,
+                index(vec![]),
+                &[("overrides/Config/other", "one"), (name, "two")],
+            );
+            assert!(inspect(&path).is_err(), "{name}");
+        }
+        let mut zip = ZipWriter::new(File::create(&path).unwrap());
+        zip.start_file(INDEX, SimpleFileOptions::default()).unwrap();
+        serde_json::to_writer(&mut zip, &index(vec![])).unwrap();
+        zip.add_symlink(
+            "server-overrides/link",
+            "../outside",
+            SimpleFileOptions::default(),
+        )
+        .unwrap();
+        zip.finish().unwrap();
+        assert!(inspect(&path).is_err());
+    }
+
+    #[test]
+    fn record_collision_preserves_existing_data_and_rolls_back_game() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.join("pack.mrpack");
+        pack(&path, index(vec![]), &[("overrides/options.txt", "data")]);
+        let digest = inspect(&path).unwrap().digest;
+        let games = root.join("games");
+        let instances = root.join("instances");
+        let result = install(
+            root,
+            &path,
+            &digest,
+            "New".into(),
+            vec![],
+            &AtomicBool::new(false),
+            &|done, total| {
+                if done == total {
+                    let game = fs::read_dir(&games)
+                        .unwrap()
+                        .next()
+                        .unwrap()
+                        .unwrap()
+                        .path();
+                    let mut record = instances.join(game.file_name().unwrap());
+                    record.set_extension("json");
+                    fs::write(record, b"existing").unwrap();
+                }
+            },
+        );
+        assert!(result.is_err());
+        assert!(fs::read_dir(games).unwrap().next().is_none());
+        let record = fs::read_dir(instances).unwrap().next().unwrap().unwrap();
+        assert_eq!(fs::read(record.path()).unwrap(), b"existing");
+    }
+
+    #[test]
+    fn reviews_only_safe_client_downloads_and_rejects_aliases_with_overrides() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pack.mrpack");
+        let mut file = download("config/item", "required");
+        file.as_object_mut().unwrap().remove("env");
+        pack(&path, index(vec![file]), &[]);
+        assert_eq!(inspect(&path).unwrap().required, ["config/item"]);
+        for target in [
+            "../bad",
+            "/file",
+            "a//b",
+            "mods/wrong.txt",
+            "config",
+            "Config/item",
+        ] {
+            pack(
+                &path,
+                index(vec![download(target, "required")]),
+                &[("overrides/config/item", "data")],
+            );
+            assert!(inspect(&path).is_err(), "{target}");
+        }
+    }
+
+    #[test]
+    fn rejects_unsupported_dependencies_untrusted_urls_and_oversized_downloads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pack.mrpack");
+        for url in [
+            "http://cdn.modrinth.com/x",
+            "https://cdn.modrinth.com.evil.test/x",
+            "https://cdn.modrinth.com@evil.test/x",
+            "https://cdn.modrinth.com:444/x",
+            "https://github.com/x",
+            "https://cdn.modrinth.com/x#fragment",
+        ] {
+            let mut file = download("mods/item.jar", "optional");
+            file["downloads"][0] = json!(url);
+            pack(&path, index(vec![file]), &[]);
+            assert!(inspect(&path).is_err(), "{url}");
+        }
+        let mut file = download("mods/item.jar", "required");
+        file["fileSize"] = json!(1024 * MIB + 1);
+        pack(&path, index(vec![file]), &[]);
+        assert!(inspect(&path).is_err());
+        let mut manifest = index(vec![]);
+        manifest["dependencies"]["fabric-loader"] = json!("0.19.0");
+        pack(&path, manifest, &[]);
+        assert!(inspect(&path).is_err());
+    }
+
+    #[test]
+    fn download_requires_exact_length_and_both_digests() {
+        let mut file: Download =
+            serde_json::from_value(download("mods/a.jar", "required")).unwrap();
+        let cancel = AtomicBool::new(false);
+        let mut output = Vec::new();
+        file.verify(&b"abc"[..], &mut output, &cancel).unwrap();
+        assert_eq!(output, b"abc");
+        for input in ["ab", "abcd", "abd"] {
+            assert!(file.verify(input.as_bytes(), io::sink(), &cancel).is_err());
+        }
+        file.hashes.sha1 = "0".repeat(40);
+        assert!(file.verify(&b"abc"[..], io::sink(), &cancel).is_err());
+        file.hashes.sha1 = format!("{:x}", Sha1::digest(b"abc"));
+        file.hashes.sha512 = "0".repeat(128);
+        assert!(file.verify(&b"abc"[..], io::sink(), &cancel).is_err());
+    }
+}

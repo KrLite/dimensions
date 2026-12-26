@@ -12,24 +12,35 @@ use crate::download::{self, Artifact};
 
 pub fn provision(
     cache: &Path,
+    major: u32,
     cancel: &AtomicBool,
     progress: &(dyn Fn(usize, usize) + Sync),
 ) -> Result<PathBuf, String> {
-    // Mojang java-runtime-epsilon 25.0.5.1-1.
-    let (sha1, size) = match (OS, ARCH) {
-        ("linux", "x86_64") => ("1542ae0944a9b62cf4333cb1b70df183f8296953", 88_648),
-        ("macos", "x86_64") => ("fdbe6928a1424383da964f780f55b8585e39ecad", 100_976),
-        ("macos", "aarch64") => ("301755f826e8af5019e57e3b64d153b663974026", 101_903),
-        ("windows", "x86_64") => ("d441e0e6d05f3cb87d3c522fa257734ea3c4260c", 152_710),
-        ("windows", "aarch64") => ("f2d67b7ee2979a99a7310a9fb262dfb915931b14", 130_231),
-        _ => return Err(format!("No Mojang Java 25 runtime for {OS}/{ARCH}")),
-    };
+    let (sha1, size) = runtime(major, OS, ARCH)?;
     let java = match OS {
         "macos" => "jre.bundle/Contents/Home/bin/java",
         "windows" => "bin/java.exe",
         _ => "bin/java",
     };
     install(cache, sha1, size, java, cancel, progress)
+}
+
+fn runtime(major: u32, os: &str, arch: &str) -> Result<(&'static str, u64), String> {
+    Ok(match (major, os, arch) {
+        // Mojang java-runtime-delta 21.0.13.1-1.
+        (21, "linux", "x86_64") => ("475a63d02155bf8b4906be25519e16af6fc66775", 83_629),
+        (21, "macos", "x86_64") => ("ab569201f20cd84beb4f81c1e2e642e61e45639b", 96_635),
+        (21, "macos", "aarch64") => ("f5dc2b849c04bc79319dcc8a71532399805b0b34", 97_091),
+        (21, "windows", "x86_64") => ("24da0f69072f1c2a97918923d89e78ff75e0d6d6", 148_566),
+        (21, "windows", "aarch64") => ("17bfd8d3dc3438919fea834979af3facf85ca143", 126_087),
+        // Mojang java-runtime-epsilon 25.0.5.1-1.
+        (25, "linux", "x86_64") => ("1542ae0944a9b62cf4333cb1b70df183f8296953", 88_648),
+        (25, "macos", "x86_64") => ("fdbe6928a1424383da964f780f55b8585e39ecad", 100_976),
+        (25, "macos", "aarch64") => ("301755f826e8af5019e57e3b64d153b663974026", 101_903),
+        (25, "windows", "x86_64") => ("d441e0e6d05f3cb87d3c522fa257734ea3c4260c", 152_710),
+        (25, "windows", "aarch64") => ("f2d67b7ee2979a99a7310a9fb262dfb915931b14", 130_231),
+        _ => return Err(format!("No Mojang Java {major} runtime for {os}/{arch}")),
+    })
 }
 
 #[derive(Deserialize)]
@@ -152,7 +163,7 @@ impl Manifest {
                 Entry::Directory => directory(&root.join(name)),
                 #[cfg(unix)]
                 Entry::Link { target } => {
-                    // Epsilon links legal/<module>/<file> to ../java.base/<file>.
+                    // Both runtimes link legal/<module>/<file> to ../java.base/<file>.
                     let source = parent
                         .rsplit_once('/')
                         .and_then(|(base, _)| self.files.get(&format!("{base}/java.base/{leaf}")));
@@ -202,6 +213,25 @@ fn directory(path: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
     use sha1::{Digest, Sha1};
+
+    #[test]
+    fn runtime_cache_keys_are_distinct_across_majors_and_platforms() {
+        let mut keys = std::collections::HashSet::new();
+        for major in [21, 25] {
+            for (os, arch) in [
+                ("linux", "x86_64"),
+                ("macos", "x86_64"),
+                ("macos", "aarch64"),
+                ("windows", "x86_64"),
+                ("windows", "aarch64"),
+            ] {
+                let (hash, _) = runtime(major, os, arch).unwrap();
+                assert!(keys.insert(hash));
+            }
+            assert!(runtime(major, "linux", "aarch64").is_err());
+        }
+        assert!(runtime(17, "macos", "aarch64").is_err());
+    }
 
     #[test]
     fn cached_runtime_restores_directories_and_execute_permissions() {

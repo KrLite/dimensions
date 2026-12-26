@@ -1,0 +1,435 @@
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, File},
+    io::{self, BufReader, ErrorKind, Read},
+    path::{Path, PathBuf},
+};
+use tempfile::NamedTempFile;
+use zip::ZipArchive;
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Mod {
+    pub filename: String,
+    pub name: String,
+    pub version: String,
+    pub enabled: bool,
+}
+
+#[derive(Deserialize)]
+struct Fabric {
+    #[serde(default, rename = "schemaVersion")]
+    schema_version: u32,
+    id: String,
+    name: Option<String>,
+    version: String,
+}
+
+fn metadata(path: &Path) -> io::Result<fs::Metadata> {
+    let meta = path.symlink_metadata()?;
+    #[cfg(windows)]
+    let linked = std::os::windows::fs::MetadataExt::file_attributes(&meta) & 0x400 != 0;
+    #[cfg(not(windows))]
+    let linked = meta.is_symlink();
+    if linked {
+        return Err(io::Error::other(format!(
+            "Unexpected link: {}",
+            path.display()
+        )));
+    }
+    Ok(meta)
+}
+
+fn directory(game: &Path, create: bool) -> io::Result<PathBuf> {
+    let mods = game.join("mods");
+    for path in [game, mods.as_path()] {
+        if create {
+            fs::create_dir_all(path)?;
+        }
+        if !metadata(path)?.is_dir() {
+            return Err(io::Error::other(format!(
+                "Not a directory: {}",
+                path.display()
+            )));
+        }
+    }
+    Ok(mods)
+}
+
+fn regular(path: &Path) -> io::Result<()> {
+    if !metadata(path)?.is_file() {
+        return Err(io::Error::other(format!("Not a file: {}", path.display())));
+    }
+    Ok(())
+}
+
+// Serialize the ID check and publication, even for imports with different filenames.
+fn lock(game: &Path) -> io::Result<File> {
+    let path = game.join(".mods.lock");
+    let file = match File::create_new(&path) {
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+            regular(&path)?;
+            File::options().read(true).write(true).open(path)?
+        }
+        result => result?,
+    };
+    file.lock()?;
+    Ok(file)
+}
+
+fn jar_name(filename: &str) -> io::Result<&str> {
+    let jar = filename.strip_suffix(".disabled").unwrap_or(filename);
+    if !jar.ends_with(".jar")
+        || jar.starts_with('.')
+        || jar.contains(['/', '\\', ':'])
+        || jar.chars().any(char::is_control)
+        || jar.len() + ".disabled".len() > 255
+    {
+        return Err(io::Error::other("Invalid mod filename"));
+    }
+    Ok(jar)
+}
+
+fn inspect(file: &File) -> io::Result<Fabric> {
+    const LIMIT: u64 = 1024 * 1024;
+    let mut archive = ZipArchive::new(BufReader::new(file))?;
+    if archive.file_names().any(|name| {
+        name.contains(['\\', '\0'])
+            || name
+                .split('/')
+                .next()
+                .is_some_and(|part| part.contains(':'))
+            || name
+                .strip_suffix('/')
+                .unwrap_or(name)
+                .split('/')
+                .any(|part| matches!(part, "" | "." | ".."))
+    }) {
+        return Err(io::Error::other("Unsafe JAR entry"));
+    }
+    let entry = archive
+        .by_name("fabric.mod.json")
+        .map_err(|e| io::Error::other(format!("Cannot read fabric.mod.json: {e}")))?;
+    let size = entry.size();
+    if !entry.is_file() || size > LIMIT {
+        return Err(io::Error::other("Invalid fabric.mod.json entry"));
+    }
+    let mut bytes = Vec::with_capacity(size as usize);
+    entry.take(LIMIT + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != size {
+        return Err(io::Error::other("Incorrect fabric.mod.json size"));
+    }
+    let fabric: Fabric = serde_json::from_slice(&bytes)?;
+    let id = fabric.id.as_bytes();
+    if fabric.schema_version > 1
+        || !(2..=64).contains(&id.len())
+        || !id[0].is_ascii_lowercase()
+        || !id
+            .iter()
+            .all(|&b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_'))
+        || fabric.version.is_empty()
+        || fabric.version.len() > 256
+        || fabric
+            .version
+            .contains(|c: char| c.is_whitespace() || c.is_control())
+    {
+        return Err(io::Error::other("Invalid Fabric mod schema, ID or version"));
+    }
+    Ok(fabric)
+}
+
+fn installed(path: &Path) -> io::Result<Fabric> {
+    regular(path)?;
+    inspect(&File::open(path)?).map_err(|e| io::Error::other(format!("{}: {e}", path.display())))
+}
+
+fn visit(dir: &Path, mut f: impl FnMut(String, &Path) -> io::Result<()>) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let Ok(filename) = entry.file_name().into_string() else {
+            continue;
+        };
+        if filename.starts_with('.')
+            || !(filename.ends_with(".jar") || filename.ends_with(".jar.disabled"))
+        {
+            continue;
+        }
+        jar_name(&filename)?;
+        f(filename, &entry.path())?;
+    }
+    Ok(())
+}
+
+pub fn list(game: &Path) -> Result<Vec<Mod>, String> {
+    let dir = match directory(game, false) {
+        Ok(dir) => dir,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut mods = Vec::new();
+    visit(&dir, |filename, path| {
+        let Fabric {
+            id, name, version, ..
+        } = installed(path)?;
+        mods.push(Mod {
+            enabled: filename.ends_with(".jar"),
+            filename,
+            name: name.filter(|s| !s.trim().is_empty()).unwrap_or(id),
+            version,
+        });
+        Ok(())
+    })
+    .map_err(|e| e.to_string())?;
+    mods.sort_unstable_by(|a, b| {
+        a.name
+            .cmp(&b.name)
+            .then_with(|| a.filename.cmp(&b.filename))
+    });
+    Ok(mods)
+}
+
+fn check_duplicate(dir: &Path, jar: &str, id: &str, enabling: bool) -> io::Result<()> {
+    visit(dir, |filename, path| {
+        if enabling && filename.ends_with(".disabled") {
+            return Ok(());
+        }
+        let base = filename.strip_suffix(".disabled").unwrap_or(&filename);
+        if base.eq_ignore_ascii_case(jar) || installed(path)?.id == id {
+            return Err(io::Error::other(format!(
+                "Mod already installed: {filename}"
+            )));
+        }
+        Ok(())
+    })
+}
+
+pub fn import(game: &Path, source: &Path) -> Result<(), String> {
+    install(game, source).map_err(|e| e.to_string())
+}
+
+fn install(game: &Path, source: &Path) -> io::Result<()> {
+    let filename = source
+        .file_name()
+        .and_then(|s| s.to_str())
+        .filter(|s| s.ends_with(".jar"))
+        .ok_or_else(|| io::Error::other("Select a .jar file"))?;
+    jar_name(filename)?;
+    regular(source)?;
+    let mut input = File::open(source)?;
+    let dir = directory(game, true)?;
+    let mut staged = NamedTempFile::new_in(&dir)?;
+    io::copy(&mut input, staged.as_file_mut())?;
+    // Validate exactly the bytes being published, not a second read of the source.
+    let fabric = inspect(staged.as_file())?;
+    staged.as_file().sync_all()?;
+    let _lock = lock(game)?;
+    check_duplicate(&dir, filename, &fabric.id, false)?;
+    staged.persist_noclobber(dir.join(filename))?;
+    Ok(())
+}
+
+pub fn toggle(game: &Path, filename: &str) -> Result<(), String> {
+    switch(game, filename).map_err(|e| e.to_string())
+}
+
+fn switch(game: &Path, filename: &str) -> io::Result<()> {
+    let jar = jar_name(filename)?;
+    let dir = directory(game, false)?;
+    let _lock = lock(game)?;
+    let source = dir.join(filename);
+    let fabric = installed(&source)?;
+    let target = if jar == filename {
+        dir.join(format!("{jar}.disabled"))
+    } else {
+        check_duplicate(&dir, jar, &fabric.id, true)?;
+        dir.join(jar)
+    };
+    match target.symlink_metadata() {
+        Err(e) if e.kind() == ErrorKind::NotFound => fs::rename(source, target),
+        Err(e) => Err(e),
+        Ok(_) => Err(io::Error::other("Mod destination already exists")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use zip::{ZipWriter, write::SimpleFileOptions};
+
+    const LEAF: &str = r#"{"schemaVersion":1,"id":"leaf","name":"Leaf","version":"1.2"}"#;
+
+    fn jar(path: &Path, entries: &[(&str, &str)]) {
+        let mut writer = ZipWriter::new(File::create(path).unwrap());
+        for &(name, data) in entries {
+            writer
+                .start_file(name, SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(data.as_bytes()).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+
+    #[test]
+    fn imports_and_switches_only_the_selected_jar() {
+        let root = tempfile::tempdir().unwrap();
+        let game = root.path().join("games/instance");
+        assert!(list(&game).unwrap().is_empty());
+        assert!(!game.exists());
+        let source = root.path().join("one.jar");
+        jar(&source, &[("fabric.mod.json", LEAF)]);
+        import(&game, &source).unwrap();
+        let other = root.path().join("two.jar");
+        jar(
+            &other,
+            &[("fabric.mod.json", r#"{"id":"wood","version":"2"}"#)],
+        );
+        import(&game, &other).unwrap();
+        let dir = game.join("mods");
+        fs::write(dir.join("notes.txt"), "ignore").unwrap();
+        toggle(&game, "one.jar").unwrap();
+        assert_eq!(
+            list(&game).unwrap(),
+            [
+                Mod {
+                    filename: "one.jar.disabled".into(),
+                    name: "Leaf".into(),
+                    version: "1.2".into(),
+                    enabled: false,
+                },
+                Mod {
+                    filename: "two.jar".into(),
+                    name: "wood".into(),
+                    version: "2".into(),
+                    enabled: true,
+                },
+            ]
+        );
+        assert!(!dir.join("one.jar").exists());
+        toggle(&game, "one.jar.disabled").unwrap();
+        assert!(list(&game).unwrap().iter().all(|m| m.enabled));
+        assert_eq!(
+            fs::read(dir.join("one.jar")).unwrap(),
+            fs::read(source).unwrap()
+        );
+        assert_eq!(
+            fs::read(dir.join("two.jar")).unwrap(),
+            fs::read(other).unwrap()
+        );
+    }
+
+    #[test]
+    fn rejects_duplicate_ids_and_both_filename_states_without_overwriting() {
+        let root = tempfile::tempdir().unwrap();
+        let game = root.path().join("game");
+        let source = root.path().join("leaf.jar");
+        jar(&source, &[("fabric.mod.json", LEAF)]);
+        import(&game, &source).unwrap();
+        let before = fs::read(&source).unwrap();
+        jar(
+            &source,
+            &[("fabric.mod.json", r#"{"id":"other","version":"2"}"#)],
+        );
+        assert!(import(&game, &source).is_err());
+        toggle(&game, "leaf.jar").unwrap();
+        assert!(import(&game, &source).is_err());
+        let renamed = root.path().join("renamed.jar");
+        jar(
+            &renamed,
+            &[("fabric.mod.json", r#"{"id":"leaf","version":"2"}"#)],
+        );
+        assert!(import(&game, &renamed).is_err());
+        let active = game.join("mods/leaf.jar");
+        fs::copy(&source, &active).unwrap();
+        assert!(toggle(&game, "leaf.jar.disabled").is_err());
+        assert!(toggle(&game, "leaf.jar").is_err());
+        assert_eq!(
+            fs::read(game.join("mods/leaf.jar.disabled")).unwrap(),
+            before
+        );
+        assert_eq!(fs::read(active).unwrap(), fs::read(source).unwrap());
+    }
+
+    #[test]
+    fn failed_imports_leave_no_partial_files() {
+        let root = tempfile::tempdir().unwrap();
+        let game = root.path().join("game");
+        let source = root.path().join("bad.jar");
+        fs::write(&source, "not a ZIP").unwrap();
+        assert!(import(&game, &source).is_err());
+        jar(&source, &[("nested/fabric.mod.json", LEAF)]);
+        assert!(import(&game, &source).is_err());
+        jar(&source, &[("fabric.mod.json", LEAF), ("../escape", "")]);
+        assert!(import(&game, &source).is_err());
+        for data in [
+            "{",
+            r#"{"id":"leaf"}"#,
+            r#"{"schemaVersion":99,"id":"leaf","version":"1"}"#,
+            r#"{"id":"Not Valid","version":"1"}"#,
+            r#"{"id":"leaf","version":""}"#,
+            &format!("{LEAF}{}", " ".repeat(1024 * 1024)),
+        ] {
+            jar(&source, &[("fabric.mod.json", data)]);
+            assert!(import(&game, &source).is_err());
+        }
+        assert!(fs::read_dir(game.join("mods")).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn toggle_cannot_address_other_files() {
+        let root = tempfile::tempdir().unwrap();
+        let game = root.path();
+        let dir = game.join("mods");
+        fs::create_dir(&dir).unwrap();
+        let outside = game.join("outside.jar");
+        jar(&outside, &[("fabric.mod.json", LEAF)]);
+        for name in [
+            "../outside.jar",
+            "..\\outside.jar",
+            outside.to_str().unwrap(),
+        ] {
+            assert!(toggle(game, name).is_err());
+        }
+        for name in [".hidden.jar", "test.jar.disabled.disabled", "other.txt"] {
+            fs::copy(&outside, dir.join(name)).unwrap();
+            assert!(toggle(game, name).is_err());
+            assert!(dir.join(name).exists());
+        }
+        assert!(outside.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn never_follows_links_or_replaces_a_dangling_target() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().unwrap();
+        let game = root.path().join("game");
+        let dir = game.join("mods");
+        let outside = root.path().join("outside.jar");
+        jar(&outside, &[("fabric.mod.json", LEAF)]);
+        let link = root.path().join("link.jar");
+        symlink(&outside, &link).unwrap();
+        assert!(import(&game, &link).is_err());
+        symlink(root.path(), &game).unwrap();
+        assert!(import(&game, &outside).is_err());
+        assert!(!root.path().join("mods").exists());
+        fs::remove_file(&game).unwrap();
+        fs::create_dir(&game).unwrap();
+        symlink(root.path(), &dir).unwrap();
+        assert!(list(&game).is_err());
+        assert!(import(&game, &outside).is_err());
+        assert!(toggle(&game, "outside.jar").is_err());
+        fs::remove_file(&dir).unwrap();
+        import(&game, &outside).unwrap();
+        symlink(&outside, dir.join("linked.jar")).unwrap();
+        assert!(list(&game).is_err());
+        assert!(toggle(&game, "linked.jar").is_err());
+        let target = dir.join("outside.jar.disabled");
+        symlink(root.path().join("missing"), &target).unwrap();
+        assert!(toggle(&game, "outside.jar").is_err());
+        assert!(target.is_symlink());
+        assert_eq!(
+            fs::read(dir.join("outside.jar")).unwrap(),
+            fs::read(outside).unwrap()
+        );
+    }
+}

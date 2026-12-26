@@ -25,9 +25,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AnyhowException dco_decode_AnyhowException(dynamic raw);
 
   @protected
-  RustStreamSink<DemoProgress> dco_decode_StreamSink_demo_progress_Sse(
-    dynamic raw,
-  );
+  RustStreamSink<PackEvent> dco_decode_StreamSink_pack_event_Sse(dynamic raw);
+
+  @protected
+  RustStreamSink<Progress> dco_decode_StreamSink_progress_Sse(dynamic raw);
 
   @protected
   String dco_decode_String(dynamic raw);
@@ -36,22 +37,64 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
-  DemoProgress dco_decode_demo_progress(dynamic raw);
+  Instance dco_decode_box_autoadd_instance(dynamic raw);
 
   @protected
-  DemoStage dco_decode_demo_stage(dynamic raw);
+  GameMod dco_decode_game_mod(dynamic raw);
 
   @protected
   int dco_decode_i_32(dynamic raw);
 
   @protected
+  PlatformInt64 dco_decode_i_64(dynamic raw);
+
+  @protected
   Instance dco_decode_instance(dynamic raw);
+
+  @protected
+  List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<GameMod> dco_decode_list_game_mod(dynamic raw);
 
   @protected
   List<Instance> dco_decode_list_instance(dynamic raw);
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  List<Profile> dco_decode_list_profile(dynamic raw);
+
+  @protected
+  List<Project> dco_decode_list_project(dynamic raw);
+
+  @protected
+  ModPlan dco_decode_mod_plan(dynamic raw);
+
+  @protected
+  String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  Instance? dco_decode_opt_box_autoadd_instance(dynamic raw);
+
+  @protected
+  PackEvent dco_decode_pack_event(dynamic raw);
+
+  @protected
+  PackReview dco_decode_pack_review(dynamic raw);
+
+  @protected
+  Profile dco_decode_profile(dynamic raw);
+
+  @protected
+  Progress dco_decode_progress(dynamic raw);
+
+  @protected
+  Project dco_decode_project(dynamic raw);
+
+  @protected
+  Stage dco_decode_stage(dynamic raw);
 
   @protected
   int dco_decode_u_32(dynamic raw);
@@ -66,7 +109,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
 
   @protected
-  RustStreamSink<DemoProgress> sse_decode_StreamSink_demo_progress_Sse(
+  RustStreamSink<PackEvent> sse_decode_StreamSink_pack_event_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RustStreamSink<Progress> sse_decode_StreamSink_progress_Sse(
     SseDeserializer deserializer,
   );
 
@@ -77,22 +125,64 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
-  DemoProgress sse_decode_demo_progress(SseDeserializer deserializer);
+  Instance sse_decode_box_autoadd_instance(SseDeserializer deserializer);
 
   @protected
-  DemoStage sse_decode_demo_stage(SseDeserializer deserializer);
+  GameMod sse_decode_game_mod(SseDeserializer deserializer);
 
   @protected
   int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
+  PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
+
+  @protected
   Instance sse_decode_instance(SseDeserializer deserializer);
+
+  @protected
+  List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<GameMod> sse_decode_list_game_mod(SseDeserializer deserializer);
 
   @protected
   List<Instance> sse_decode_list_instance(SseDeserializer deserializer);
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  List<Profile> sse_decode_list_profile(SseDeserializer deserializer);
+
+  @protected
+  List<Project> sse_decode_list_project(SseDeserializer deserializer);
+
+  @protected
+  ModPlan sse_decode_mod_plan(SseDeserializer deserializer);
+
+  @protected
+  String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  Instance? sse_decode_opt_box_autoadd_instance(SseDeserializer deserializer);
+
+  @protected
+  PackEvent sse_decode_pack_event(SseDeserializer deserializer);
+
+  @protected
+  PackReview sse_decode_pack_review(SseDeserializer deserializer);
+
+  @protected
+  Profile sse_decode_profile(SseDeserializer deserializer);
+
+  @protected
+  Progress sse_decode_progress(SseDeserializer deserializer);
+
+  @protected
+  Project sse_decode_project(SseDeserializer deserializer);
+
+  @protected
+  Stage sse_decode_stage(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_32(SseDeserializer deserializer);
@@ -110,8 +200,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_StreamSink_demo_progress_Sse(
-    RustStreamSink<DemoProgress> self,
+  void sse_encode_StreamSink_pack_event_Sse(
+    RustStreamSink<PackEvent> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_progress_Sse(
+    RustStreamSink<Progress> self,
     SseSerializer serializer,
   );
 
@@ -122,16 +218,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
-  void sse_encode_demo_progress(DemoProgress self, SseSerializer serializer);
+  void sse_encode_box_autoadd_instance(Instance self, SseSerializer serializer);
 
   @protected
-  void sse_encode_demo_stage(DemoStage self, SseSerializer serializer);
+  void sse_encode_game_mod(GameMod self, SseSerializer serializer);
 
   @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
 
   @protected
+  void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
+
+  @protected
   void sse_encode_instance(Instance self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_game_mod(List<GameMod> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_instance(List<Instance> self, SseSerializer serializer);
@@ -141,6 +246,42 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     Uint8List self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_list_profile(List<Profile> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_project(List<Project> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_mod_plan(ModPlan self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_instance(
+    Instance? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_pack_event(PackEvent self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_pack_review(PackReview self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_profile(Profile self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_progress(Progress self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_project(Project self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_stage(Stage self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_32(int self, SseSerializer serializer);

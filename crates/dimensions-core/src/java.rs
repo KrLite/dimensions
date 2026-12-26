@@ -7,39 +7,47 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const RUNTIME: &str = "java/java-runtime-epsilon";
 const JAVA: &str = if cfg!(windows) { "java.exe" } else { "java" };
 
-pub fn discover(cache: &Path) -> Result<PathBuf, String> {
-    let runtime = cache.join(RUNTIME);
-    from_installation(&runtime)
+pub(crate) fn component(major: u32) -> Result<&'static str, String> {
+    match major {
+        21 => Ok("java-runtime-delta"),
+        25 => Ok("java-runtime-epsilon"),
+        _ => Err(format!("Unsupported Java version: {major}")),
+    }
+}
+
+pub fn discover(cache: &Path, major: u32) -> Result<PathBuf, String> {
+    let component = component(major)?;
+    let runtime = cache.join("java").join(component);
+    from_installation(&runtime, major)
         .or_else(|| env::var_os("JAVA_HOME").filter(|p| !p.is_empty()).and_then(|p| {
-            from_installation(Path::new(&p))
+            from_installation(Path::new(&p), major)
         }))
-        .or_else(installed)
+        .or_else(|| installed(major, component))
         .or_else(|| {
             env::split_paths(&env::var_os("PATH")?)
                 .filter(|dir| !dir.as_os_str().is_empty())
-                .find_map(|dir| executable(dir.join(JAVA)))
+                .find_map(|dir| executable(dir.join(JAVA), major))
         })
         .ok_or_else(|| format!(
-            "Java 25 for {OS} ({ARCH}) not found. Install a matching JDK 25 and set JAVA_HOME to its home directory, or place the runtime in {}.",
+            "Java {major} for {OS} ({ARCH}) not found. Install a matching JDK {major} and set JAVA_HOME to its home directory, or place the runtime in {}.",
             runtime.display()
         ))
 }
 
-fn installed() -> Option<PathBuf> {
+fn installed(major: u32, component: &str) -> Option<PathBuf> {
     let data = dirs::data_dir();
     let local = dirs::data_local_dir().filter(|path| Some(path) != data.as_ref());
     for data in data.into_iter().chain(local) {
         let root = data.join("FjordLauncher/java");
-        if let Some(java) = in_directory(&root) {
+        if let Some(java) = in_directory(&root, major) {
             return Some(java);
         }
         // Mojang's platform-specific layout repeats the runtime name below the platform.
-        let runtime = root.join("java-runtime-epsilon");
+        let runtime = root.join(component);
         if let Some(java) = children(&runtime)
-            .find_map(|platform| from_installation(&platform.join("java-runtime-epsilon")))
+            .find_map(|platform| from_installation(&platform.join(component), major))
         {
             return Some(java);
         }
@@ -51,7 +59,7 @@ fn installed() -> Option<PathBuf> {
             ".jdks",
             ".sdkman/candidates/java",
         ] {
-            if let Some(java) = in_directory(&home.join(dir)) {
+            if let Some(java) = in_directory(&home.join(dir), major) {
                 return Some(java);
             }
         }
@@ -59,14 +67,15 @@ fn installed() -> Option<PathBuf> {
 
     #[cfg(target_os = "macos")]
     {
+        let versioned = format!("openjdk@{major}");
         for prefix in ["/opt/homebrew/opt", "/usr/local/opt"] {
-            for formula in ["openjdk@25", "openjdk"] {
-                if let Some(java) = from_installation(&Path::new(prefix).join(formula)) {
+            for formula in [versioned.as_str(), "openjdk"] {
+                if let Some(java) = from_installation(&Path::new(prefix).join(formula), major) {
                     return Some(java);
                 }
             }
         }
-        in_directory(Path::new("/Library/Java/JavaVirtualMachines"))
+        in_directory(Path::new("/Library/Java/JavaVirtualMachines"), major)
     }
     #[cfg(windows)]
     {
@@ -79,13 +88,13 @@ fn installed() -> Option<PathBuf> {
             "Zulu",
         ]
         .into_iter()
-        .find_map(|vendor| in_directory(&root.join(vendor)))
+        .find_map(|vendor| in_directory(&root.join(vendor), major))
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
         ["/usr/lib/jvm", "/usr/java", "/opt/java"]
             .into_iter()
-            .find_map(|dir| in_directory(Path::new(dir)))
+            .find_map(|dir| in_directory(Path::new(dir), major))
     }
 }
 
@@ -100,17 +109,17 @@ fn children(root: &Path) -> impl Iterator<Item = PathBuf> {
     paths.into_iter()
 }
 
-fn in_directory(root: &Path) -> Option<PathBuf> {
-    children(root).find_map(|path| from_installation(&path))
+fn in_directory(root: &Path, major: u32) -> Option<PathBuf> {
+    children(root).find_map(|path| from_installation(&path, major))
 }
 
-fn from_installation(root: &Path) -> Option<PathBuf> {
+fn from_installation(root: &Path, major: u32) -> Option<PathBuf> {
     ["jre.bundle/Contents/Home/bin", "bin", "Contents/Home/bin"]
         .into_iter()
-        .find_map(|bin| executable(root.join(bin).join(JAVA)))
+        .find_map(|bin| executable(root.join(bin).join(JAVA), major))
 }
 
-fn executable(path: PathBuf) -> Option<PathBuf> {
+fn executable(path: PathBuf, major: u32) -> Option<PathBuf> {
     // Resolve PATH shims such as /usr/bin/java -> /etc/alternatives/java first.
     let path = path.canonicalize().ok()?;
     if cfg!(target_os = "macos") && path == Path::new("/usr/bin/java") {
@@ -128,10 +137,10 @@ fn executable(path: PathBuf) -> Option<PathBuf> {
         }
     }
     let release = fs::read_to_string(path.parent()?.parent()?.join("release")).ok()?;
-    compatible(&release, OS, ARCH).then_some(path)
+    compatible(&release, OS, ARCH, major).then_some(path)
 }
 
-fn compatible(release: &str, os: &str, arch: &str) -> bool {
+fn compatible(release: &str, os: &str, arch: &str, major: u32) -> bool {
     let field = |key: &str| {
         release.lines().find_map(|line| {
             let (name, value) = line.split_once('=')?;
@@ -147,7 +156,11 @@ fn compatible(release: &str, os: &str, arch: &str) -> bool {
     let Some(cpu) = field("OS_ARCH") else {
         return false;
     };
-    version.split(['.', '-', '+']).next() == Some("25")
+    version
+        .split(['.', '-', '+'])
+        .next()
+        .and_then(|v| v.parse::<u32>().ok())
+        == Some(major)
         && (name.eq_ignore_ascii_case(os)
             || (os == "macos" && matches!(name, "Darwin" | "Mac OS X")))
         && (cpu == arch
@@ -182,32 +195,37 @@ mod tests {
     #[test]
     fn cache_prefers_bundle_then_falls_back_to_flat_runtime() {
         let cache = tempfile::tempdir().unwrap();
-        let root = cache.path().join(RUNTIME);
+        let root = cache.path().join("java/java-runtime-epsilon");
+        let delta = install(&cache.path().join("java/java-runtime-delta"), "21.0.13");
         let flat = install(&root, "25");
         let bundle = install(&root.join("jre.bundle/Contents/Home"), "25.0.1");
-        assert_eq!(discover(cache.path()).unwrap(), bundle);
+        assert_eq!(discover(cache.path(), 21).unwrap(), delta);
+        assert_eq!(discover(cache.path(), 25).unwrap(), bundle);
         fs::remove_file(bundle).unwrap();
-        assert_eq!(discover(cache.path()).unwrap(), flat);
+        assert_eq!(discover(cache.path(), 25).unwrap(), flat);
+        assert!(discover(cache.path(), 17).is_err());
     }
 
     #[test]
     fn requires_matching_release_metadata() {
         let mac = "JAVA_VERSION=\"25.0.2\"\nOS_NAME=\"Darwin\"\nOS_ARCH=\"arm64\"";
-        assert!(compatible(mac, "macos", "aarch64"));
-        assert!(!compatible(mac, "macos", "x86_64"));
-        assert!(!compatible(mac, "linux", "aarch64"));
-        assert!(!compatible("JAVA_VERSION=25", "linux", "x86_64"));
-        let linux = "OS_ARCH=amd64\nOS_NAME=Linux\nJAVA_VERSION=25";
-        assert!(compatible(linux, "linux", "x86_64"));
-        assert!(!compatible(&format!("{linux}0"), "linux", "x86_64"));
+        assert!(compatible(mac, "macos", "aarch64", 25));
+        assert!(!compatible(mac, "macos", "aarch64", 21));
+        assert!(!compatible(mac, "macos", "x86_64", 25));
+        assert!(!compatible(mac, "linux", "aarch64", 25));
+        assert!(!compatible("JAVA_VERSION=25", "linux", "x86_64", 25));
+        let linux = "OS_ARCH=amd64\nOS_NAME=Linux\nJAVA_VERSION=21";
+        assert!(compatible(linux, "linux", "x86_64", 21));
+        assert!(!compatible(&format!("{linux}0"), "linux", "x86_64", 21));
     }
 
     #[test]
     fn skips_incompatible_installations() {
         let root = tempfile::tempdir().unwrap();
-        install(&root.path().join("jdk-21"), "21.0.8");
+        let delta = install(&root.path().join("jdk-21"), "21.0.8");
         let java = install(&root.path().join("jdk-25.jdk/Contents/Home"), "25");
-        assert_eq!(in_directory(root.path()), Some(java));
+        assert_eq!(in_directory(root.path(), 21), Some(delta));
+        assert_eq!(in_directory(root.path(), 25), Some(java));
     }
 
     #[cfg(unix)]
@@ -218,8 +236,9 @@ mod tests {
         let java = install(&root.path().join("jdk"), "25");
         let link = root.path().join(JAVA);
         symlink(&java, &link).unwrap();
-        assert_eq!(executable(link.clone()).as_ref(), Some(&java));
+        assert_eq!(executable(link.clone(), 21), None);
+        assert_eq!(executable(link.clone(), 25).as_ref(), Some(&java));
         fs::set_permissions(java, fs::Permissions::from_mode(0o644)).unwrap();
-        assert_eq!(executable(link), None);
+        assert_eq!(executable(link, 25), None);
     }
 }

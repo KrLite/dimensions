@@ -4,18 +4,47 @@ use serde::{Deserialize, Deserializer, de};
 
 use crate::download::Artifact;
 
-const VERSION: &str = "26.4.1";
-const INDEX: &str = "36";
 const META: &str = "https://piston-meta.mojang.com/v1/packages";
 
-pub fn version() -> Artifact {
-    let sha1 = "2e78ccd27d8b41f8450ba452a9d47689ee544578";
-    Artifact {
-        path: format!("versions/{VERSION}/{VERSION}.json").into(),
-        url: format!("{META}/{sha1}/{VERSION}.json"),
-        size: 47_944,
-        sha1: sha1.into(),
+pub(crate) struct Release {
+    sha1: &'static str,
+    size: u64,
+    pub index: &'static str,
+    pub major: u32,
+}
+
+pub(crate) fn release(id: &str) -> Result<Release, String> {
+    match id {
+        "26.4.1" => Ok(Release {
+            sha1: "2e78ccd27d8b41f8450ba452a9d47689ee544578",
+            size: 47_944,
+            index: "36",
+            major: 25,
+        }),
+        "26.3" => Ok(Release {
+            sha1: "8a56e718e635b6285e362744be29149f3402cc6c",
+            size: 45_476,
+            index: "34",
+            major: 25,
+        }),
+        "1.21.11" => Ok(Release {
+            sha1: "4d5135cf09ae5cffc9af649d7a5ab24934ebca7b",
+            size: 42_248,
+            index: "29",
+            major: 21,
+        }),
+        _ => Err(format!("Unsupported Minecraft version: {id}")),
     }
+}
+
+pub fn version(id: &str) -> Result<Artifact, String> {
+    let Release { sha1, size, .. } = release(id)?;
+    Ok(Artifact {
+        path: format!("versions/{id}/{id}.json").into(),
+        url: format!("{META}/{sha1}/{id}.json"),
+        size,
+        sha1: sha1.into(),
+    })
 }
 
 #[derive(Deserialize)]
@@ -110,14 +139,14 @@ struct Platform {
 
 impl Platform {
     fn new(os: &str, arch: &str) -> Result<Self, String> {
-        // 26.4.1 ships ARM Netty for Linux, but no Linux ARM LWJGL runtime.
+        // These releases ship ARM Netty for Linux, but no Linux ARM LWJGL runtime.
         let (os, native, netty) = match (os, arch) {
             ("macos", "aarch64") => ("osx", "natives-macos-arm64", Some("osx-aarch_64")),
             ("macos", "x86_64") => ("osx", "natives-macos", Some("osx-x86_64")),
             ("windows", "aarch64") => ("windows", "natives-windows-arm64", None),
             ("windows", "x86_64") => ("windows", "natives-windows", None),
             ("linux", "x86_64") => ("linux", "natives-linux", Some("linux-x86_64")),
-            _ => return Err(format!("Minecraft {VERSION} does not support {os}/{arch}")),
+            _ => return Err(format!("Minecraft does not support {os}/{arch}")),
         };
         Ok(Self {
             os,
@@ -146,6 +175,8 @@ impl Platform {
         // The OS rules alone select both architectures for LWJGL, jtracy and Netty.
         match library.name.split(':').nth(3) {
             None => true,
+            // 1.21.11 uses a patched FreeType jar for Intel Macs.
+            Some("natives-macos-patch") => self.native == "natives-macos",
             Some(classifier) => classifier == self.native || Some(classifier) == self.netty,
         }
     }
@@ -180,37 +211,42 @@ impl Library {
     }
 }
 
-pub fn parse(bytes: &[u8]) -> Result<(Artifact, Vec<Artifact>), String> {
-    parse_for(bytes, Platform::new(consts::OS, consts::ARCH)?)
+pub fn parse(id: &str, bytes: &[u8]) -> Result<(Artifact, Vec<Artifact>), String> {
+    parse_for(id, bytes, Platform::new(consts::OS, consts::ARCH)?)
 }
 
-fn parse_for(bytes: &[u8], platform: Platform) -> Result<(Artifact, Vec<Artifact>), String> {
+fn parse_for(
+    id: &str,
+    bytes: &[u8],
+    platform: Platform,
+) -> Result<(Artifact, Vec<Artifact>), String> {
+    let release = release(id)?;
     let manifest: Version = serde_json::from_slice(bytes)
-        .map_err(|e| format!("Invalid Minecraft {VERSION} manifest: {e}"))?;
+        .map_err(|e| format!("Invalid Minecraft {id} manifest: {e}"))?;
     let index = manifest.asset_index;
     let client = manifest.downloads.client;
-    if manifest.id != VERSION
+    if manifest.id != id
         || manifest.main_class != "net.minecraft.client.main.Main"
-        || manifest.java_version.major_version != 25
-        || manifest.java_version.component != "java-runtime-epsilon"
-        || index.id.as_deref() != Some(INDEX)
-        || index.url != format!("{META}/{}/{INDEX}.json", index.sha1)
+        || manifest.java_version.major_version != release.major
+        || manifest.java_version.component != crate::java::component(release.major)?
+        || index.id.as_deref() != Some(release.index)
+        || index.url != format!("{META}/{}/{}.json", index.sha1, release.index)
         || client.url
             != format!(
                 "https://piston-data.mojang.com/v1/objects/{}/client.jar",
                 client.sha1
             )
     {
-        return Err(format!("Unexpected Minecraft {VERSION} metadata"));
+        return Err(format!("Unexpected Minecraft {id} metadata"));
     }
-    let index = index.artifact(format!("assets/indexes/{INDEX}.json").into())?;
+    let index = index.artifact(format!("assets/indexes/{}.json", release.index).into())?;
     let mut classpath = Vec::with_capacity(manifest.libraries.len() + 1);
     for library in manifest.libraries {
         if platform.allows(&library) {
             classpath.push(library.artifact()?);
         }
     }
-    classpath.push(client.artifact(format!("versions/{VERSION}/{VERSION}.jar").into())?);
+    classpath.push(client.artifact(format!("versions/{id}/{id}.jar").into())?);
     Ok((index, classpath))
 }
 
@@ -258,8 +294,8 @@ fn objects<'de, D: Deserializer<'de>>(decoder: D) -> Result<BTreeMap<String, u64
 }
 
 pub fn assets(bytes: &[u8]) -> Result<Vec<Artifact>, String> {
-    let index: AssetIndex = serde_json::from_slice(bytes)
-        .map_err(|e| format!("Invalid Minecraft asset index {INDEX}: {e}"))?;
+    let index: AssetIndex =
+        serde_json::from_slice(bytes).map_err(|e| format!("Invalid Minecraft asset index: {e}"))?;
     Ok(index
         .objects
         .into_iter()
@@ -297,6 +333,7 @@ mod tests {
             "osx-aarch_64",
             "natives-macos",
             "osx-x86_64",
+            "natives-macos-patch",
             "natives-windows",
             "natives-windows-arm64",
             "natives-linux",
@@ -305,10 +342,10 @@ mod tests {
         ];
         for (os, arch, expected) in [
             ("macos", "aarch64", &classifiers[0..2]),
-            ("macos", "x86_64", &classifiers[2..4]),
-            ("windows", "x86_64", &classifiers[4..5]),
-            ("windows", "aarch64", &classifiers[5..6]),
-            ("linux", "x86_64", &classifiers[6..8]),
+            ("macos", "x86_64", &classifiers[2..5]),
+            ("windows", "x86_64", &classifiers[5..6]),
+            ("windows", "aarch64", &classifiers[6..7]),
+            ("linux", "x86_64", &classifiers[7..9]),
         ] {
             let platform = Platform::new(os, arch).unwrap();
             for classifier in classifiers {
@@ -338,6 +375,52 @@ mod tests {
     }
 
     #[test]
+    fn release_selects_its_own_metadata_client_index_and_runtime() {
+        for (id, index, major, component, size) in [
+            ("26.4.1", "36", 25, "java-runtime-epsilon", 47_944),
+            ("26.3", "34", 25, "java-runtime-epsilon", 45_476),
+            ("1.21.11", "29", 21, "java-runtime-delta", 42_248),
+        ] {
+            let meta = version(id).unwrap();
+            assert_eq!(meta.size, size);
+            assert_eq!(meta.path, PathBuf::from(format!("versions/{id}/{id}.json")));
+            assert_eq!(meta.url, format!("{META}/{}/{id}.json", meta.sha1));
+            let mut value = json!({
+                "id": id, "mainClass": "net.minecraft.client.main.Main",
+                "javaVersion": {"majorVersion": major, "component": component},
+                "assetIndex": {"id": index, "sha1": HASH, "size": 12,
+                    "url": format!("{META}/{HASH}/{index}.json")},
+                "downloads": {"client": {"sha1": HASH, "size": 34,
+                    "url": format!("https://piston-data.mojang.com/v1/objects/{HASH}/client.jar")}},
+                "libraries": []
+            });
+            let read = |v: &serde_json::Value| {
+                parse_for(
+                    id,
+                    &serde_json::to_vec(v).unwrap(),
+                    Platform::new("linux", "x86_64").unwrap(),
+                )
+            };
+            let (assets, cp) = read(&value).unwrap();
+            assert_eq!(
+                assets.path,
+                PathBuf::from(format!("assets/indexes/{index}.json"))
+            );
+            assert_eq!(cp[0].path, PathBuf::from(format!("versions/{id}/{id}.jar")));
+            value["javaVersion"]["majorVersion"] = json!(17);
+            assert!(read(&value).is_err());
+            value["javaVersion"]["majorVersion"] = json!(major);
+            value["javaVersion"]["component"] = json!("java-runtime-gamma");
+            assert!(read(&value).is_err());
+            value["javaVersion"]["component"] = json!(component);
+            value["assetIndex"]["id"] = json!("30");
+            assert!(read(&value).is_err());
+        }
+        assert!(version("../26.3").is_err());
+        assert!(matches!(release("26.2"), Err(e) if e.contains("Unsupported")));
+    }
+
+    #[test]
     fn classpath_preserves_order_and_ends_with_the_client() {
         let mut manifest = json!({
             "id": "26.4.1", "mainClass": "net.minecraft.client.main.Main",
@@ -350,6 +433,7 @@ mod tests {
         });
         let parse_manifest = |value: &serde_json::Value| {
             parse_for(
+                "26.4.1",
                 &serde_json::to_vec(value).unwrap(),
                 Platform::new("macos", "aarch64").unwrap(),
             )

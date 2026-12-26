@@ -1,0 +1,1165 @@
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    fs::{self, File},
+    io::{self, BufReader, ErrorKind, Read, Write},
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::Duration,
+};
+
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::json;
+use sha2::{Digest, Sha256, Sha512};
+use tempfile::NamedTempFile;
+use ureq::{Agent, Body, http::Response};
+use url::Url;
+use zip::ZipArchive;
+
+const MAX_FILES: usize = 64;
+const MAX_JAR: u64 = 256 * 1024 * 1024;
+const INVALID: &str = "Modrinth returned invalid mod information";
+const CONFLICT: &str = "The required mods conflict with each other";
+const LIMIT: &str = "This mod and its dependencies exceed the download limit";
+const CHANGED: &str = "The mod selection changed. Review the installation again.";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Project {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plan {
+    pub files: Vec<String>,
+    pub digest: String,
+}
+
+pub fn search(query: &str, mc: &str) -> Result<Vec<Project>, String> {
+    search_with(&client(), query, mc)
+}
+
+pub fn plan(game: &Path, project: &str, mc: &str) -> Result<Plan, String> {
+    plan_with(&client(), game, project, mc)
+}
+
+pub fn install(game: &Path, project: &str, mc: &str, digest: &str) -> Result<(), String> {
+    install_with(&client(), game, project, mc, digest)
+}
+
+type Request<'a> = dyn Fn(&str) -> Result<Response<Body>, ureq::Error> + 'a;
+
+fn client() -> impl Fn(&str) -> Result<Response<Body>, ureq::Error> {
+    let timeout = Some(Duration::from_secs(15));
+    let agent = Agent::new_with_config(
+        Agent::config_builder()
+            .https_only(true)
+            .max_redirects(0)
+            .timeout_resolve(timeout)
+            .timeout_connect(timeout)
+            .timeout_per_read(timeout)
+            .timeout_per_write(timeout)
+            .timeout_global(Some(Duration::from_secs(300)))
+            .build(),
+    );
+    move |url| {
+        agent
+            .get(url)
+            .header("Accept-Encoding", "identity")
+            .header(
+                "User-Agent",
+                concat!(
+                    "deltaiota/Dimensions/",
+                    env!("CARGO_PKG_VERSION"),
+                    " (https://github.com/deltaiota/Dimensions)"
+                ),
+            )
+            .call()
+    }
+}
+
+fn get(request: &Request<'_>, url: &str) -> Result<Body, String> {
+    let response = request(url).map_err(|e| match e {
+        ureq::Error::StatusCode(code) => format!("Modrinth request failed (HTTP {code})"),
+        _ => "Could not reach Modrinth".into(),
+    })?;
+    if response.status() != 200 {
+        return Err(format!(
+            "Modrinth request failed (HTTP {})",
+            response.status()
+        ));
+    }
+    Ok(response.into_body())
+}
+
+fn api<T: DeserializeOwned>(
+    request: &Request<'_>,
+    path: &str,
+    params: &[(&str, &str)],
+) -> Result<T, String> {
+    let mut url = Url::parse("https://api.modrinth.com/v2/").unwrap();
+    url.path_segments_mut()
+        .unwrap()
+        .pop_if_empty()
+        .extend(path.split('/'));
+    if !params.is_empty() {
+        url.query_pairs_mut().extend_pairs(params);
+    }
+    get(request, url.as_str())?
+        .with_config()
+        .limit(8 * 1024 * 1024)
+        .read_json()
+        .map_err(|_| INVALID.into())
+}
+
+fn valid_id(id: &str) -> bool {
+    (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+fn client_side(side: Option<&str>) -> bool {
+    matches!(side, Some("required" | "optional"))
+}
+
+fn supports_client(environment: &str) -> bool {
+    matches!(
+        environment,
+        "client_only"
+            | "client_and_server"
+            | "client_only_server_optional"
+            | "singleplayer_only"
+            | "server_only_client_optional"
+            | "client_or_server"
+            | "client_or_server_prefers_both"
+    )
+}
+
+fn search_with(request: &Request<'_>, query: &str, mc: &str) -> Result<Vec<Project>, String> {
+    #[derive(Deserialize)]
+    struct Results {
+        hits: Vec<Hit>,
+    }
+    #[derive(Deserialize)]
+    struct Hit {
+        project_id: String,
+        project_type: String,
+        title: String,
+        description: String,
+        categories: Vec<String>,
+        versions: Vec<String>,
+        environment: Option<Vec<String>>,
+        client_side: Option<String>,
+    }
+
+    let facets = json!([
+        ["project_type:mod"],
+        ["categories:fabric"],
+        [format!("versions:{mc}")],
+        ["client_side:required", "client_side:optional"]
+    ]);
+    let results: Results = api(
+        request,
+        "search",
+        &[
+            ("query", query),
+            ("facets", &facets.to_string()),
+            ("limit", "30"),
+        ],
+    )?;
+    let mut projects = Vec::new();
+    for hit in results.hits {
+        if hit.project_type == "mod"
+            && valid_id(&hit.project_id)
+            && hit.categories.iter().any(|c| c == "fabric")
+            && hit.versions.iter().any(|v| v == mc)
+            && hit.environment.as_ref().map_or_else(
+                || client_side(hit.client_side.as_deref()),
+                |env| env.iter().any(|e| supports_client(e)),
+            )
+            && !projects.iter().any(|p: &Project| p.id == hit.project_id)
+        {
+            projects.push(Project {
+                id: hit.project_id,
+                title: hit.title,
+                description: hit.description,
+            });
+            if projects.len() == 30 {
+                break;
+            }
+        }
+    }
+    Ok(projects)
+}
+
+#[derive(Deserialize)]
+struct Record {
+    id: String,
+    project_id: String,
+    version_type: String,
+    status: String,
+    date_published: String,
+    loaders: Vec<String>,
+    game_versions: Vec<String>,
+    environment: Option<String>,
+    dependencies: Vec<Dependency>,
+    files: Vec<Artifact>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    Required,
+    Incompatible,
+    Optional,
+    Embedded,
+}
+
+#[derive(Deserialize)]
+struct Dependency {
+    dependency_type: Kind,
+    project_id: Option<String>,
+    version_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Artifact {
+    filename: String,
+    url: String,
+    size: u64,
+    primary: bool,
+    hashes: Hashes,
+}
+
+#[derive(Deserialize)]
+struct Hashes {
+    sha512: String,
+}
+
+struct Release {
+    project: String,
+    id: String,
+    dependencies: Vec<Dependency>,
+    file: Artifact,
+}
+
+// Compare the original path, before URL parsing can normalize dot segments. A literal
+// '+' in a CDN path is not a space as it would be in form data.
+fn matches_filename(mut encoded: &str, name: &str) -> bool {
+    if !encoded.is_ascii() || encoded.contains(['?', '#', ' ']) {
+        return false;
+    }
+    for byte in name.bytes() {
+        if let Some(hex) = encoded.strip_prefix('%') {
+            if hex.len() < 2 || u8::from_str_radix(&hex[..2], 16) != Ok(byte) {
+                return false;
+            }
+            encoded = &hex[2..];
+        } else if encoded.as_bytes().first() == Some(&byte) {
+            encoded = &encoded[1..];
+        } else {
+            return false;
+        }
+    }
+    encoded.is_empty()
+}
+
+fn reserved_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap().trim_end();
+    if ["con", "prn", "aux", "nul"]
+        .iter()
+        .any(|s| stem.eq_ignore_ascii_case(s))
+    {
+        return true;
+    }
+    let Some((prefix, suffix)) = stem.split_at_checked(3) else {
+        return false;
+    };
+    (prefix.eq_ignore_ascii_case("com") || prefix.eq_ignore_ascii_case("lpt"))
+        && matches!(suffix.as_bytes(), [b'1'..=b'9'])
+}
+
+impl Artifact {
+    fn valid(&self, project: &str, id: &str) -> bool {
+        let name = &self.filename;
+        let hash = &self.hashes.sha512;
+        (1..=MAX_JAR).contains(&self.size)
+            && hash.len() == 128
+            && hash.bytes().all(|b| b.is_ascii_hexdigit())
+            && name.len() + ".disabled".len() <= 255
+            && name.ends_with(".jar")
+            && !name.starts_with('.')
+            && !name.contains(['/', '\\', ':', '%', '<', '>', '"', '|', '?', '*'])
+            && !name.chars().any(char::is_control)
+            && !reserved_name(name)
+            && self
+                .url
+                .strip_prefix(&format!(
+                    "https://cdn.modrinth.com/data/{project}/versions/{id}/"
+                ))
+                .is_some_and(|leaf| matches_filename(leaf, name))
+    }
+}
+
+fn load(
+    request: &Request<'_>,
+    mc: &str,
+    project: Option<&str>,
+    pin: Option<&str>,
+) -> Result<Release, String> {
+    #[derive(Deserialize)]
+    struct Side {
+        id: String,
+        project_type: String,
+        client_side: Option<String>,
+    }
+
+    let mut records: Vec<Record> = if let Some(id) = pin {
+        vec![api(request, &format!("version/{id}"), &[])?]
+    } else {
+        let project = project.ok_or(INVALID)?;
+        api(
+            request,
+            &format!("project/{project}/version"),
+            &[
+                ("loaders", r#"["fabric"]"#),
+                ("game_versions", &json!([mc]).to_string()),
+                ("include_changelog", "false"),
+            ],
+        )?
+    };
+    records.sort_unstable_by(|a, b| {
+        b.date_published
+            .cmp(&a.date_published)
+            .then(a.id.cmp(&b.id))
+    });
+    let mut legacy_client = None;
+    for mut record in records {
+        if !valid_id(&record.id)
+            || !valid_id(&record.project_id)
+            || project.is_some_and(|p| p != record.project_id)
+            || pin.is_some_and(|id| id != record.id)
+            || record.version_type != "release"
+            || !matches!(record.status.as_str(), "listed" | "unlisted")
+            || !record.loaders.iter().any(|l| l == "fabric")
+            || !record.game_versions.iter().any(|v| v == mc)
+        {
+            continue;
+        }
+        let compatible = if let Some(env) = &record.environment {
+            supports_client(env)
+        } else if let Some(supported) = legacy_client {
+            supported
+        } else {
+            let side: Side = api(request, &format!("project/{}", record.project_id), &[])?;
+            let supported = side.id == record.project_id
+                && side.project_type == "mod"
+                && client_side(side.client_side.as_deref());
+            legacy_client = Some(supported);
+            supported
+        };
+        if !compatible || record.files.is_empty() {
+            continue;
+        }
+        let primary = record.files.iter().position(|f| f.primary).unwrap_or(0);
+        let mut file = record.files.swap_remove(primary);
+        if !file.valid(&record.project_id, &record.id) {
+            continue;
+        }
+        if record.dependencies.len() > 1024 {
+            return Err(LIMIT.into());
+        }
+        for dep in &record.dependencies {
+            if matches!(dep.dependency_type, Kind::Required | Kind::Incompatible)
+                && ((dep.project_id.is_none() && dep.version_id.is_none())
+                    || dep.project_id.as_deref().is_some_and(|p| !valid_id(p))
+                    || dep.version_id.as_deref().is_some_and(|id| !valid_id(id)))
+            {
+                return Err(INVALID.into());
+            }
+        }
+        file.hashes.sha512.make_ascii_lowercase();
+        return Ok(Release {
+            project: record.project_id,
+            id: record.id,
+            dependencies: record.dependencies,
+            file,
+        });
+    }
+    Err(format!(
+        "No compatible Fabric release for {} on Minecraft {mc}",
+        pin.or(project).unwrap()
+    ))
+}
+
+fn resolve(request: &Request<'_>, project: &str, mc: &str) -> Result<Vec<Rc<Release>>, String> {
+    if !valid_id(project) {
+        return Err(INVALID.into());
+    }
+    let mut latest = HashMap::<String, Rc<Release>>::new();
+    let mut fetched = HashMap::<String, Rc<Release>>::new();
+    let mut lookup = |project: Option<&str>, pin: Option<&str>| -> Result<Rc<Release>, String> {
+        let cached = match pin {
+            Some(id) => fetched.get(id),
+            None => latest.get(project.ok_or(INVALID)?),
+        };
+        if let Some(release) = cached {
+            if project.is_some_and(|p| p != release.project) {
+                return Err(INVALID.into());
+            }
+            return Ok(Rc::clone(release));
+        }
+        if fetched.len() >= 2 * MAX_FILES || (pin.is_none() && latest.len() >= MAX_FILES) {
+            return Err(LIMIT.into());
+        }
+        let release = Rc::new(load(request, mc, project, pin)?);
+        if pin.is_none() {
+            latest.insert(release.project.clone(), Rc::clone(&release));
+        }
+        fetched.insert(release.id.clone(), Rc::clone(&release));
+        Ok(release)
+    };
+
+    let root = lookup(Some(project), None)?;
+    let mut preferred = HashMap::<String, Rc<Release>>::new();
+    // Follow pins before floating edges. A late pin can displace a release; walk
+    // again from the root so its private requirements don't leak into the plan.
+    'walk: for _ in 0..MAX_FILES {
+        let mut selected = vec![Rc::clone(&root)];
+        let mut pinned = HashSet::from([root.id.clone()]);
+        let mut pending = VecDeque::<String>::new();
+        let mut conflict = false;
+        let mut index = 0;
+        while index < selected.len() || !pending.is_empty() {
+            if index == selected.len() {
+                let project = pending.pop_front().unwrap();
+                if selected.iter().any(|v| v.project == project) {
+                    continue;
+                }
+                selected.push(match preferred.get(&project) {
+                    Some(release) => Rc::clone(release),
+                    None => lookup(Some(&project), None)?,
+                });
+            }
+            if selected.len() > MAX_FILES {
+                return Err(LIMIT.into());
+            }
+            let parent = Rc::clone(&selected[index]);
+            index += 1;
+            for dep in &parent.dependencies {
+                if !matches!(dep.dependency_type, Kind::Required) {
+                    continue;
+                }
+                let Some(id) = dep.version_id.as_deref() else {
+                    let project = dep.project_id.as_ref().ok_or(INVALID)?;
+                    if !pending.contains(project) {
+                        pending.push_back(project.clone());
+                        if pending.len() > MAX_FILES {
+                            return Err(LIMIT.into());
+                        }
+                    }
+                    continue;
+                };
+                let child = lookup(dep.project_id.as_deref(), Some(id))?;
+                if let Some(current) = selected.iter().find(|v| v.project == child.project) {
+                    if current.id != id {
+                        if pinned.contains(&current.id) {
+                            conflict = true;
+                            continue;
+                        }
+                        preferred.insert(child.project.clone(), child);
+                        continue 'walk;
+                    }
+                } else {
+                    selected.push(child);
+                }
+                pinned.insert(id.to_owned());
+            }
+        }
+        let count = preferred.len();
+        preferred.retain(|_, v| pinned.contains(&v.id));
+        if preferred.len() != count {
+            continue;
+        }
+        if conflict {
+            return Err(CONFLICT.into());
+        }
+        validate_batch(&selected)?;
+        selected[1..].sort_unstable_by(|a, b| a.project.cmp(&b.project));
+        return Ok(selected);
+    }
+    Err(CONFLICT.into())
+}
+
+fn validate_batch(selected: &[Rc<Release>]) -> Result<(), String> {
+    let mut names = HashSet::new();
+    let mut total = 0;
+    for version in selected {
+        if !names.insert(version.file.filename.to_lowercase()) {
+            return Err(CONFLICT.into());
+        }
+        total += version.file.size;
+        if total > 1024 * 1024 * 1024 {
+            return Err(LIMIT.into());
+        }
+        for dep in &version.dependencies {
+            if matches!(dep.dependency_type, Kind::Incompatible)
+                && selected.iter().any(|v| match dep.version_id.as_deref() {
+                    Some(id) => v.id == id,
+                    None => dep.project_id.as_ref() == Some(&v.project),
+                })
+            {
+                return Err(CONFLICT.into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn metadata(path: &Path) -> io::Result<fs::Metadata> {
+    let meta = path.symlink_metadata()?;
+    #[cfg(windows)]
+    let linked = std::os::windows::fs::MetadataExt::file_attributes(&meta) & 0x400 != 0;
+    #[cfg(not(windows))]
+    let linked = meta.is_symlink();
+    if linked {
+        return Err(io::Error::other("Unexpected link in mod installation"));
+    }
+    Ok(meta)
+}
+
+fn directory(game: &Path, create: bool) -> io::Result<PathBuf> {
+    let dir = game.join("mods");
+    for path in [game, dir.as_path()] {
+        if create {
+            fs::create_dir_all(path)?;
+        }
+        if !metadata(path)?.is_dir() {
+            return Err(io::Error::other("Not a mod directory"));
+        }
+    }
+    Ok(dir)
+}
+
+// Share the local import/toggle lock, but never hold it across a network request.
+fn lock(game: &Path) -> io::Result<File> {
+    let path = game.join(".mods.lock");
+    let file = match File::create_new(&path) {
+        Err(e) if e.kind() == ErrorKind::AlreadyExists && metadata(&path)?.is_file() => {
+            File::options().read(true).write(true).open(path)?
+        }
+        result => result?,
+    };
+    file.lock()?;
+    Ok(file)
+}
+
+#[derive(Deserialize)]
+struct Fabric {
+    #[serde(default, rename = "schemaVersion")]
+    schema_version: u32,
+    id: String,
+    version: String,
+    environment: Option<String>,
+    #[serde(default)]
+    provides: Vec<String>,
+}
+
+fn inspect(file: &File) -> io::Result<Fabric> {
+    const LIMIT: u64 = 1024 * 1024;
+    let mut archive = ZipArchive::new(BufReader::new(file))?;
+    if archive.file_names().any(|name| {
+        name.contains(['\\', '\0', ':'])
+            || name
+                .trim_end_matches('/')
+                .split('/')
+                .any(|part| matches!(part, "" | "." | ".."))
+    }) {
+        return Err(io::Error::other("Unsafe JAR entry"));
+    }
+    let entry = archive
+        .by_name("fabric.mod.json")
+        .map_err(|_| io::Error::other("Missing fabric.mod.json"))?;
+    let size = entry.size();
+    if !entry.is_file() || size > LIMIT {
+        return Err(io::Error::other("Invalid fabric.mod.json entry"));
+    }
+    let mut bytes = Vec::with_capacity(size as usize);
+    entry.take(size + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != size {
+        return Err(io::Error::other("Incorrect fabric.mod.json size"));
+    }
+    let fabric: Fabric = serde_json::from_slice(&bytes)?;
+    if fabric.schema_version > 1
+        || fabric.version.is_empty()
+        || fabric.version.len() > 256
+        || fabric
+            .version
+            .contains(|c: char| c.is_whitespace() || c.is_control())
+        || fabric.ids().any(|id| {
+            !(2..=64).contains(&id.len())
+                || !id.as_bytes()[0].is_ascii_lowercase()
+                || !id
+                    .bytes()
+                    .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_'))
+        })
+    {
+        return Err(io::Error::other("Invalid Fabric mod metadata"));
+    }
+    Ok(fabric)
+}
+
+impl Fabric {
+    fn ids(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.id).chain(&self.provides)
+    }
+}
+
+#[derive(Default)]
+struct Installed {
+    names: HashSet<String>,
+    hashes: HashSet<String>,
+}
+
+fn installed(
+    game: &Path,
+    versions: &[Rc<Release>],
+    incoming: Option<&HashSet<String>>,
+) -> io::Result<Installed> {
+    let mut installed = Installed::default();
+    let dir = match directory(game, false) {
+        Ok(dir) => dir,
+        Err(e) if e.kind() == ErrorKind::NotFound && incoming.is_none() => return Ok(installed),
+        Err(e) => return Err(e),
+    };
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| io::Error::other("Invalid mod filename"))?;
+        let mut base = name.to_lowercase();
+        let disabled = base.ends_with(".disabled");
+        if disabled {
+            base.truncate(base.len() - ".disabled".len());
+        }
+        if base.starts_with('.') || !base.ends_with(".jar") {
+            continue;
+        }
+        installed.names.insert(base);
+        let path = entry.path();
+        let meta = metadata(&path)?;
+        if !meta.is_file() || meta.len() > MAX_JAR {
+            return Err(io::Error::other(format!("Invalid installed mod: {name}")));
+        }
+        let candidate = !disabled && versions.iter().any(|v| v.file.size == meta.len());
+        if candidate || incoming.is_some() {
+            let file = File::open(path)?;
+            if candidate {
+                let mut hash = Sha512::new();
+                if io::copy(&mut (&file).take(meta.len() + 1), &mut hash)? != meta.len() {
+                    return Err(io::Error::other(CHANGED));
+                }
+                installed.hashes.insert(format!("{:x}", hash.finalize()));
+            }
+            if let Some(ids) = incoming {
+                let fabric =
+                    inspect(&file).map_err(|e| io::Error::other(format!("{name}: {e}")))?;
+                if fabric.ids().any(|id| ids.contains(id)) {
+                    return Err(io::Error::other(format!("Mod already installed: {name}")));
+                }
+            }
+        }
+    }
+    Ok(installed)
+}
+
+fn review<'a>(
+    game: &Path,
+    mc: &str,
+    versions: &'a [Rc<Release>],
+    incoming: Option<&HashSet<String>>,
+) -> Result<(Vec<&'a Artifact>, String), String> {
+    let installed = installed(game, versions, incoming).map_err(|e| e.to_string())?;
+    let mut pending = Vec::new();
+    let mut digest = Sha256::new();
+    let mut field = |bytes: &[u8]| {
+        digest.update((bytes.len() as u64).to_be_bytes());
+        digest.update(bytes);
+    };
+    field(game.as_os_str().as_encoded_bytes());
+    field(mc.as_bytes());
+    for release in versions {
+        let file = &release.file;
+        let present = installed.hashes.contains(&file.hashes.sha512);
+        if !present {
+            if installed.names.contains(&file.filename.to_lowercase()) {
+                return Err(format!("Mod already installed: {}", file.filename));
+            }
+            pending.push(file);
+        }
+        field(release.project.as_bytes());
+        field(release.id.as_bytes());
+        field(file.filename.as_bytes());
+        field(file.url.as_bytes());
+        field(file.hashes.sha512.as_bytes());
+        field(&file.size.to_be_bytes());
+        field(&[u8::from(present)]);
+    }
+    if pending.is_empty() {
+        return Err("This mod is already installed".into());
+    }
+    Ok((pending, format!("{:x}", digest.finalize())))
+}
+
+fn plan_with(request: &Request<'_>, game: &Path, project: &str, mc: &str) -> Result<Plan, String> {
+    let versions = resolve(request, project, mc)?;
+    let (pending, digest) = review(game, mc, &versions, None)?;
+    Ok(Plan {
+        files: pending.iter().map(|file| file.filename.clone()).collect(),
+        digest,
+    })
+}
+
+fn stage(
+    request: &Request<'_>,
+    dir: &Path,
+    file: &Artifact,
+) -> Result<(NamedTempFile, Fabric), String> {
+    let mut temp = NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+    let mut body = get(request, &file.url)?.into_reader();
+    let mut remaining = file.size;
+    let mut hash = Sha512::new();
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        let n = body.read(&mut buffer).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        if n as u64 > remaining {
+            return Err("Mod download exceeds the expected size".into());
+        }
+        remaining -= n as u64;
+        hash.update(&buffer[..n]);
+        temp.write_all(&buffer[..n]).map_err(|e| e.to_string())?;
+    }
+    if remaining != 0 || format!("{:x}", hash.finalize()) != file.hashes.sha512 {
+        return Err("Mod download failed verification".into());
+    }
+    let fabric = inspect(temp.as_file()).map_err(|e| e.to_string())?;
+    if !matches!(fabric.environment.as_deref(), None | Some("*" | "client")) {
+        return Err("Not a Fabric client mod".into());
+    }
+    temp.as_file().sync_all().map_err(|e| e.to_string())?;
+    Ok((temp, fabric))
+}
+
+fn publish(staged: Vec<(NamedTempFile, PathBuf)>) -> Result<(), String> {
+    let mut published = Vec::with_capacity(staged.len());
+    for (temp, path) in staged {
+        match temp.persist_noclobber(&path) {
+            Ok(file) => published.push((path, file)),
+            Err(e) => {
+                let mut failure = format!("Could not install {}: {}", path.display(), e.error);
+                for (path, file) in published.into_iter().rev() {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::MetadataExt;
+                        let same = file.metadata().and_then(|old| {
+                            metadata(&path)
+                                .map(|now| old.dev() == now.dev() && old.ino() == now.ino())
+                        });
+                        if !matches!(same, Ok(true)) {
+                            failure.push_str(&format!("; could not roll back {}", path.display()));
+                            continue;
+                        }
+                    }
+                    drop(file);
+                    if let Err(e) = fs::remove_file(&path) {
+                        failure.push_str(&format!("; could not roll back {}: {e}", path.display()));
+                    }
+                }
+                return Err(failure);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn install_with(
+    request: &Request<'_>,
+    game: &Path,
+    project: &str,
+    mc: &str,
+    digest: &str,
+) -> Result<(), String> {
+    if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(CHANGED.into());
+    }
+    let versions = resolve(request, project, mc)?;
+    let (pending, current) = review(game, mc, &versions, None)?;
+    if current != digest {
+        return Err(CHANGED.into());
+    }
+    let mut staged = Vec::with_capacity(pending.len());
+    let mut ids = HashSet::new();
+    for file in pending {
+        let dir = directory(game, staged.is_empty()).map_err(|e| e.to_string())?;
+        let (temp, fabric) =
+            stage(request, &dir, file).map_err(|e| format!("{}: {e}", file.filename))?;
+        for id in std::iter::once(fabric.id).chain(fabric.provides) {
+            if !ids.insert(id) {
+                return Err(CONFLICT.into());
+            }
+        }
+        staged.push((temp, dir.join(&file.filename)));
+    }
+    let _lock = lock(game).map_err(|e| e.to_string())?;
+    if review(game, mc, &versions, Some(&ids))?.1 != digest {
+        return Err(CHANGED.into());
+    }
+    publish(staged)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+    use std::io::Cursor;
+    use zip::{ZipWriter, write::SimpleFileOptions};
+
+    const MC: &str = "1.21.11";
+
+    fn body(data: &[u8]) -> Response<Body> {
+        Response::new(Body::builder().data(data))
+    }
+
+    fn catalog<'a>(
+        routes: Value,
+        download: impl Fn(&str) -> Response<Body> + 'a,
+    ) -> impl Fn(&str) -> Result<Response<Body>, ureq::Error> + 'a {
+        move |url| {
+            let url = Url::parse(url).unwrap();
+            assert_eq!(url.scheme(), "https");
+            match url.host_str().unwrap() {
+                "api.modrinth.com" => {
+                    let data = routes
+                        .get(url.path())
+                        .unwrap_or_else(|| panic!("Unexpected path: {}", url.path()));
+                    Ok(body(data.to_string().as_bytes()))
+                }
+                "cdn.modrinth.com" => Ok(download(url.path())),
+                _ => unreachable!(),
+            }
+        }
+    }
+
+    fn record(project: &str, id: &str, data: &[u8], dependencies: Value) -> Value {
+        json!({
+            "project_id": project, "id": id, "status": "listed", "version_type": "release",
+            "date_published": "2026-06-25T12:00:00Z", "environment": "client_and_server",
+            "game_versions": [MC], "loaders": ["fabric"], "dependencies": dependencies,
+            "files": [{
+                "filename": format!("{id}.jar"), "primary": true, "size": data.len(),
+                "hashes": { "sha512": format!("{:x}", Sha512::digest(data)) },
+                "url": format!("https://cdn.modrinth.com/data/{project}/versions/{id}/{id}.jar")
+            }]
+        })
+    }
+
+    fn jar(id: &str, version: &str) -> Vec<u8> {
+        let mut jar = ZipWriter::new(Cursor::new(Vec::new()));
+        jar.start_file("fabric.mod.json", SimpleFileOptions::default())
+            .unwrap();
+        serde_json::to_writer(&mut jar, &json!({"id":id, "version":version})).unwrap();
+        jar.finish().unwrap().into_inner()
+    }
+
+    fn pair(main: &[u8], lib: &[u8]) -> Value {
+        json!({
+            "/v2/project/Root/version": [record("Root", "Main", main, json!([
+                {"dependency_type":"required", "project_id":"Lib", "version_id":"Pin"}
+            ]))],
+            "/v2/version/Pin": record("Lib", "Pin", lib, json!([]))
+        })
+    }
+
+    #[test]
+    fn search_encodes_literal_input_and_checks_client_fabric_hits() {
+        let query = "C++ & a=1% #中文";
+        let mc = "1.21+build\"2";
+        let projects = search_with(&|url| {
+            let url = Url::parse(url).unwrap();
+            assert_eq!(url.origin().ascii_serialization(), "https://api.modrinth.com");
+            assert_eq!(url.path(), "/v2/search");
+            let params: HashMap<_, _> = url.query_pairs().collect();
+            assert_eq!(params["query"], query);
+            let facets: Value = serde_json::from_str(&params["facets"]).unwrap();
+            assert_eq!(facets, json!([["project_type:mod"], ["categories:fabric"], [format!("versions:{mc}")], ["client_side:required", "client_side:optional"]]));
+            let hit = |id, side, loader| json!({
+                "project_id": id, "project_type": "mod", "title":"Sample", "description":"A mod",
+                "categories": [loader], "versions": [mc], "client_side": side
+            });
+            Ok(body(json!({"hits":[
+                hit("Root", "required", "fabric"), hit("Root", "optional", "fabric"),
+                hit("Server", "unsupported", "fabric"), hit("Other", "optional", "forge"),
+                hit("../invalid", "optional", "fabric")
+            ]}).to_string().as_bytes()))
+        }, query, mc).unwrap();
+        assert_eq!(
+            projects,
+            [Project {
+                id: "Root".into(),
+                title: "Sample".into(),
+                description: "A mod".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn exact_pins_supersede_floating_releases_and_drop_their_private_dependencies() {
+        let mut core = record("Core", "Shared", b"core", json!([]));
+        core["environment"] = Value::Null;
+        let mut beta = record("Root", "Beta", b"beta", json!([]));
+        beta["version_type"] = json!("beta");
+        let request = catalog(
+            json!({
+                "/v2/project/Root/version":[beta, record("Root", "Main", b"root", json!([
+                    {"dependency_type":"required","project_id":"Lib"},
+                    {"dependency_type":"required","project_id":"Bridge"},
+                    {"dependency_type":"optional","project_id":"Skip"},
+                    {"dependency_type":"embedded","project_id":"Embedded"}
+                ]))],
+                "/v2/project/Lib/version":[record("Lib", "New", b"new", json!([
+                    {"dependency_type":"required","project_id":"Obsolete"}
+                ]))],
+                "/v2/project/Bridge/version":[record("Bridge", "Other", b"other", json!([
+                    {"dependency_type":"required","version_id":"Pin"},
+                    {"dependency_type":"required","project_id":"Core"}
+                ]))],
+                "/v2/version/Pin":record("Lib", "Pin", b"pin", json!([
+                    {"dependency_type":"required","version_id":"Main"},
+                    {"dependency_type":"required","project_id":"Core"}
+                ])),
+                "/v2/project/Core/version":[core],
+                "/v2/project/Core":{"id":"Core","project_type":"mod","client_side":"optional"}
+            }),
+            |_| unreachable!(),
+        );
+        let game = tempfile::tempdir().unwrap();
+        let plan = plan_with(&request, game.path(), "Root", MC).unwrap();
+        assert_eq!(
+            plan.files,
+            ["Main.jar", "Other.jar", "Shared.jar", "Pin.jar"]
+        );
+        assert!(!game.path().join("mods").exists());
+    }
+
+    #[test]
+    fn rejects_conflicting_or_unsatisfied_requirements() {
+        for edge in [
+            json!({"dependency_type":"required", "project_id":"Lib", "version_id":"Other"}),
+            json!({"dependency_type":"required", "project_id":"Wrong", "version_id":"Pin"}),
+            json!({"dependency_type":"incompatible", "project_id":"Lib"}),
+            json!({"dependency_type":"incompatible", "version_id":"Pin"}),
+            json!({"dependency_type":"required"}),
+        ] {
+            let mut routes = pair(b"root", b"lib");
+            routes["/v2/project/Root/version"][0]["dependencies"]
+                .as_array_mut()
+                .unwrap()
+                .push(edge);
+            routes["/v2/version/Other"] = record("Lib", "Other", b"other", json!([]));
+            let request = catalog(routes, |_| unreachable!());
+            assert!(resolve(&request, "Root", MC).is_err());
+        }
+        for (key, value) in [
+            ("loaders", json!(["forge"])),
+            ("game_versions", json!(["1.20"])),
+            ("environment", json!("server_only")),
+            ("id", json!("Other")),
+            ("status", json!("draft")),
+            ("version_type", json!("beta")),
+        ] {
+            let mut routes = pair(b"root", b"lib");
+            routes["/v2/version/Pin"][key] = value;
+            assert!(resolve(&catalog(routes, |_| unreachable!()), "Root", MC).is_err());
+        }
+    }
+
+    #[test]
+    fn validates_cdn_authority_path_name_size_and_hash() {
+        let mut file: Artifact =
+            serde_json::from_value(record("Root", "V", b"data", json!([]))["files"][0].take())
+                .unwrap();
+        let base = "https://cdn.modrinth.com/data/Root/versions/V/";
+        file.filename = "Fabric + UI.jar".into();
+        file.url = format!("{base}Fabric%20%2B%20UI.jar");
+        assert!(file.valid("Root", "V"));
+        file.filename = "V.jar".into();
+        for url in [
+            "http://cdn.modrinth.com/data/Root/versions/V/V.jar",
+            "https://cdn.modrinth.com.example.org/data/Root/versions/V/V.jar",
+            "https://cdn.modrinth.com:444/data/Root/versions/V/V.jar",
+            "https://cdn.modrinth.com/data/Other/versions/V/V.jar",
+            "https://cdn.modrinth.com/data/Root/versions/V/a/../V.jar",
+            "https://cdn.modrinth.com/data/Root/versions/V/%2e%2e%2fV.jar",
+            "https://cdn.modrinth.com/data/Root/versions/V/V.jar?forward",
+        ] {
+            file.url = url.into();
+            assert!(!file.valid("Root", "V"));
+        }
+        for name in [
+            "../V.jar",
+            "x\\y.jar",
+            "C:V.jar",
+            ".V.jar",
+            "V.jar.disabled",
+            "nul.jar",
+        ] {
+            file.filename = name.into();
+            file.url = format!("{base}{name}");
+            assert!(!file.valid("Root", "V"));
+        }
+        file.filename = "V.jar".into();
+        file.url = format!("{base}V.jar");
+        file.size = MAX_JAR + 1;
+        assert!(!file.valid("Root", "V"));
+        file.size = 4;
+        file.hashes.sha512 = "g".repeat(128);
+        assert!(!file.valid("Root", "V"));
+    }
+
+    #[test]
+    fn install_rechecks_the_review_and_reuses_only_verified_enabled_dependencies() {
+        let root = tempfile::tempdir().unwrap();
+        let game = root.path();
+        let dir = game.join("mods");
+        let main = jar("main", "1");
+        let lib = jar("library", "2");
+        let request = catalog(pair(&main, &lib), |path| {
+            assert!(path.ends_with("/Main.jar"));
+            body(&main)
+        });
+        let initial = plan_with(&request, game, "Root", MC).unwrap();
+        assert_eq!(initial.files, ["Main.jar", "Pin.jar"]);
+        let changed = catalog(pair(&jar("main", "2"), &lib), |_| unreachable!());
+        assert_eq!(
+            install_with(&changed, game, "Root", MC, &initial.digest).unwrap_err(),
+            CHANGED
+        );
+        assert!(!dir.exists());
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("local.jar"), &lib).unwrap();
+        assert_eq!(
+            install_with(&request, game, "Root", MC, &initial.digest).unwrap_err(),
+            CHANGED
+        );
+        let reviewed = plan_with(&request, game, "Root", MC).unwrap();
+        assert_eq!(reviewed.files, ["Main.jar"]);
+        install_with(&request, game, "Root", MC, &reviewed.digest).unwrap();
+        assert_eq!(fs::read(dir.join("Main.jar")).unwrap(), main);
+        assert_eq!(fs::read(dir.join("local.jar")).unwrap(), lib);
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn stages_the_entire_batch_before_publication_and_cleans_up_bad_streams() {
+        let main = jar("main", "1");
+        let lib = jar("library", "1");
+        for mode in ["redirect", "short", "long", "corrupt", "ok"] {
+            let root = tempfile::tempdir().unwrap();
+            let dir = root.path().join("mods");
+            let request = catalog(pair(&main, &lib), |path| {
+                if path.ends_with("/Main.jar") {
+                    return body(&main);
+                }
+                assert!(!dir.join("Main.jar").exists());
+                match mode {
+                    "redirect" => Response::builder()
+                        .status(302)
+                        .body(Body::builder().data(lib.as_slice()))
+                        .unwrap(),
+                    "short" => body(&lib[1..]),
+                    "long" => body(&[lib.as_slice(), &[0]].concat()),
+                    "corrupt" => body(&vec![0; lib.len()]),
+                    _ => body(&lib),
+                }
+            });
+            let plan = plan_with(&request, root.path(), "Root", MC).unwrap();
+            let result = install_with(&request, root.path(), "Root", MC, &plan.digest);
+            if mode == "ok" {
+                result.unwrap();
+                assert_eq!(fs::read(dir.join("Main.jar")).unwrap(), main);
+                assert_eq!(fs::read(dir.join("Pin.jar")).unwrap(), lib);
+            } else {
+                assert!(result.is_err());
+                assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn checks_metadata_ids_in_staged_and_existing_jars_even_under_other_names() {
+        let main = jar("main", "1");
+        for (existing, lib) in [
+            (None, jar("main", "2")),
+            (None, b"not a jar".to_vec()),
+            (Some("renamed.jar"), jar("library", "2")),
+            (Some("other.jar.disabled"), jar("library", "2")),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let dir = root.path().join("mods");
+            fs::create_dir(&dir).unwrap();
+            let old = jar("library", "1");
+            if let Some(name) = existing {
+                fs::write(dir.join(name), &old).unwrap();
+            }
+            let request = catalog(pair(&main, &lib), |path| {
+                body(if path.ends_with("/Main.jar") {
+                    &main
+                } else {
+                    &lib
+                })
+            });
+            let plan = plan_with(&request, root.path(), "Root", MC).unwrap();
+            assert!(install_with(&request, root.path(), "Root", MC, &plan.digest).is_err());
+            assert_eq!(
+                fs::read_dir(&dir).unwrap().count(),
+                usize::from(existing.is_some())
+            );
+            if let Some(name) = existing {
+                assert_eq!(fs::read(dir.join(name)).unwrap(), old);
+            }
+        }
+    }
+
+    #[test]
+    fn late_collision_rolls_back_only_new_files() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        let first = dir.join("Main.jar");
+        let second = dir.join("Pin.jar");
+        let staged =
+            [&first, &second].map(|path| (NamedTempFile::new_in(dir).unwrap(), path.clone()));
+        fs::write(&second, b"existing").unwrap();
+        assert!(publish(staged.into()).is_err());
+        assert!(!first.exists());
+        assert_eq!(fs::read(&second).unwrap(), b"existing");
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn does_not_follow_linked_mod_directories_or_jar_files() {
+        use std::os::unix::fs::symlink;
+        let game = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let request = catalog(pair(b"root", b"lib"), |_| unreachable!());
+        let dir = game.path().join("mods");
+        symlink(outside.path(), &dir).unwrap();
+        assert!(plan_with(&request, game.path(), "Root", MC).is_err());
+        fs::remove_file(&dir).unwrap();
+        fs::create_dir(&dir).unwrap();
+        symlink(outside.path().join("missing"), dir.join("other.jar")).unwrap();
+        assert!(plan_with(&request, game.path(), "Root", MC).is_err());
+    }
+}

@@ -1,10 +1,16 @@
 //! Home launch selection. History is supplied newest first.
 
+pub mod accounts;
 mod download;
+mod fabric;
 mod java;
 mod jre;
 pub mod library;
 mod manifest;
+mod microsoft;
+pub mod modrinth;
+pub mod mods;
+pub mod pack;
 pub mod runtime;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

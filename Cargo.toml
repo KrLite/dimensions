@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/dimensions-core"]
+resolver = "3"

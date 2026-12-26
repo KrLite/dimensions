@@ -1,0 +1,77 @@
+//! Home launch selection. History is supplied newest first.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target<'a> {
+    Instance(&'a str),
+    World(&'a str),
+    Server(&'a str),
+}
+
+pub enum Outcome {
+    Failed,
+    InstanceStarted,
+    TargetEntered,
+}
+
+pub enum SessionKind {
+    Regular,
+    Temporary,
+    Development,
+}
+
+pub struct Launch<'a> {
+    pub instance: &'a str,
+    pub target: Target<'a>,
+    pub kind: SessionKind,
+    pub outcome: Outcome,
+}
+
+pub fn continue_target<'a>(
+    pinned: Option<Target<'a>>,
+    history: &[Launch<'a>],
+) -> Option<Target<'a>> {
+    pinned.or_else(|| {
+        history
+            .iter()
+            .find_map(|launch| match (&launch.kind, &launch.outcome) {
+                (SessionKind::Regular, Outcome::TargetEntered) => Some(launch.target),
+                (SessionKind::Regular, Outcome::InstanceStarted) => {
+                    Some(Target::Instance(launch.instance))
+                }
+                _ => None,
+            })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_confirmed_regular_play_promotes_a_world() {
+        let launch = |kind, outcome| Launch {
+            instance: "fabric",
+            target: Target::World("valley"),
+            kind,
+            outcome,
+        };
+        let history = [
+            launch(SessionKind::Regular, Outcome::Failed),
+            launch(SessionKind::Development, Outcome::TargetEntered),
+            launch(SessionKind::Temporary, Outcome::TargetEntered),
+            launch(SessionKind::Regular, Outcome::InstanceStarted),
+            launch(SessionKind::Regular, Outcome::TargetEntered),
+        ];
+        assert_eq!(continue_target(None, &history[..3]), None);
+        assert_eq!(
+            continue_target(None, &history),
+            Some(Target::Instance("fabric"))
+        );
+        assert_eq!(
+            continue_target(None, &history[4..]),
+            Some(Target::World("valley"))
+        );
+        let pin = Some(Target::Server("offline"));
+        assert_eq!(continue_target(pin, &history), pin);
+    }
+}

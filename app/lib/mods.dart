@@ -33,6 +33,7 @@ class _ModsPanelState extends State<ModsPanel> {
   final _filter = TextEditingController();
   final _query = TextEditingController();
   Future<List<GameMod>>? _mods;
+  Future<bool>? _undo;
   bool _browsing = false;
   List<Project>? _projects;
   _Review? _review;
@@ -78,9 +79,11 @@ class _ModsPanelState extends State<ModsPanel> {
     _review = null;
   }
 
-  String _message(Object error) => error is AnyhowException
-      ? error.message
-      : tr('Could not complete the mod operation.', '无法完成模组操作。');
+  String _message(Object error) => switch (error) {
+    AnyhowException e => e.message,
+    String message => message,
+    _ => tr('Could not complete the mod operation.', '无法完成模组操作。'),
+  };
 
   Future<void> _run<T>(
     String activity,
@@ -151,6 +154,7 @@ class _ModsPanelState extends State<ModsPanel> {
     _query.clear();
     _filter.clear();
     _mods = null;
+    _undo = null;
   }
 
   void _search() {
@@ -194,6 +198,38 @@ class _ModsPanelState extends State<ModsPanel> {
           _showInstalled();
         }
       },
+    );
+  }
+
+  Future<void> _restore() async {
+    final id = _id;
+    final ok = await showFloatingDialog<bool>(
+      context: context,
+      child: AlertDialog(
+        title: tr('Undo the last replacement?', '撤销上次替换？'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(tr('Cancel', '取消')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(tr('Restore', '恢复')),
+          ),
+        ],
+        child: Text(
+          tr(
+            'Restore the previous JAR and remove dependencies added by that replacement.',
+            '恢复原来的 JAR 文件，并移除那次替换新增的依赖。',
+          ),
+        ),
+      ),
+    );
+    if (ok != true || !mounted || id != _id || !_canChange) return;
+    _run<void>(
+      tr('Restoring mod', '正在恢复模组'),
+      () => undoMod(id: id, preview: widget.preview),
+      (_) => _showInstalled(),
     );
   }
 
@@ -409,10 +445,15 @@ class _ModsPanelState extends State<ModsPanel> {
           _toolbar()
         else
           Text(
-            tr(
-              'Install ${review.project.title}?',
-              '要安装 ${review.project.title} 吗？',
-            ),
+            review.plan.replacing == null
+                ? tr(
+                    'Install ${review.project.title}?',
+                    '要安装 ${review.project.title} 吗？',
+                  )
+                : tr(
+                    'Replace ${review.project.title}?',
+                    '替换 ${review.project.title}？',
+                  ),
             style: AppTextStyle.headline.of(context),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
@@ -426,6 +467,11 @@ class _ModsPanelState extends State<ModsPanel> {
             () => setState(() => _error = null),
           ),
         if (review != null) ...[
+          if (review.plan.replacing case final old?)
+            Text(
+              '$old → ${review.plan.releases.first.filename}',
+              style: context.listSubtitleStyle,
+            ),
           Flexible(
             child: DependencyGraph(plan: review.plan, compact: issue != null),
           ),
@@ -442,7 +488,11 @@ class _ModsPanelState extends State<ModsPanel> {
                 onPressed: _canChange && review.plan.files.isNotEmpty
                     ? () => _install(review)
                     : null,
-                child: Text(tr('Install', '安装')),
+                child: Text(
+                  review.plan.replacing == null
+                      ? tr('Install', '安装')
+                      : tr('Replace', '替换'),
+                ),
               ),
             ],
           ),
@@ -455,6 +505,20 @@ class _ModsPanelState extends State<ModsPanel> {
               future: _mods ??= listMods(id: _id, preview: widget.preview),
               builder: _installed,
             ),
+          ),
+        if (!_browsing && widget.issue == null)
+          FutureBuilder<bool>(
+            future: _undo ??= canUndoMod(id: _id, preview: widget.preview),
+            builder: (_, snapshot) => snapshot.data == true
+                ? Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      key: ValueKey(_canChange),
+                      onPressed: _canChange ? _restore : null,
+                      child: Text(tr('Undo Replacement…', '撤销替换…')),
+                    ),
+                  )
+                : const SizedBox.shrink(),
           ),
       ],
     );

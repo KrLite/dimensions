@@ -94,7 +94,7 @@ fn client() -> impl Fn(&str) -> Result<Response<Body>, ureq::Error> {
             .max_redirects(0)
             .timeout_resolve(timeout)
             .timeout_connect(timeout)
-            .timeout_per_read(timeout)
+            .timeout_per_read(Some(Duration::from_secs(60)))
             .timeout_per_write(timeout)
             .timeout_global(Some(Duration::from_secs(300)))
             .build(),

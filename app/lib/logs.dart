@@ -208,7 +208,11 @@ class _LogsState extends State<_Logs> {
             FilledButton(
               key: ValueKey(widget.locked),
               onPressed: widget.locked ? null : () => repair(issue),
-              child: Text(tr('Find on Modrinth', '查找依赖')),
+              child: Text(
+                issue.installed == null
+                    ? tr('Find on Modrinth', '查找依赖')
+                    : tr('Find Update', '查找替代版本'),
+              ),
             ),
         ],
       ),

@@ -264,6 +264,9 @@ class _WorkspaceState extends State<Workspace> {
   List<Profile> profiles = [];
   final tabs = _SessionTabs();
   final completed = <String>[];
+  final modRevision = <String, int>{};
+  void repaired(String id) =>
+      setState(() => modRevision[id] = (modRevision[id] ?? 0) + 1);
   final tabScroll = ScrollController();
   String? selected, error, note;
   bool loading = true, mirror = false, signingIn = false;
@@ -607,8 +610,9 @@ class _WorkspaceState extends State<Workspace> {
             Expanded(
               child: _Logs(
                 key: ValueKey((session, session.failure)),
-                id: row.id,
-                failed: session.failure != null,
+                row: row,
+                locked: busy || session.running,
+                onRepaired: repaired,
               ),
             ),
         ],
@@ -789,6 +793,8 @@ class _WorkspaceState extends State<Workspace> {
             child: _Library(
               rows: rows,
               current: current,
+              modRevision: modRevision[current?.id] ?? 0,
+              onRepaired: repaired,
               locked:
                   preparing ||
                   session?.running == true ||

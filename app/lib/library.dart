@@ -10,6 +10,8 @@ typedef _Guard = Future<void> Function(Future<void> Function());
 class _Library extends StatefulWidget {
   const _Library({
     required this.rows,
+    required this.modRevision,
+    required this.onRepaired,
     required this.current,
     required this.locked,
     required this.onSelect,
@@ -20,6 +22,8 @@ class _Library extends StatefulWidget {
     required this.guard,
   });
   final List<Instance> rows;
+  final int modRevision;
+  final ValueChanged<String> onRepaired;
   final Instance? current;
   final bool locked;
   final ValueChanged<Instance> onSelect, onHome;
@@ -398,7 +402,7 @@ class _LibraryState extends State<_Library> {
               ),
               if (row.fabric)
                 ModsPanel(
-                  key: ValueKey(('mods', row.id)),
+                  key: ValueKey(('mods', row.id, widget.modRevision)),
                   instance: row,
                   preview: _preview,
                   locked: widget.locked,
@@ -406,7 +410,12 @@ class _LibraryState extends State<_Library> {
               else
                 const SizedBox.shrink(),
               if (tab == _Tab.logs)
-                _Logs(key: ValueKey(row.id), id: row.id)
+                _Logs(
+                  key: ValueKey(row.id),
+                  row: row,
+                  locked: widget.locked,
+                  onRepaired: widget.onRepaired,
+                )
               else
                 const SizedBox.shrink(),
             ],

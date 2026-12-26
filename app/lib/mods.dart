@@ -1,9 +1,11 @@
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart'
     show AnyhowException;
 import 'package:prism_ui/prism_ui.dart';
 
+import 'dependency_graph.dart';
 import 'src/rust/api.dart';
 import 'strings.dart';
 
@@ -13,11 +15,13 @@ class ModsPanel extends StatefulWidget {
     required this.instance,
     required this.preview,
     required this.locked,
+    this.issue,
   });
 
   final Instance instance;
   final bool preview;
   final bool locked;
+  final DependencyIssue? issue;
 
   @override
   State<ModsPanel> createState() => _ModsPanelState();
@@ -39,6 +43,16 @@ class _ModsPanelState extends State<ModsPanel> {
   String get _id => widget.instance.id;
   bool get _busy => _activity != null;
   bool get _canChange => !_busy && !widget.locked;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.issue case final issue?) {
+      _browsing = true;
+      _query.text = issue.modId;
+      _search();
+    }
+  }
 
   @override
   void didUpdateWidget(ModsPanel oldWidget) {
@@ -152,7 +166,12 @@ class _ModsPanelState extends State<ModsPanel> {
   void _plan(Project project) {
     _run<ModPlan>(
       tr('Checking files', '正在检查文件'),
-      () => planMod(id: _id, preview: widget.preview, project: project.id),
+      () => planMod(
+        id: _id,
+        preview: widget.preview,
+        project: project.id,
+        repair: widget.issue?.repair,
+      ),
       (plan) => _review = (project: project, plan: plan),
     );
   }
@@ -166,8 +185,15 @@ class _ModsPanelState extends State<ModsPanel> {
         preview: widget.preview,
         project: review.project.id,
         digest: review.plan.digest,
+        repair: widget.issue?.repair,
       ),
-      (_) => _showInstalled(),
+      (_) {
+        if (widget.issue != null) {
+          Navigator.of(context).pop(true);
+        } else {
+          _showInstalled();
+        }
+      },
     );
   }
 
@@ -293,7 +319,7 @@ class _ModsPanelState extends State<ModsPanel> {
     key: ValueKey(_browsing),
     spacing: 8,
     children: [
-      if (_browsing)
+      if (_browsing && widget.issue == null)
         TextButton(
           onPressed: () => setState(() {
             _resetSearch();
@@ -343,56 +369,42 @@ class _ModsPanelState extends State<ModsPanel> {
     ],
   );
 
-  Widget _dependencies(ModPlan plan) {
-    final pending = plan.files.toSet();
-    final parents = <String, List<String>>{};
-    for (final edge in plan.edges) {
-      (parents[edge.child] ??= []).add(edge.parent);
-    }
-    final files = {
-      ...pending,
-      ...plan.edges.map((e) => e.parent),
-      ...parents.keys,
-    }.toList();
-    if (files.isEmpty) return _notice(tr('No files to install', '没有需要安装的文件'));
-    return ListView.builder(
-      itemCount: files.length,
-      itemBuilder: (context, index) {
-        final file = files[index];
-        final requiredBy = parents[file];
-        return Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(file),
-              Text(
-                [
-                  pending.contains(file)
-                      ? tr('Download', '待下载')
-                      : tr('Verified', '已校验'),
-                  if (requiredBy != null)
-                    tr(
-                      'Required by ${requiredBy.join(', ')}',
-                      '依赖方：${requiredBy.join('、')}',
-                    ),
-                ].join(' · '),
-                style: context.listSubtitleStyle,
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
+    final issue = widget.issue;
     final review = _review;
-    return Column(
+    final installing = review != null && _busy;
+    void cancel() {
+      if (installing) return;
+      if (review == null) {
+        Navigator.of(context).pop(false);
+        return;
+      }
+      setState(() {
+        _review = null;
+        _error = null;
+      });
+    }
+
+    final panel = Column(
+      mainAxisSize: issue == null ? MainAxisSize.max : MainAxisSize.min,
       spacing: 8,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (issue != null)
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${issue.parent} → ${issue.modId} · ${issue.constraint}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (review == null)
+                TextButton(onPressed: cancel, child: Text(tr('Close', '关闭'))),
+            ],
+          ),
         if (review == null)
           _toolbar()
         else
@@ -414,19 +426,16 @@ class _ModsPanelState extends State<ModsPanel> {
             () => setState(() => _error = null),
           ),
         if (review != null) ...[
-          Expanded(child: _dependencies(review.plan)),
+          Flexible(
+            child: DependencyGraph(plan: review.plan, compact: issue != null),
+          ),
           Row(
             key: ValueKey((_busy, widget.locked)),
             mainAxisAlignment: MainAxisAlignment.end,
             spacing: 8,
             children: [
               TextButton(
-                onPressed: _busy
-                    ? null
-                    : () => setState(() {
-                        _review = null;
-                        _error = null;
-                      }),
+                onPressed: _busy ? null : cancel,
                 child: Text(tr('Cancel', '取消')),
               ),
               FilledButton(
@@ -448,6 +457,14 @@ class _ModsPanelState extends State<ModsPanel> {
             ),
           ),
       ],
+    );
+    if (issue == null) return panel;
+    return PopScope(
+      canPop: !installing,
+      child: CallbackShortcuts(
+        bindings: {const SingleActivator(LogicalKeyboardKey.escape): cancel},
+        child: Focus(autofocus: true, child: panel),
+      ),
     );
   }
 }

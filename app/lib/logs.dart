@@ -3,6 +3,7 @@ part of 'main.dart';
 class _LogTail {
   _LogTail(SessionReport report)
     : lines = report.text.isEmpty ? const [] : report.text.split('\n'),
+      issues = report.issues,
       advice = report.advice {
     final index = report.culprit;
     culprit = index >= 0 && index < lines.length ? index : null;
@@ -10,6 +11,7 @@ class _LogTail {
 
   final List<String> lines;
   final String advice;
+  final List<DependencyIssue> issues;
   late final int? culprit;
   late final int digits = lines.length.toString().length;
 
@@ -34,7 +36,12 @@ class _LogTail {
 
 bool _testLogTail() {
   final tail = _LogTail(
-    const SessionReport(text: 'start\n\n异常', culprit: 2, advice: 'Check Java'),
+    const SessionReport(
+      text: 'start\n\n异常',
+      culprit: 2,
+      advice: 'Check Java',
+      issues: [],
+    ),
   );
   final text = tail.exportText();
   assert(text.contains(tr('line 3 of this excerpt', '本节选第 3 行')));
@@ -42,14 +49,14 @@ bool _testLogTail() {
     text.contains('Check Java') && text.endsWith('1  start\n2  \n3  异常\n'),
   );
   final first = _LogTail(
-    const SessionReport(text: 'failure', culprit: 0, advice: ''),
+    const SessionReport(text: 'failure', culprit: 0, advice: '', issues: []),
   );
   assert(
     first.culprit == 0 &&
         first.exportText().contains(tr('line 1 of this excerpt', '本节选第 1 行')),
   );
   final clean = _LogTail(
-    const SessionReport(text: 'running', culprit: -1, advice: ''),
+    const SessionReport(text: 'running', culprit: -1, advice: '', issues: []),
   );
   assert(
     clean.culprit == null && !clean.exportText().contains(tr('Error:', '错误：')),
@@ -58,10 +65,16 @@ bool _testLogTail() {
 }
 
 class _Logs extends StatefulWidget {
-  const _Logs({super.key, required this.id, this.failed = false});
+  const _Logs({
+    super.key,
+    required this.row,
+    required this.locked,
+    required this.onRepaired,
+  });
 
-  final String id;
-  final bool failed;
+  final Instance row;
+  final bool locked;
+  final ValueChanged<String> onRepaired;
 
   @override
   State<_Logs> createState() => _LogsState();
@@ -71,19 +84,13 @@ class _LogsState extends State<_Logs> {
   final scroll = ScrollController(keepScrollOffset: false);
   late Future<_LogTail> log = readLog();
   bool saving = false, saveFailed = false;
+  int issueIndex = 0;
+  bool reviewing = false;
 
   @override
   void initState() {
     super.initState();
     assert(_testLogTail());
-  }
-
-  @override
-  void didUpdateWidget(_Logs oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.id != widget.id || oldWidget.failed != widget.failed) {
-      refresh();
-    }
   }
 
   @override
@@ -93,9 +100,10 @@ class _LogsState extends State<_Logs> {
   }
 
   Future<_LogTail> readLog() async =>
-      _LogTail(await sessionLog(preview: _preview, id: widget.id));
+      _LogTail(await sessionLog(preview: _preview, id: widget.row.id));
 
   void refresh() {
+    issueIndex = 0;
     saveFailed = false;
     log = readLog();
   }
@@ -123,13 +131,97 @@ class _LogsState extends State<_Logs> {
     }
   }
 
-  Widget contents(_LogTail tail) {
+  Future<void> repair(DependencyIssue issue) async {
+    if (reviewing || widget.locked || issue.repair == null) return;
+    final row = widget.row;
+    reviewing = true;
+    try {
+      final result = await showFloatingDialog<bool>(
+        context: context,
+        dismissible: false,
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints.tightFor(width: 560)
+                  .copyWith(maxHeight: 440),
+              child: Card(
+                inert: true,
+                padding: const EdgeInsets.all(18),
+                child: ModsPanel(
+                  instance: row,
+                  preview: _preview,
+                  locked: false,
+                  issue: issue,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      if (result == true && mounted) {
+        setState(refresh);
+        widget.onRepaired(row.id);
+      }
+    } finally {
+      reviewing = false;
+    }
+  }
+
+  Widget issueSummary(_LogTail tail, DependencyIssue issue) {
+    final count = tail.issues.length;
+    final label = switch ((issue.enabled, issue.installed)) {
+      (final String version, _) => tr('Enabled: $version', '已启用：$version'),
+      (_, final String version) => tr('Reported: $version', '日志版本：$version'),
+      _ => tr('Missing', '缺失'),
+    };
+    final description =
+        '${issue.parent} → ${issue.target}\n${issue.constraint} · $label';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        spacing: 6,
+        children: [
+          Expanded(
+            child: Tooltip(
+              message: description,
+              child: Text(
+                description,
+                style: context.listSubtitleStyle,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+          if (count > 1)
+            TextButton(
+              onPressed: () =>
+                  setState(() => issueIndex = (issueIndex + 1) % count),
+              child: Text(
+                tr(
+                  'Next ${issueIndex + 1}/$count',
+                  '下一项 ${issueIndex + 1}/$count',
+                ),
+              ),
+            ),
+          if (issue.repair != null && widget.row.fabric)
+            FilledButton(
+              key: ValueKey(widget.locked),
+              onPressed: widget.locked ? null : () => repair(issue),
+              child: Text(tr('Find on Modrinth', '查找依赖')),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget contents(_LogTail tail, int? culprit) {
     final colors = context.colorScheme;
     final lines = tail.lines;
-    final pivot = tail.culprit ?? lines.length;
+    final pivot = culprit ?? lines.length;
     const center = ValueKey('log-origin');
     Widget row(int index) {
-      final error = index == tail.culprit;
+      final error = index == culprit;
       final line = index + 1;
       return Container(
         color: error ? colors.errorContainer : null,
@@ -165,7 +257,7 @@ class _LogsState extends State<_Logs> {
 
     // Offset zero stays at the error (or the end), even when long lines wrap.
     return SelectionArea(
-      key: ObjectKey(tail),
+      key: ValueKey((tail, culprit)),
       child: DefaultTextStyle.merge(
         style: const TextStyle(
           fontFamily: 'monospace',
@@ -175,7 +267,7 @@ class _LogsState extends State<_Logs> {
         child: CustomScrollView(
           controller: scroll,
           center: center,
-          anchor: tail.culprit == null
+          anchor: culprit == null
               ? 1
               : clampDouble(pivot / lines.length, 0, .75),
           slivers: [
@@ -208,13 +300,17 @@ class _LogsState extends State<_Logs> {
       }
       final tail = snapshot.data;
       final hasLines = tail != null && tail.lines.isNotEmpty;
+      final issue = tail != null && tail.issues.isNotEmpty
+          ? tail.issues[issueIndex]
+          : null;
+      final culprit = issue?.line ?? tail?.culprit;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Wrap(
             alignment: WrapAlignment.end,
             children: [
-              if (tail?.culprit case final index?)
+              if (culprit case final index?)
                 TextButton(
                   onPressed: () => scroll.jumpTo(0),
                   child: Text(
@@ -244,7 +340,9 @@ class _LogsState extends State<_Logs> {
                 style: TextStyle(color: context.colorScheme.error),
               ),
             ),
-          if (tail != null && tail.advice.isNotEmpty)
+          if (issue != null)
+            issueSummary(tail!, issue)
+          else if (tail != null && tail.advice.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: ConstrainedBox(
@@ -259,7 +357,7 @@ class _LogsState extends State<_Logs> {
             ),
           Expanded(
             child: hasLines
-                ? contents(tail)
+                ? contents(tail, culprit)
                 : Center(
                     child: Semantics(
                       liveRegion: true,

@@ -257,10 +257,12 @@ pub struct Instance {
     pub memory_mb: u32,
     pub last_played: i64,
     pub cover_path: Option<String>,
+    pub server: Option<String>,
 }
 fn instance(root: &Path, value: library::Instance) -> Instance {
     let cover = root.join("covers").join(&value.id);
     Instance {
+        server: None,
         id: value.id,
         name: value.name,
         version: value.version,
@@ -311,14 +313,19 @@ pub fn create_development(
     preview: bool,
     count: u32,
     memory: u32,
-    server: String,
+    server: Option<String>,
 ) -> Result<Vec<Instance>, String> {
     let root = data(preview)?;
     let _stable = storage(&root, false)?;
-    Ok(migration::develop(&root, &id, count, memory, server)?
-        .into_iter()
-        .map(|v| instance(&root, v))
-        .collect())
+    Ok(
+        migration::develop(&root, &id, count, memory, server.as_deref())?
+            .into_iter()
+            .map(|v| Instance {
+                server: server.clone(),
+                ..instance(&root, v)
+            })
+            .collect(),
+    )
 }
 pub fn discard_development(id: String, preview: bool) -> Result<(), String> {
     let root = data(preview)?;
@@ -332,8 +339,13 @@ fn instances_by_kind(preview: bool, development: bool) -> Result<Vec<Instance>, 
     let root = data(preview)?;
     Ok(library::list(&root.join("instances"))?
         .into_iter()
-        .filter(|row| migration::development(&root, &row.id).is_some() == development)
-        .map(|v| instance(&root, v))
+        .filter_map(|row| {
+            let marker = migration::development(&root, &row.id);
+            (marker.is_some() == development).then(|| Instance {
+                server: marker.and_then(|(_, server)| server),
+                ..instance(&root, row)
+            })
+        })
         .collect())
 }
 pub fn loader_versions(game: String, loader: String) -> Result<Vec<String>, String> {
@@ -819,11 +831,19 @@ pub fn set_mirror(preview: bool, enabled: bool) -> Result<(), String> {
     Ok(())
 }
 
+pub struct ModIssue {
+    pub id: String,
+    pub constraint: String,
+    pub installed: Option<String>,
+    pub disabled: Option<String>,
+}
+
 pub struct GameMod {
     pub filename: String,
     pub name: String,
     pub version: String,
     pub enabled: bool,
+    pub issues: Vec<ModIssue>,
 }
 fn mod_game(preview: bool, id: &str) -> Result<(PathBuf, String, mods::Target), String> {
     let root = data(preview)?;
@@ -832,14 +852,24 @@ fn mod_game(preview: bool, id: &str) -> Result<(PathBuf, String, mods::Target), 
     Ok((runtime::game_dir(&root, id)?, row.version, target))
 }
 pub fn list_mods(id: String, preview: bool) -> Result<Vec<GameMod>, String> {
-    let (folder, _, target) = mod_game(preview, &id)?;
-    Ok(mods::list(&folder, target)?
+    let (folder, version, target) = mod_game(preview, &id)?;
+    Ok(mods::list(&folder, target, &version)?
         .into_iter()
         .map(|m| GameMod {
             filename: m.filename,
             name: m.name,
             version: m.version,
             enabled: m.enabled,
+            issues: m
+                .issues
+                .into_iter()
+                .map(|issue| ModIssue {
+                    id: issue.id,
+                    constraint: issue.constraint,
+                    installed: issue.installed,
+                    disabled: issue.disabled,
+                })
+                .collect(),
         })
         .collect())
 }
@@ -872,6 +902,22 @@ pub fn toggle_mod(id: String, preview: bool, filename: String) -> Result<(), Str
     let (folder, _, target) = mod_game(preview, &id)?;
     mods::toggle(&folder, &filename, target)
 }
+pub fn enable_dependency(
+    id: String,
+    preview: bool,
+    dependency: String,
+    filename: String,
+) -> Result<(), String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    let _lock = runtime::instance_lock(&root, &id)?;
+    let (folder, version, target) = mod_game(preview, &id)?;
+    if target != mods::Target::Fabric {
+        return Err("Select a Fabric instance".into());
+    }
+    mods::enable_dependency(&folder, &version, &dependency, &filename)
+}
+
 pub struct Project {
     pub id: String,
     pub title: String,

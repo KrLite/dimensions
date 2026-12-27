@@ -88,6 +88,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<LocalPack> dco_decode_list_local_pack(dynamic raw);
 
   @protected
+  List<ModIssue> dco_decode_list_mod_issue(dynamic raw);
+
+  @protected
   List<ModRelease> dco_decode_list_mod_release(dynamic raw);
 
   @protected
@@ -116,6 +119,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MigrationReview dco_decode_migration_review(dynamic raw);
+
+  @protected
+  ModIssue dco_decode_mod_issue(dynamic raw);
 
   @protected
   ModPlan dco_decode_mod_plan(dynamic raw);
@@ -250,6 +256,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<LocalPack> sse_decode_list_local_pack(SseDeserializer deserializer);
 
   @protected
+  List<ModIssue> sse_decode_list_mod_issue(SseDeserializer deserializer);
+
+  @protected
   List<ModRelease> sse_decode_list_mod_release(SseDeserializer deserializer);
 
   @protected
@@ -280,6 +289,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MigrationReview sse_decode_migration_review(SseDeserializer deserializer);
+
+  @protected
+  ModIssue sse_decode_mod_issue(SseDeserializer deserializer);
 
   @protected
   ModPlan sse_decode_mod_plan(SseDeserializer deserializer);
@@ -432,6 +444,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_mod_issue(List<ModIssue> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_mod_release(
     List<ModRelease> self,
     SseSerializer serializer,
@@ -478,6 +493,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     MigrationReview self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_mod_issue(ModIssue self, SseSerializer serializer);
 
   @protected
   void sse_encode_mod_plan(ModPlan self, SseSerializer serializer);

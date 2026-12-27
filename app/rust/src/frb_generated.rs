@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -112849689;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1996840379;
 
 // Section: executor
 
@@ -456,7 +456,7 @@ fn wire__crate__api__create_development_impl(
             let api_preview = <bool>::sse_decode(&mut deserializer);
             let api_count = <u32>::sse_decode(&mut deserializer);
             let api_memory = <u32>::sse_decode(&mut deserializer);
-            let api_server = <String>::sse_decode(&mut deserializer);
+            let api_server = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, String>((move || {
@@ -644,6 +644,47 @@ fn wire__crate__api__duplicate_instance_impl(
             move |context| {
                 transform_result_sse::<_, String>((move || {
                     let output_ok = crate::api::duplicate_instance(api_id, api_name, api_preview)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__enable_dependency_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "enable_dependency",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_id = <String>::sse_decode(&mut deserializer);
+            let api_preview = <bool>::sse_decode(&mut deserializer);
+            let api_dependency = <String>::sse_decode(&mut deserializer);
+            let api_filename = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::enable_dependency(
+                        api_id,
+                        api_preview,
+                        api_dependency,
+                        api_filename,
+                    )?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -2112,11 +2153,13 @@ impl SseDecode for crate::api::GameMod {
         let mut var_name = <String>::sse_decode(deserializer);
         let mut var_version = <String>::sse_decode(deserializer);
         let mut var_enabled = <bool>::sse_decode(deserializer);
+        let mut var_issues = <Vec<crate::api::ModIssue>>::sse_decode(deserializer);
         return crate::api::GameMod {
             filename: var_filename,
             name: var_name,
             version: var_version,
             enabled: var_enabled,
+            issues: var_issues,
         };
     }
 }
@@ -2186,6 +2229,7 @@ impl SseDecode for crate::api::Instance {
         let mut var_memoryMb = <u32>::sse_decode(deserializer);
         let mut var_lastPlayed = <i64>::sse_decode(deserializer);
         let mut var_coverPath = <Option<String>>::sse_decode(deserializer);
+        let mut var_server = <Option<String>>::sse_decode(deserializer);
         return crate::api::Instance {
             id: var_id,
             name: var_name,
@@ -2197,6 +2241,7 @@ impl SseDecode for crate::api::Instance {
             memory_mb: var_memoryMb,
             last_played: var_lastPlayed,
             cover_path: var_coverPath,
+            server: var_server,
         };
     }
 }
@@ -2256,6 +2301,18 @@ impl SseDecode for Vec<crate::api::LocalPack> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::LocalPack>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::ModIssue> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::ModIssue>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -2393,6 +2450,22 @@ impl SseDecode for crate::api::MigrationReview {
             loader: var_loader,
             files: var_files,
             bytes: var_bytes,
+        };
+    }
+}
+
+impl SseDecode for crate::api::ModIssue {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <String>::sse_decode(deserializer);
+        let mut var_constraint = <String>::sse_decode(deserializer);
+        let mut var_installed = <Option<String>>::sse_decode(deserializer);
+        let mut var_disabled = <Option<String>>::sse_decode(deserializer);
+        return crate::api::ModIssue {
+            id: var_id,
+            constraint: var_constraint,
+            installed: var_installed,
+            disabled: var_disabled,
         };
     }
 }
@@ -2701,44 +2774,45 @@ fn pde_ffi_dispatcher_primary_impl(
         15 => wire__crate__api__development_instances_impl(port, ptr, rust_vec_len, data_len),
         16 => wire__crate__api__discard_development_impl(port, ptr, rust_vec_len, data_len),
         17 => wire__crate__api__duplicate_instance_impl(port, ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__forget_project_impl(port, ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__gradle_status_impl(port, ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__import_launcher_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__import_mod_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__import_pack_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__inspect_launcher_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__inspect_pack_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__inspect_project_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__install_mod_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__install_pack_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__launch_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__list_instances_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__list_mods_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__list_packs_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__list_screenshots_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__list_worlds_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__loader_versions_impl(port, ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__mirror_enabled_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__open_folder_impl(port, ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__open_packs_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__panorama_impl(port, ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__physical_memory_mb_impl(port, ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__plan_mod_impl(port, ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__recent_projects_impl(port, ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__remember_project_impl(port, ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__running_games_impl(port, ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__search_mods_impl(port, ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__session_log_impl(port, ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__set_cover_impl(port, ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__set_mirror_impl(port, ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__settings_get_impl(port, ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__settings_save_impl(port, ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__sign_in_impl(port, ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__start_gradle_impl(port, ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__toggle_mod_impl(port, ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__toggle_pack_impl(port, ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__undo_mod_impl(port, ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__update_instance_impl(port, ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__enable_dependency_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__forget_project_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__gradle_status_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__import_launcher_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__import_mod_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__import_pack_impl(port, ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__inspect_launcher_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__inspect_pack_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__inspect_project_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__install_mod_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__install_pack_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__launch_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__list_instances_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__list_mods_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__list_packs_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__list_screenshots_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__list_worlds_impl(port, ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__loader_versions_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__mirror_enabled_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__open_folder_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__open_packs_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__panorama_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__physical_memory_mb_impl(port, ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__plan_mod_impl(port, ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__recent_projects_impl(port, ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__remember_project_impl(port, ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__running_games_impl(port, ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__search_mods_impl(port, ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__session_log_impl(port, ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__set_cover_impl(port, ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__set_mirror_impl(port, ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__settings_get_impl(port, ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__settings_save_impl(port, ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__sign_in_impl(port, ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__start_gradle_impl(port, ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__toggle_mod_impl(port, ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__toggle_pack_impl(port, ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__undo_mod_impl(port, ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__update_instance_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -2809,6 +2883,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::GameMod {
             self.name.into_into_dart().into_dart(),
             self.version.into_into_dart().into_dart(),
             self.enabled.into_into_dart().into_dart(),
+            self.issues.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -2872,6 +2947,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::Instance {
             self.memory_mb.into_into_dart().into_dart(),
             self.last_played.into_into_dart().into_dart(),
             self.cover_path.into_into_dart().into_dart(),
+            self.server.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -2921,6 +2997,24 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::MigrationReview>
     for crate::api::MigrationReview
 {
     fn into_into_dart(self) -> crate::api::MigrationReview {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::ModIssue {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.constraint.into_into_dart().into_dart(),
+            self.installed.into_into_dart().into_dart(),
+            self.disabled.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::ModIssue {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::ModIssue> for crate::api::ModIssue {
+    fn into_into_dart(self) -> crate::api::ModIssue {
         self
     }
 }
@@ -3233,6 +3327,7 @@ impl SseEncode for crate::api::GameMod {
         <String>::sse_encode(self.name, serializer);
         <String>::sse_encode(self.version, serializer);
         <bool>::sse_encode(self.enabled, serializer);
+        <Vec<crate::api::ModIssue>>::sse_encode(self.issues, serializer);
     }
 }
 
@@ -3286,6 +3381,7 @@ impl SseEncode for crate::api::Instance {
         <u32>::sse_encode(self.memory_mb, serializer);
         <i64>::sse_encode(self.last_played, serializer);
         <Option<String>>::sse_encode(self.cover_path, serializer);
+        <Option<String>>::sse_encode(self.server, serializer);
     }
 }
 
@@ -3335,6 +3431,16 @@ impl SseEncode for Vec<crate::api::LocalPack> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::LocalPack>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::ModIssue> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::ModIssue>::sse_encode(item, serializer);
         }
     }
 }
@@ -3440,6 +3546,16 @@ impl SseEncode for crate::api::MigrationReview {
         <String>::sse_encode(self.loader, serializer);
         <u32>::sse_encode(self.files, serializer);
         <i64>::sse_encode(self.bytes, serializer);
+    }
+}
+
+impl SseEncode for crate::api::ModIssue {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.id, serializer);
+        <String>::sse_encode(self.constraint, serializer);
+        <Option<String>>::sse_encode(self.installed, serializer);
+        <Option<String>>::sse_encode(self.disabled, serializer);
     }
 }
 

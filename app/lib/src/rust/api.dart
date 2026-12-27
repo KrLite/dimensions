@@ -111,7 +111,7 @@ Future<List<Instance>> createDevelopment({
   required bool preview,
   required int count,
   required int memory,
-  required String server,
+  String? server,
 }) => RustLib.instance.api.crateApiCreateDevelopment(
   id: id,
   preview: preview,
@@ -293,6 +293,18 @@ Future<void> toggleMod({
 }) => RustLib.instance.api.crateApiToggleMod(
   id: id,
   preview: preview,
+  filename: filename,
+);
+
+Future<void> enableDependency({
+  required String id,
+  required bool preview,
+  required String dependency,
+  required String filename,
+}) => RustLib.instance.api.crateApiEnableDependency(
+  id: id,
+  preview: preview,
+  dependency: dependency,
   filename: filename,
 );
 
@@ -486,17 +498,23 @@ class GameMod {
   final String name;
   final String version;
   final bool enabled;
+  final List<ModIssue> issues;
 
   const GameMod({
     required this.filename,
     required this.name,
     required this.version,
     required this.enabled,
+    required this.issues,
   });
 
   @override
   int get hashCode =>
-      filename.hashCode ^ name.hashCode ^ version.hashCode ^ enabled.hashCode;
+      filename.hashCode ^
+      name.hashCode ^
+      version.hashCode ^
+      enabled.hashCode ^
+      issues.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -506,7 +524,8 @@ class GameMod {
           filename == other.filename &&
           name == other.name &&
           version == other.version &&
-          enabled == other.enabled;
+          enabled == other.enabled &&
+          issues == other.issues;
 }
 
 class GradleProject {
@@ -591,6 +610,7 @@ class Instance {
   final int memoryMb;
   final PlatformInt64 lastPlayed;
   final String? coverPath;
+  final String? server;
 
   const Instance({
     required this.id,
@@ -603,6 +623,7 @@ class Instance {
     required this.memoryMb,
     required this.lastPlayed,
     this.coverPath,
+    this.server,
   });
 
   @override
@@ -616,7 +637,8 @@ class Instance {
       pinned.hashCode ^
       memoryMb.hashCode ^
       lastPlayed.hashCode ^
-      coverPath.hashCode;
+      coverPath.hashCode ^
+      server.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -632,7 +654,8 @@ class Instance {
           pinned == other.pinned &&
           memoryMb == other.memoryMb &&
           lastPlayed == other.lastPlayed &&
-          coverPath == other.coverPath;
+          coverPath == other.coverPath &&
+          server == other.server;
 }
 
 class LocalPack {
@@ -711,6 +734,37 @@ class MigrationReview {
           loader == other.loader &&
           files == other.files &&
           bytes == other.bytes;
+}
+
+class ModIssue {
+  final String id;
+  final String constraint;
+  final String? installed;
+  final String? disabled;
+
+  const ModIssue({
+    required this.id,
+    required this.constraint,
+    this.installed,
+    this.disabled,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      constraint.hashCode ^
+      installed.hashCode ^
+      disabled.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ModIssue &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          constraint == other.constraint &&
+          installed == other.installed &&
+          disabled == other.disabled;
 }
 
 class ModPlan {

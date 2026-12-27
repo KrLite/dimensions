@@ -173,10 +173,14 @@ mod tests {
     fn detached_child_retains_both_leases_until_exit() {
         let root = tempfile::tempdir().unwrap();
         let root = root.path();
-        let id =
-            crate::library::create(&root.join("instances"), "Demo".into(), "26.3".into(), false)
-                .unwrap()
-                .id;
+        let id = crate::library::create(
+            &root.join("instances"),
+            "Demo".into(),
+            "26.3".into(),
+            crate::library::Loader::Vanilla,
+        )
+        .unwrap()
+        .id;
         let game = super::super::game_dir(root, &id).unwrap();
         let lock = super::super::instance_lock(root, &id).unwrap();
         let log = File::create(game.join("launcher.log")).unwrap();

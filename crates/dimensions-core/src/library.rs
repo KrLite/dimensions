@@ -10,12 +10,131 @@ use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 use uuid::Uuid;
 
+const FABRIC_VERSION: &str = "0.20.1";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "version", try_from = "StoredLoader")]
+pub enum Loader {
+    Vanilla,
+    Fabric(String),
+    NeoForge(String),
+    Forge(String),
+    Quilt(String),
+}
+
+impl Loader {
+    pub fn supported_fabric(&self) -> Result<bool, String> {
+        let Some(version) = self.version() else {
+            return Ok(false);
+        };
+        if matches!(self, Self::Fabric(_)) && version == FABRIC_VERSION {
+            return Ok(true);
+        }
+        Err(format!(
+            "Unsupported loader: {} {version}. Only Vanilla and Fabric {FABRIC_VERSION} are supported.",
+            self.name()
+        ))
+    }
+
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Vanilla => "Vanilla",
+            Self::Fabric(_) => "Fabric",
+            Self::NeoForge(_) => "NeoForge",
+            Self::Forge(_) => "Forge",
+            Self::Quilt(_) => "Quilt",
+        }
+    }
+
+    pub fn version(&self) -> Option<&str> {
+        match self {
+            Self::Vanilla => None,
+            Self::Fabric(v) | Self::NeoForge(v) | Self::Forge(v) | Self::Quilt(v) => Some(v),
+        }
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        if let Some(version) = self.version()
+            && (version.is_empty() || version.contains(char::is_whitespace))
+        {
+            return Err(format!("Invalid {} version", self.name()));
+        }
+        Ok(())
+    }
+}
+
+// Require a version for every mod loader and forbid even a null version for Vanilla.
+#[derive(Deserialize)]
+#[serde(tag = "type", deny_unknown_fields)]
+enum StoredLoader {
+    Vanilla {},
+    Fabric { version: String },
+    NeoForge { version: String },
+    Forge { version: String },
+    Quilt { version: String },
+}
+
+impl TryFrom<StoredLoader> for Loader {
+    type Error = String;
+
+    fn try_from(stored: StoredLoader) -> Result<Self, Self::Error> {
+        let loader = match stored {
+            StoredLoader::Vanilla {} => Self::Vanilla,
+            StoredLoader::Fabric { version } => Self::Fabric(version),
+            StoredLoader::NeoForge { version } => Self::NeoForge(version),
+            StoredLoader::Forge { version } => Self::Forge(version),
+            StoredLoader::Quilt { version } => Self::Quilt(version),
+        };
+        loader.validate()?;
+        Ok(loader)
+    }
+}
+
+mod instance_loader {
+    use super::{FABRIC_VERSION, Loader};
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub fn serialize<S: Serializer>(loader: &Loader, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_map([("loader", loader)])
+    }
+
+    // Missing fields default to None, but an explicit null must fail even if the
+    // other field is valid.
+    fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+    where
+        D: Deserializer<'de>,
+        T: Deserialize<'de>,
+    {
+        T::deserialize(deserializer).map(Some)
+    }
+
+    #[derive(Deserialize)]
+    struct Fields {
+        #[serde(default, deserialize_with = "present")]
+        loader: Option<Loader>,
+        #[serde(default, deserialize_with = "present")]
+        fabric: Option<bool>,
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Loader, D::Error> {
+        let fields = Fields::deserialize(deserializer)?;
+        match (fields.loader, fields.fabric) {
+            (Some(loader), None) => Ok(loader),
+            (None, Some(false)) => Ok(Loader::Vanilla),
+            (None, Some(true)) => Ok(Loader::Fabric(FABRIC_VERSION.into())),
+            (None, None) => Err(D::Error::missing_field("loader")),
+            (Some(_), Some(_)) => Err(D::Error::custom("Instance has both loader and fabric")),
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Instance {
     pub id: String,
     pub name: String,
     pub version: String,
-    pub fabric: bool,
+    #[serde(flatten, with = "instance_loader")]
+    pub loader: Loader,
     #[serde(default)]
     pub archived: bool,
     #[serde(default = "default_memory_mb")]
@@ -139,24 +258,25 @@ pub fn create(
     root: &Path,
     name: String,
     version: String,
-    fabric: bool,
+    loader: Loader,
 ) -> Result<Instance, String> {
-    create_with_memory(root, name, version, fabric, default_memory_mb())
+    create_with_memory(root, name, version, loader, default_memory_mb())
 }
 
 pub fn duplicate(root: &Path, id: &str, name: String) -> Result<Instance, String> {
     let source = load(root, id)?.instance;
-    create_with_memory(root, name, source.version, source.fabric, source.memory_mb)
+    create_with_memory(root, name, source.version, source.loader, source.memory_mb)
 }
 
 pub fn create_with_memory(
     root: &Path,
     name: String,
     version: String,
-    fabric: bool,
+    loader: Loader,
     memory_mb: u32,
 ) -> Result<Instance, String> {
     let name = settings(name, memory_mb)?;
+    loader.validate()?;
     if !matches!(version.as_str(), "26.4.1" | "26.3" | "1.21.11") {
         return Err(format!("Unsupported version: {version}"));
     }
@@ -164,7 +284,7 @@ pub fn create_with_memory(
         id: Uuid::now_v7().to_string(),
         name,
         version,
-        fabric,
+        loader,
         archived: false,
         memory_mb,
         last_played: 0,
@@ -322,12 +442,78 @@ mod tests {
     use super::*;
 
     #[test]
+    fn loader_identity_round_trips_independently_of_launch_support() {
+        assert_eq!(Loader::Vanilla.supported_fabric(), Ok(false));
+        assert_eq!(Loader::Fabric("0.20.1".into()).supported_fabric(), Ok(true));
+        for (loader, name, version) in [
+            (Loader::Fabric("0.19.0".into()), "Fabric", "0.19.0"),
+            (Loader::NeoForge("21.1.1".into()), "NeoForge", "21.1.1"),
+            (Loader::Forge("52.0.1".into()), "Forge", "52.0.1"),
+            (Loader::Quilt("0.20.1".into()), "Quilt", "0.20.1"),
+        ] {
+            assert_eq!(loader.name(), name);
+            assert_eq!(loader.version(), Some(version));
+            let error = loader.supported_fabric().unwrap_err();
+            assert!(error.contains(name) && error.contains(version));
+            let json = serde_json::to_value(&loader).unwrap();
+            assert_eq!(json, serde_json::json!({"type": name, "version": version}));
+            assert_eq!(serde_json::from_value::<Loader>(json).unwrap(), loader);
+        }
+    }
+
+    #[test]
+    fn legacy_flags_round_trip_as_tagged_loaders_only() {
+        for (fabric, expected) in [
+            (false, serde_json::json!({"type": "Vanilla"})),
+            (
+                true,
+                serde_json::json!({"type": "Fabric", "version": "0.20.1"}),
+            ),
+        ] {
+            let legacy = serde_json::json!({
+                "id": "old", "name": "Old", "version": "26.3", "fabric": fabric
+            });
+            let instance: Instance = serde_json::from_value(legacy).unwrap();
+            assert_eq!(instance.loader.supported_fabric(), Ok(fabric));
+            let saved = serde_json::to_value(&instance).unwrap();
+            assert_eq!(saved["loader"], expected);
+            assert!(saved.get("fabric").is_none());
+            assert_eq!(serde_json::from_value::<Instance>(saved).unwrap(), instance);
+        }
+    }
+
+    #[test]
+    fn rejects_missing_ambiguous_and_malformed_loader_fields() {
+        for fields in [
+            "",
+            r#", "fabric": null"#,
+            r#", "fabric": "true""#,
+            r#", "fabric": true, "fabric": false"#,
+            r#", "fabric": false, "loader": {"type":"Vanilla"}"#,
+            r#", "fabric": true, "loader": null"#,
+            r#", "fabric": null, "loader": {"type":"Vanilla"}"#,
+            r#", "loader": true"#,
+            r#", "loader": {"type":"Unknown"}"#,
+            r#", "loader": {"type":"Vanilla","version":null}"#,
+            r#", "loader": {"type":"Vanilla","version":"1"}"#,
+            r#", "loader": {"type":"Fabric"}"#,
+            r#", "loader": {"type":"Forge","version":42}"#,
+            r#", "loader": {"type":"NeoForge","version":""}"#,
+            r#", "loader": {"type":"Quilt","version":"  "}"#,
+        ] {
+            let json = format!(r#"{{"id":"old","name":"Old","version":"26.3"{fields}}}"#);
+            assert!(serde_json::from_str::<Record>(&json).is_err(), "{json}");
+        }
+    }
+
+    #[test]
     fn duplicate_names_round_trip_newest_first() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("library");
         assert!(list(&root).unwrap().is_empty());
-        let first = create(&root, "  Valley\n".into(), "26.3".into(), false).unwrap();
-        let second = create(&root, "Valley".into(), "26.4.1".into(), true).unwrap();
+        let first = create(&root, "  Valley\n".into(), "26.3".into(), Loader::Vanilla).unwrap();
+        let fabric = Loader::Fabric("0.20.1".into());
+        let second = create(&root, "Valley".into(), "26.4.1".into(), fabric).unwrap();
         assert_eq!(first.name, "Valley");
         assert_ne!(first.id, second.id);
         assert_eq!(list(&root).unwrap(), [second, first]);
@@ -337,13 +523,13 @@ mod tests {
     fn creation_validates_and_persists_memory() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let custom = |mb| create_with_memory(root, "A".into(), "26.3".into(), true, mb);
+        let custom = |mb| create_with_memory(root, "A".into(), "26.3".into(), Loader::Vanilla, mb);
         for mb in [1023, 32769] {
             assert!(custom(mb).is_err());
         }
         let low = custom(1024).unwrap();
         let high = custom(32768).unwrap();
-        let default = create(root, "B".into(), "26.3".into(), false).unwrap();
+        let default = create(root, "B".into(), "26.3".into(), Loader::Vanilla).unwrap();
         assert_eq!(low.memory_mb, 1024);
         assert_eq!(high.memory_mb, 32768);
         assert_eq!(default.memory_mb, 2048);
@@ -355,12 +541,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("library");
         for name in [String::new(), " \t\n".into(), "界".repeat(81)] {
-            assert!(create(&root, name, "26.3".into(), false).is_err());
+            assert!(create(&root, name, "26.3".into(), Loader::Vanilla).is_err());
         }
-        assert!(create(&root, "Valley".into(), "26.4".into(), false).is_err());
+        assert!(create(&root, "Valley".into(), "26.4".into(), Loader::Vanilla).is_err());
+        let invalid = Loader::Fabric(String::new());
+        assert!(create(&root, "Valley".into(), "26.3".into(), invalid).is_err());
         assert!(!root.exists());
         let name = "界".repeat(80);
-        let instance = create(&root, format!(" {name} "), "1.21.11".into(), false).unwrap();
+        let instance = create(
+            &root,
+            format!(" {name} "),
+            "1.21.11".into(),
+            Loader::Vanilla,
+        )
+        .unwrap();
         assert_eq!(instance.name, name);
     }
 
@@ -370,12 +564,12 @@ mod tests {
         let root = dir.path();
         let pending = NamedTempFile::new_in(root).unwrap();
         fs::write(pending.path(), b"{").unwrap();
-        let original = create(root, "Valley".into(), "26.3".into(), false).unwrap();
+        let original = create(root, "Valley".into(), "26.3".into(), Loader::Vanilla).unwrap();
         let collision = Instance {
             id: original.id.clone(),
             name: "Other".into(),
             version: "26.4.1".into(),
-            fabric: true,
+            loader: Loader::Fabric("0.20.1".into()),
             ..original
         };
         assert_eq!(
@@ -411,7 +605,8 @@ mod tests {
         assert!((before..=after).contains(&edited.last_played));
         assert_eq!(edited.name, "New");
         assert_eq!(edited.memory_mb, 1024);
-        assert!(edited.archived && edited.pinned && edited.fabric);
+        assert!(edited.archived && edited.pinned);
+        assert_eq!(edited.loader, Loader::Fabric("0.20.1".into()));
         for (name, memory) in [(" ", 2048), ("Bad", 1023), ("Bad", 32769)] {
             assert!(update(root, &id, name.into(), memory, false, false).is_err());
         }
@@ -422,8 +617,8 @@ mod tests {
     fn switching_then_clearing_a_pin_does_not_restore_an_old_pin() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let a = create(root, "A".into(), "26.3".into(), false).unwrap();
-        let b = create(root, "B".into(), "26.3".into(), false).unwrap();
+        let a = create(root, "A".into(), "26.3".into(), Loader::Vanilla).unwrap();
+        let b = create(root, "B".into(), "26.3".into(), Loader::Vanilla).unwrap();
         update(root, &b.id, "B".into(), 2048, false, true).unwrap();
         update(root, &a.id, "A".into(), 2048, false, true).unwrap();
         played(root, &b.id).unwrap();
@@ -437,9 +632,15 @@ mod tests {
     fn batch_archive_clears_the_pin_without_reviving_an_older_one() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let a = create(root, "A".into(), "26.3".into(), false).unwrap();
-        let b = create(root, "B".into(), "26.3".into(), true).unwrap();
-        let c = create(root, "C".into(), "26.3".into(), false).unwrap();
+        let a = create(root, "A".into(), "26.3".into(), Loader::Vanilla).unwrap();
+        let b = create(
+            root,
+            "B".into(),
+            "26.3".into(),
+            Loader::Fabric("0.20.1".into()),
+        )
+        .unwrap();
+        let c = create(root, "C".into(), "26.3".into(), Loader::Vanilla).unwrap();
         update(root, &a.id, "A".into(), 2048, false, true).unwrap();
         let b = update(root, &b.id, "B".into(), 4096, false, true).unwrap();
         played(root, &b.id).unwrap();
@@ -462,7 +663,7 @@ mod tests {
     fn batch_rejects_invalid_or_missing_later_ids_without_replacing_earlier_files() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let row = create(root, "A".into(), "26.3".into(), false).unwrap();
+        let row = create(root, "A".into(), "26.3".into(), Loader::Vanilla).unwrap();
         for bad in ["../bad".into(), Uuid::now_v7().to_string()] {
             assert!(batch_archive(root, &[row.id.clone(), bad], true).is_err());
         }
@@ -473,8 +674,8 @@ mod tests {
     fn failed_batch_write_restores_the_original_file() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let a = create(root, "A".into(), "26.3".into(), false).unwrap();
-        let b = create(root, "B".into(), "26.3".into(), false).unwrap();
+        let a = create(root, "A".into(), "26.3".into(), Loader::Vanilla).unwrap();
+        let b = create(root, "B".into(), "26.3".into(), Loader::Vanilla).unwrap();
         let path = root.join(format!("{}.json", a.id));
         let original = fs::read(&path).unwrap();
         let mut changes = [load(root, &a.id).unwrap(), load(root, &b.id).unwrap()];
@@ -490,7 +691,8 @@ mod tests {
     fn duplicate_copies_settings_but_not_history_or_game_files() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("instances");
-        let source = create(&root, "A".into(), "1.21.11".into(), true).unwrap();
+        let loader = Loader::NeoForge("21.11.1-beta".into());
+        let source = create(&root, "A".into(), "1.21.11".into(), loader.clone()).unwrap();
         let games = dir.path().join("games");
         fs::create_dir_all(games.join(&source.id)).unwrap();
         fs::write(games.join(&source.id).join("options.txt"), "custom").unwrap();
@@ -500,7 +702,8 @@ mod tests {
         assert_ne!(copy.id, source.id);
         assert_eq!(copy.name, "B");
         assert_eq!(copy.version, source.version);
-        assert!(copy.fabric && !copy.pinned && !copy.archived);
+        assert_eq!(copy.loader, loader);
+        assert!(!copy.pinned && !copy.archived);
         assert_eq!((copy.memory_mb, copy.last_played), (32768, 0));
         assert!(!games.join(&copy.id).exists());
         let rows = list(&root).unwrap();
@@ -519,7 +722,7 @@ mod tests {
     fn paths_and_mismatched_ids_are_not_editable() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let row = create(root, "A".into(), "26.3".into(), false).unwrap();
+        let row = create(root, "A".into(), "26.3".into(), Loader::Vanilla).unwrap();
         rejects_target(root, &format!("../{}", row.id));
         rejects_target(root, &format!("./{}", row.id));
         let other = Uuid::now_v7().to_string();
@@ -540,11 +743,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("source");
         let root = dir.path().join("instances");
-        let row = create(&source, "A".into(), "26.3".into(), false).unwrap();
+        let row = create(&source, "A".into(), "26.3".into(), Loader::Vanilla).unwrap();
         let linked = dir.path().join("linked");
         symlink(&source, &linked).unwrap();
         assert!(list(&linked).is_err());
-        assert!(create(&linked, "B".into(), "26.3".into(), false).is_err());
+        assert!(create(&linked, "B".into(), "26.3".into(), Loader::Vanilla).is_err());
         rejects_target(&linked, &row.id);
         fs::create_dir(&root).unwrap();
         let file = format!("{}.json", row.id);

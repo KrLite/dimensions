@@ -10,6 +10,7 @@ pub mod gradle_project;
 mod java;
 mod jre;
 pub mod library;
+pub mod loader_catalog;
 mod manifest;
 mod microsoft;
 pub mod migration;

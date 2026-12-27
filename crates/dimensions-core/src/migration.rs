@@ -504,7 +504,17 @@ pub fn import(root: &Path, source: &Path, name: String, review: &str) -> Result<
         &prism.tree,
         None,
         |stage| {
-            library::create_with_memory(stage, name, prism.version.clone(), prism.fabric, memory)
+            library::create_with_memory(
+                stage,
+                name,
+                prism.version.clone(),
+                if prism.fabric {
+                    crate::library::Loader::Fabric("0.20.1".into())
+                } else {
+                    crate::library::Loader::Vanilla
+                },
+                memory,
+            )
         },
         || prism.verify(&source),
     )
@@ -567,7 +577,7 @@ pub fn duplicate(root: &Path, id: &str, name: String) -> Result<Instance, String
                 stage,
                 name,
                 original.version.clone(),
-                original.fabric,
+                original.loader.clone(),
                 original.memory_mb,
             )
         },
@@ -650,7 +660,7 @@ pub fn develop(
             stage.path(),
             player,
             original.version.clone(),
-            original.fabric,
+            original.loader.clone(),
             memory,
         )?;
         let game = stage_game(games, &row.id, &source, &tree).map_err(message)?;
@@ -787,7 +797,13 @@ mod tests {
     use super::*;
 
     fn source(root: &Path) -> Instance {
-        library::create(&root.join("instances"), "Base".into(), "26.3".into(), true).unwrap()
+        library::create(
+            &root.join("instances"),
+            "Base".into(),
+            "26.3".into(),
+            crate::library::Loader::Fabric("0.20.1".into()),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -828,7 +844,7 @@ mod tests {
         for row in &rows {
             assert_eq!(runtime::instance(root, &row.id).unwrap(), *row);
             assert_eq!(row.version, original.version);
-            assert!(row.fabric);
+            assert!(row.loader.supported_fabric().unwrap());
             assert_eq!(row.memory_mb, 3072);
             let (player, server) = development(root, &row.id).unwrap();
             assert_eq!(server, "localhost:25565");
@@ -882,8 +898,20 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let instances = tmp.path().join("instances");
         let stage = tmp.path().join("stage");
-        let first = library::create(&stage, "One".into(), "26.3".into(), true).unwrap();
-        let second = library::create(&stage, "Two".into(), "26.3".into(), true).unwrap();
+        let first = library::create(
+            &stage,
+            "One".into(),
+            "26.3".into(),
+            crate::library::Loader::Fabric("0.20.1".into()),
+        )
+        .unwrap();
+        let second = library::create(
+            &stage,
+            "Two".into(),
+            "26.3".into(),
+            crate::library::Loader::Fabric("0.20.1".into()),
+        )
+        .unwrap();
         fs::create_dir(&instances).unwrap();
         let reserved = instances.join(format!("{}.json", second.id));
         fs::write(&reserved, "existing").unwrap();

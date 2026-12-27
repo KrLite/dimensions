@@ -118,7 +118,7 @@ fn install(
     let release = manifest::release(&row.version)?;
     let (index, vanilla) = manifest::parse(&row.version, &read(manifest::version(&row.version)?)?)?;
     let assets = manifest::assets(&read(index)?)?;
-    let libraries = if row.fabric {
+    let libraries = if row.loader.supported_fabric()? {
         let mut all = fabric::libraries(&row.version)?;
         all.extend(vanilla);
         all
@@ -215,7 +215,7 @@ fn command(
             "java.base/jdk.internal.misc=ALL-UNNAMED",
         ]);
     }
-    let main = if row.fabric {
+    let main = if row.loader.supported_fabric()? {
         cmd.args([
             "-XX:+UnlockDiagnosticVMOptions",
             "-XX:-UseBASE64Intrinsics",
@@ -541,9 +541,14 @@ mod tests {
     use super::*;
 
     fn create_instance(root: &Path) -> String {
-        library::create(&root.join("instances"), "Game".into(), "26.3".into(), false)
-            .unwrap()
-            .id
+        library::create(
+            &root.join("instances"),
+            "Game".into(),
+            "26.3".into(),
+            crate::library::Loader::Vanilla,
+        )
+        .unwrap()
+        .id
     }
 
     #[test]
@@ -628,8 +633,17 @@ mod tests {
         };
         for (version, index) in [("1.21.11", "29"), ("26.3", "34"), ("26.4.1", "36")] {
             for fabric in [false, true] {
-                let row =
-                    library::create(root.path(), "game".into(), version.into(), fabric).unwrap();
+                let row = library::create(
+                    root.path(),
+                    "game".into(),
+                    version.into(),
+                    if fabric {
+                        crate::library::Loader::Fabric("0.20.1".into())
+                    } else {
+                        crate::library::Loader::Vanilla
+                    },
+                )
+                .unwrap();
                 let cmd = command(
                     Installation {
                         java: "java".into(),

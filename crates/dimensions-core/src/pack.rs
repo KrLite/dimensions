@@ -529,8 +529,17 @@ impl Plan<'_> {
         directory(&instances)?;
         directory(&games)?;
         let staging = tempfile::tempdir_in(&instances)?;
-        let instance = library::create(staging.path(), name, self.version, self.fabric)
-            .map_err(io::Error::other)?;
+        let instance = library::create(
+            staging.path(),
+            name,
+            self.version,
+            if self.fabric {
+                crate::library::Loader::Fabric("0.20.1".into())
+            } else {
+                crate::library::Loader::Vanilla
+            },
+        )
+        .map_err(io::Error::other)?;
         let filename = format!("{}.json", instance.id);
         let record = TempPath::try_from_path(staging.path().join(&filename))?;
         // The UUID is already unique. Keep the exact directory under a rollback guard

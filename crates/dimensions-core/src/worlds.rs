@@ -623,7 +623,10 @@ mod tests {
         assert_eq!(worlds[0].mode, Some(1));
         assert_eq!(worlds[0].difficulty, Some(3));
         assert_eq!(worlds[0].played, Some(1_700_000_000));
-        assert_eq!(worlds[0].icon.as_deref(), icon.to_str());
+        assert_eq!(
+            worlds[0].icon.as_deref().map(Path::new),
+            Some(icon.as_path())
+        );
         assert!(worlds[0].modified > 0);
     }
 

@@ -352,7 +352,7 @@ mod tests {
                 ..value.clone()
             },
             custom(Path::new("relative")),
-            custom(&root.join("../escape")),
+            custom(Path::new(&format!("{}/../escape", root.display()))),
         ] {
             assert!(save(&root, invalid).is_err());
             assert_eq!(load(&root).unwrap(), value);

@@ -363,6 +363,36 @@ pub enum Launch<'a> {
     Profile(&'a str),
 }
 
+#[cfg(unix)]
+fn spawn_locked(
+    cmd: &mut Command,
+    root: &Path,
+    instance: &File,
+) -> io::Result<std::process::Child> {
+    use std::os::{fd::AsRawFd, unix::process::CommandExt};
+    let storage = File::options()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(root.join("storage.lock"))?;
+    storage.try_lock_shared()?;
+    let descriptors = [instance.as_raw_fd(), storage.as_raw_fd()];
+    // Only the forked child clears CLOEXEC. Both open descriptions stay locked
+    // after launcher exit without leaking them to concurrent launcher spawns.
+    unsafe {
+        cmd.pre_exec(move || {
+            for fd in descriptors {
+                if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+    cmd.spawn()
+}
+
 pub fn run(
     root: &Path,
     id: &str,
@@ -406,18 +436,20 @@ pub fn run(
         .map_err(message)?
         .persist(&log_path)
         .map_err(|e| e.to_string())?;
-    let mut child = command(
+    let mut cmd = command(
         installed,
         &row,
         &game,
         &cache,
         temp.path(),
         identity.as_ref(),
-    )?
-    .stdout(log.try_clone().map_err(message)?)
-    .stderr(log)
-    .spawn()
-    .map_err(|e| format!("Could not start Java: {e}"))?;
+    )?;
+    cmd.stdout(log.try_clone().map_err(message)?).stderr(log);
+    #[cfg(unix)]
+    let spawned = spawn_locked(&mut cmd, root, &_instance);
+    #[cfg(not(unix))]
+    let spawned = cmd.spawn();
+    let mut child = spawned.map_err(|e| format!("Could not start Java: {e}"))?;
     let sent = identity.map(|profile| {
         child
             .stdin
@@ -471,26 +503,28 @@ mod tests {
             let temp = directory(&game, "tmp").unwrap();
             // Signal readiness only after writing in the child's cwd, then block until
             // Child::wait closes its stdin. No timing assumptions about either process.
-            let mut child = game_process(Path::new("/bin/sh"), &game, &temp)
-                .args([
-                    "-ec",
-                    r#"
+            let mut cmd = game_process(Path::new("/bin/sh"), &game, &temp);
+            cmd.args([
+                "-ec",
+                r#"
                     test "$HOME" -ef .
                     test "$TMPDIR" -ef tmp
                     echo $$ > child.pid
                     printf .
                     read -r line || :
                     "#,
-                ])
-                .stdout(Stdio::piped())
-                .spawn()
-                .unwrap();
+            ])
+            .stdout(Stdio::piped());
+            let mut child = spawn_locked(&mut cmd, root.path(), &lock).unwrap();
             child.stdout.take().unwrap().read_exact(&mut [0]).unwrap();
             (id, lock, game, child)
         };
         let (first, first_lock, a, mut one) = start();
         let (second, _second_lock, b, mut two) = start();
         assert_ne!(one.id(), two.id());
+        drop((first_lock, _second_lock));
+        let storage = File::open(root.path().join("storage.lock")).unwrap();
+        assert!(storage.try_lock().is_err());
         for (id, game, child) in [(&first, a, &mut one), (&second, b, &mut two)] {
             assert!(child.try_wait().unwrap().is_none());
             assert!(instance_lock(root.path(), id).is_err());
@@ -498,11 +532,11 @@ mod tests {
             assert_eq!(pid.trim(), child.id().to_string());
         }
         assert!(one.wait().unwrap().success());
-        drop(first_lock);
         assert!(instance_lock(root.path(), &first).is_ok());
         assert!(two.try_wait().unwrap().is_none());
         assert!(instance_lock(root.path(), &second).is_err());
         assert!(two.wait().unwrap().success());
+        assert!(storage.try_lock().is_ok());
     }
 
     #[test]

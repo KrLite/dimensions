@@ -12,10 +12,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 void main() {
-  Instance instance(String loader, String? loaderVersion) => Instance(
+  Instance instance(
+    String loader,
+    String? loaderVersion, [
+    String game = '26.4.1',
+  ]) => Instance(
     id: '00000000-0000-0000-0000-000000000000',
     name: 'Test',
-    version: '26.4.1',
+    version: game,
     loader: loader,
     loaderVersion: loaderVersion,
     archived: false,
@@ -29,18 +33,27 @@ void main() {
     expect(instance('Fabric', '0.20.0').loaderLabel, 'Fabric 0.20.0');
   });
 
-  test('only Fabric 0.20.1 supports mod operations', () {
-    expect(instance('Fabric', '0.20.1').supportsMods, isTrue);
-    for (final row in [
-      instance('Vanilla', null),
-      instance('Fabric', null),
-      instance('Fabric', '0.20.0'),
-      for (final loader in ['Forge', 'NeoForge', 'Quilt'])
-        instance(loader, '0.20.1'),
-    ]) {
-      expect(row.supportsMods, isFalse, reason: row.loaderLabel);
-    }
-  });
+  test(
+    'mod management and Fabric repair have distinct compatibility gates',
+    () {
+      final neo = instance('NeoForge', '26.3.0.119', '26.3');
+      expect(neo.supportsMods, isTrue);
+      expect(neo.supportsFabricRepair, isFalse);
+      expect(instance('NeoForge', '26.3.0.119').supportsMods, isFalse);
+      expect(instance('NeoForge', '26.3.0.118', '26.3').supportsMods, isFalse);
+      expect(instance('Quilt', '0.30.2', '26.3').supportsMods, isFalse);
+      expect(instance('Fabric', '0.20.1').supportsMods, isTrue);
+      for (final row in [
+        instance('Vanilla', null),
+        instance('Fabric', null),
+        instance('Fabric', '0.20.0'),
+        for (final loader in ['Forge', 'NeoForge', 'Quilt'])
+          instance(loader, '0.20.1'),
+      ]) {
+        expect(row.supportsMods, isFalse, reason: row.loaderLabel);
+      }
+    },
+  );
 
   testWidgets('online search and installed filters keep distinct input state', (
     tester,

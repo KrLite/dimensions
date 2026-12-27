@@ -305,7 +305,7 @@ class _ModsPanelState extends State<ModsPanel> {
           ),
           subtitle: mod.version.isEmpty
               ? Text(
-                  tr('Invalid Fabric JAR', '无效的 Fabric 模组文件'),
+                  tr('Invalid or incompatible JAR', '模组文件无效或不兼容'),
                   style: TextStyle(color: context.colorScheme.error),
                 )
               : Text(mod.version, maxLines: 1, overflow: TextOverflow.ellipsis),

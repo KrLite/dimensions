@@ -309,7 +309,7 @@ class _LogsState extends State<_Logs> {
                 ),
               ),
             ),
-          if (issue.repair != null && widget.row.supportsMods)
+          if (issue.repair != null && widget.row.supportsFabricRepair)
             FilledButton(
               key: ValueKey(widget.locked),
               onPressed: widget.locked ? null : () => repair(issue),

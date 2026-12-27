@@ -8,5 +8,11 @@ extension InstanceLoader on Instance {
     return revision == null || revision.isEmpty ? label : '$label $revision';
   }
 
-  bool get supportsMods => loader == 'Fabric' && loaderVersion == '0.20.1';
+  bool get supportsFabricRepair =>
+      loader == 'Fabric' && loaderVersion == '0.20.1';
+  bool get supportsMods =>
+      supportsFabricRepair ||
+      (loader == 'NeoForge' &&
+          version == '26.3' &&
+          loaderVersion == '26.3.0.119');
 }

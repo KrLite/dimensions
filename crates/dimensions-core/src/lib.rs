@@ -5,6 +5,8 @@ pub mod assets;
 mod diagnostics;
 mod download;
 mod fabric;
+pub mod gradle;
+pub mod gradle_project;
 mod java;
 mod jre;
 pub mod library;

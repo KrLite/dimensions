@@ -257,8 +257,8 @@ fn command(
         if !cfg!(windows) {
             cmd.stdin(Stdio::null());
         }
-        let name = development.map_or("DemoPlayer", |(name, _)| name.as_str());
-        cmd.args([main, "--demo", "--username", name, "--accessToken", "0"]);
+        // Client labels distinguish local logs, not multiplayer identities.
+        cmd.args([main, "--demo", "--username", "Player", "--accessToken", "0"]);
         if let Some((_, server)) = development {
             cmd.arg("--quickPlayMultiplayer").arg(server);
         }
@@ -666,7 +666,7 @@ mod tests {
                 assert!(
                     demo_args
                         .windows(2)
-                        .any(|pair| pair == ["--username", "DemoPlayer"])
+                        .any(|pair| pair == ["--username", "Player"])
                 );
                 assert_eq!(demo_args.contains(&"AuthenticatedLaunch"), cfg!(windows));
                 assert_eq!(demo_args.contains(&"--wait-for-launcher"), cfg!(windows));
@@ -706,7 +706,8 @@ mod tests {
         .unwrap();
         let args: Vec<_> = cmd.get_args().map(|s| s.to_str().unwrap()).collect();
         assert!(args.contains(&"--demo"));
-        assert!(args.windows(2).any(|a| a == ["--username", "DevPlayer2"]));
+        assert!(args.windows(2).any(|a| a == ["--username", "Player"]));
+        assert!(!args.contains(&"DevPlayer2"));
         assert!(args.windows(2).any(|a| a == ["--accessToken", "0"]));
         assert!(
             args.windows(2)

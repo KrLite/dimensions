@@ -96,7 +96,10 @@ Future<({int count, int memory, String server})?> showDeveloper(
             spacing: 12,
             children: [
               Text(
-                tr('For local testing only.', '仅供本地测试。'),
+                tr(
+                  'Demo clients share the name Player. A LAN world may only accept one.',
+                  '试玩客户端共用名称 Player，同一局域网世界可能只允许一个加入。',
+                ),
                 textAlign: TextAlign.center,
               ),
               SegmentedControl<int>(

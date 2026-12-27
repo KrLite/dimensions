@@ -15,16 +15,72 @@ class ModsPanel extends StatefulWidget {
     required this.instance,
     required this.preview,
     required this.locked,
+    this.visible = true,
     this.issue,
   });
 
   final Instance instance;
   final bool preview;
   final bool locked;
+  final bool visible;
   final DependencyIssue? issue;
 
   @override
   State<ModsPanel> createState() => _ModsPanelState();
+}
+
+class _ModRequirement extends StatelessWidget {
+  const _ModRequirement({required this.issue, required this.onFix});
+  final ModIssue issue;
+  final VoidCallback? onFix;
+
+  @override
+  Widget build(BuildContext context) {
+    final current = issue.installed;
+    final required = issue.constraint == '*'
+        ? issue.id
+        : '${issue.id} ${issue.constraint}';
+    final description = current == null
+        ? tr('Missing: $required', '缺少：$required')
+        : tr(
+            'Requires $required · Installed: $current',
+            '需要 $required · 当前：$current',
+          );
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+      child: Row(
+        spacing: 8,
+        children: [
+          Expanded(
+            child: Tooltip(
+              message: description,
+              child: Text(
+                description,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: context.listSubtitleStyle.copyWith(
+                  color: context.colorScheme.error,
+                ),
+              ),
+            ),
+          ),
+          if (current == null)
+            Tooltip(
+              message: issue.disabled ?? tr('Search Modrinth', '搜索 Modrinth'),
+              child: TextButton(
+                key: ValueKey(onFix == null),
+                onPressed: onFix,
+                child: Text(
+                  issue.disabled == null
+                      ? tr('Find', '查找')
+                      : tr('Enable', '启用'),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 typedef _Review = ({Project project, ModPlan plan});
@@ -61,6 +117,9 @@ class _ModsPanelState extends State<ModsPanel> {
     if (oldWidget.instance.id != _id || oldWidget.preview != widget.preview) {
       _resetSearch();
       _showInstalled();
+    } else if (widget.visible && !oldWidget.visible) {
+      _mods = null;
+      _undo = null;
     }
   }
 
@@ -120,6 +179,30 @@ class _ModsPanelState extends State<ModsPanel> {
     _run<void>(
       '${tr('Updating', '正在更新')} ${mod.name}',
       () => toggleMod(id: _id, preview: widget.preview, filename: mod.filename),
+      (_) => _mods = null,
+    );
+  }
+
+  void _fix(ModIssue issue) {
+    if (!_canChange) return;
+    final file = issue.disabled;
+    if (file == null) {
+      _query.text = issue.id;
+      setState(() {
+        _resetSearch();
+        _browsing = true;
+      });
+      _search();
+      return;
+    }
+    _run<void>(
+      tr('Enabling ${issue.id}', '正在启用 ${issue.id}'),
+      () => enableDependency(
+        id: _id,
+        preview: widget.preview,
+        dependency: issue.id,
+        filename: file,
+      ),
       (_) => _mods = null,
     );
   }
@@ -288,7 +371,8 @@ class _ModsPanelState extends State<ModsPanel> {
                 (mod) =>
                     mod.name.toLowerCase().contains(filter) ||
                     mod.filename.toLowerCase().contains(filter) ||
-                    mod.version.toLowerCase().contains(filter),
+                    mod.version.toLowerCase().contains(filter) ||
+                    mod.issues.any((issue) => issue.id.contains(filter)),
               )
               .toList(growable: false);
     if (matches.isEmpty) return _notice(tr('No matching mods', '没有匹配的模组'));
@@ -297,7 +381,7 @@ class _ModsPanelState extends State<ModsPanel> {
       itemBuilder: (context, index) {
         final mod = matches[index];
         final title = mod.name.isEmpty ? mod.filename : mod.name;
-        return ListRow(
+        final row = ListRow(
           key: ValueKey(mod.filename),
           title: Tooltip(
             message: mod.filename,
@@ -317,6 +401,18 @@ class _ModsPanelState extends State<ModsPanel> {
                 ? (_) => _toggle(mod)
                 : null,
           ),
+        );
+        if (mod.issues.isEmpty) return row;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            row,
+            for (final issue in mod.issues)
+              _ModRequirement(
+                issue: issue,
+                onFix: ready && _canChange ? () => _fix(issue) : null,
+              ),
+          ],
         );
       },
     );
@@ -407,6 +503,9 @@ class _ModsPanelState extends State<ModsPanel> {
 
   @override
   Widget build(BuildContext context) {
+    if (!widget.visible && _mods == null && !_browsing) {
+      return const SizedBox.shrink();
+    }
     final issue = widget.issue;
     final review = _review;
     final installing = review != null && _busy;

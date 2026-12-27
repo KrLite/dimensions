@@ -9,6 +9,7 @@ class _Library extends StatefulWidget {
     super.key,
     required this.rows,
     required this.modRevision,
+    required this.visible,
     required this.onRepaired,
     required this.current,
     required this.signedIn,
@@ -23,6 +24,7 @@ class _Library extends StatefulWidget {
   });
   final List<Instance> rows;
   final int modRevision;
+  final bool visible;
   final ValueChanged<String> onRepaired;
   final Instance? current;
   final bool signedIn, locked;
@@ -463,6 +465,7 @@ class _LibraryState extends State<_Library> {
               if (row.supportsMods)
                 ModsPanel(
                   key: ValueKey(('mods', row.id, widget.modRevision)),
+                  visible: widget.visible && tab == _Tab.mods,
                   instance: row,
                   preview: _preview,
                   locked: widget.locked,

@@ -88,6 +88,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RequiredMod> dco_decode_list_required_mod(dynamic raw);
 
   @protected
+  List<World> dco_decode_list_world(dynamic raw);
+
+  @protected
   MigrationReview dco_decode_migration_review(dynamic raw);
 
   @protected
@@ -134,6 +137,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void dco_decode_unit(dynamic raw);
+
+  @protected
+  World dco_decode_world(dynamic raw);
 
   @protected
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
@@ -208,6 +214,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RequiredMod> sse_decode_list_required_mod(SseDeserializer deserializer);
 
   @protected
+  List<World> sse_decode_list_world(SseDeserializer deserializer);
+
+  @protected
   MigrationReview sse_decode_migration_review(SseDeserializer deserializer);
 
   @protected
@@ -254,6 +263,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_decode_unit(SseDeserializer deserializer);
+
+  @protected
+  World sse_decode_world(SseDeserializer deserializer);
 
   @protected
   void sse_encode_AnyhowException(
@@ -349,6 +361,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_world(List<World> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_migration_review(
     MigrationReview self,
     SseSerializer serializer,
@@ -401,6 +416,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_unit(void self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_world(World self, SseSerializer serializer);
 }
 
 // Section: wire_class

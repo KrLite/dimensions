@@ -143,6 +143,23 @@ Stream<Progress> launch({
   mirror: mirror,
 );
 
+Future<List<World>> listWorlds({required String id, required bool preview}) =>
+    RustLib.instance.api.crateApiListWorlds(id: id, preview: preview);
+
+Future<void> copyWorld({
+  required String id,
+  required bool preview,
+  required String folder,
+  required String target,
+  required String action,
+}) => RustLib.instance.api.crateApiCopyWorld(
+  id: id,
+  preview: preview,
+  folder: folder,
+  target: target,
+  action: action,
+);
+
 Future<SessionReport> sessionLog({required bool preview, required String id}) =>
     RustLib.instance.api.crateApiSessionLog(preview: preview, id: id);
 
@@ -700,3 +717,38 @@ class SessionReport {
 }
 
 enum Stage { metadata, java, libraries, assets, authorizing, starting, running }
+
+class World {
+  final String folder;
+  final String name;
+  final String? icon;
+  final PlatformInt64 modified;
+  final bool backup;
+
+  const World({
+    required this.folder,
+    required this.name,
+    this.icon,
+    required this.modified,
+    required this.backup,
+  });
+
+  @override
+  int get hashCode =>
+      folder.hashCode ^
+      name.hashCode ^
+      icon.hashCode ^
+      modified.hashCode ^
+      backup.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is World &&
+          runtimeType == other.runtimeType &&
+          folder == other.folder &&
+          name == other.name &&
+          icon == other.icon &&
+          modified == other.modified &&
+          backup == other.backup;
+}

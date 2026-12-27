@@ -456,6 +456,52 @@ pub struct DependencyIssue {
     pub repair: Option<String>,
 }
 
+pub struct World {
+    pub folder: String,
+    pub name: String,
+    pub icon: Option<String>,
+    pub modified: i64,
+    pub backup: bool,
+}
+
+pub fn list_worlds(id: String, preview: bool) -> Result<Vec<World>, String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    Ok(dimensions_core::worlds::list(&game(preview, &id)?)?
+        .into_iter()
+        .map(|w| World {
+            folder: w.folder,
+            name: w.name,
+            icon: w.icon,
+            modified: w.modified,
+            backup: w.backup,
+        })
+        .collect())
+}
+
+pub fn copy_world(
+    id: String,
+    preview: bool,
+    folder: String,
+    target: String,
+    action: String,
+) -> Result<(), String> {
+    if (action == "copy") == (target == id) {
+        return Err("Invalid world destination".into());
+    }
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    let _source = runtime::instance_lock(&root, &id)?;
+    let _destination = if target != id {
+        Some(runtime::instance_lock(&root, &target)?)
+    } else {
+        None
+    };
+    let source = game(preview, &id)?;
+    let destination = game(preview, &target)?;
+    dimensions_core::worlds::copy(&source, &folder, &destination, &action)
+}
+
 pub struct SessionReport {
     pub text: String,
     pub culprit: i32,

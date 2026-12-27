@@ -18,6 +18,7 @@ pub mod preferences;
 pub mod requirements;
 pub mod reuse;
 pub mod runtime;
+pub mod worlds;
 mod swap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -124,20 +124,30 @@ class _Session implements _Destination {
     };
   }
 
+  String? get percent {
+    final event = progress;
+    if (event == null || event.total <= 0 || !preparing || stopping != null) {
+      return null;
+    }
+    return '${event.verified * 100 ~/ event.total}%';
+  }
+
+  String get clientStatus => switch (percent) {
+    final value? => '$value · $stageText',
+    null => stageText,
+  };
+
   String get indicator {
     if (!preparing || stopping != null) return stageText;
-    final event = progress;
-    if (event != null && event.total > 0) {
-      return '${event.verified * 100 ~/ event.total}%';
-    }
-    return switch (event?.stage) {
-      Stage.java => 'Java',
-      Stage.libraries => tr('Libraries', '依赖库'),
-      Stage.assets => tr('Assets', '资源'),
-      Stage.authorizing => tr('Verifying', '验证中'),
-      Stage.starting => tr('Starting', '启动中'),
-      _ => stageText,
-    };
+    return percent ??
+        switch (progress?.stage) {
+          Stage.java => 'Java',
+          Stage.libraries => tr('Libraries', '依赖库'),
+          Stage.assets => tr('Assets', '资源'),
+          Stage.authorizing => tr('Verifying', '验证中'),
+          Stage.starting => tr('Starting', '启动中'),
+          _ => stageText,
+        };
   }
 }
 
@@ -152,6 +162,17 @@ class _SessionTabs {
   _Destination get page => focused ?? launcher;
   bool get preparing => sessions.values.any((s) => s.preparing);
   Iterable<_Session> get clients => sessions.values.where((s) => s.development);
+
+  String get developerLabel {
+    var count = 0, failed = 0;
+    for (final client in clients) {
+      count++;
+      if (client.failure != null) failed++;
+    }
+    return failed == 0
+        ? tr('Developer · $count', '开发会话 · $count')
+        : tr('Dev · $failed/$count failed', '开发 · $failed/$count 失败');
+  }
 
   Iterable<_Session> get topSessions sync* {
     var grouped = false;
@@ -355,6 +376,14 @@ class _SessionTabs {
   }
 }
 
+const _clientGap = 8.0;
+
+int _clientColumns(int count, double width) {
+  final columns = count.clamp(1, 4);
+  if (width >= columns * 168 + (columns - 1) * _clientGap) return columns;
+  return width >= 248 ? 2 : 1;
+}
+
 bool _testSessionTabs() {
   Instance row(String id) => Instance(
     id: id,
@@ -407,7 +436,9 @@ bool _testSessionTabs() {
     remaining: 3,
   );
   assert(other.canPause && other.indicator == '40%');
+  assert(other.clientStatus == '40% · ${tr('Checking assets', '正在检查资源')}');
   other.stopping = _Stop.pause;
+  assert(other.clientStatus == tr('Pausing…', '正在暂停…'));
   tabs.finish(other, null);
   assert(tabs.restart(other) && other.account == player && !other.mirror);
   other.progress = running(2);
@@ -486,6 +517,11 @@ bool _testSessionTabs() {
   final second = reopened.sessions['b']!;
   assert(listEquals(reopened.topSessions.toList(), [first, second, one]));
   assert(listEquals(reopened.clients.toList(), [one, two, three, four]));
+  assert(_clientColumns(4, 720) == 4 && _clientColumns(3, 540) == 3);
+  assert(_clientColumns(4, 400) == 2 && _clientColumns(2, 280) == 2);
+  assert(_clientColumns(4, 220) == 1);
+  assert(reopened.developerLabel == tr('Developer · 4', '开发会话 · 4'));
+  assert(two.clientStatus == tr('Queued', '排队中'));
   reopened.close(three);
   reopened.progress(one, event(Stage.starting));
   assert(started.single == 'one' && discarded.single == 'three');
@@ -494,10 +530,17 @@ bool _testSessionTabs() {
     one.running && two.preparing && four.queued && reopened.focused == first,
   );
   reopened.finish(two, 'failed');
+  assert(reopened.developerLabel == tr('Dev · 1/3 failed', '开发 · 1/3 失败'));
+  assert(one.clientStatus == tr('Running', '运行中'));
+  assert(two.clientStatus == tr('Failed', '失败'));
+  assert(four.clientStatus == tr('Preparing', '准备中'));
+  assert(reopened.select(two) && reopened.topSessions.last == two);
+  assert(reopened.select(one) && reopened.ownsGame(one, 51));
   assert(
     reopened.isCurrent(two) && four.preparing && discarded.single == 'three',
   );
   assert(reopened.restart(two) && !reopened.restart(two));
+  assert(reopened.developerLabel == tr('Developer · 3', '开发会话 · 3'));
   assert(reopened.page == two && reopened.topSessions.last == two);
   reopened.select(_Page.library);
   assert(reopened.topSessions.last == two);
@@ -898,67 +941,185 @@ class _WorkspaceState extends State<Workspace> {
     revealTab();
   }
 
+  Widget clientOverview(List<_Session> clients, _Session current) {
+    final colors = context.colorScheme;
+    Widget button(int index, double width) {
+      final client = clients[index];
+      final selected = client == current;
+      final failed = client.failure != null;
+      final (fill, foreground) = failed
+          ? (colors.errorContainer, colors.onErrorContainer)
+          : selected
+          ? (colors.primaryContainer, colors.onPrimaryContainer)
+          : (colors.surfaceContainerHigh, colors.onSurface);
+      final status = client.clientStatus;
+      return SizedBox(
+        key: ObjectKey(client),
+        width: width,
+        child: PressSurface(
+          shape: AppShape.md,
+          look: PressLook.tint,
+          selected: selected,
+          fill: fill,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          onPressed: () {
+            if (!selected) go(client);
+          },
+          onKeyEvent: (node, event) {
+            final keyboard = HardwareKeyboard.instance;
+            final target = switch (event.logicalKey) {
+              LogicalKeyboardKey.arrowLeft when index > 0 => index - 1,
+              LogicalKeyboardKey.arrowRight when index + 1 < clients.length =>
+                index + 1,
+              _ => null,
+            };
+            if (target == null ||
+                !SingleActivator(event.logicalKey).accepts(event, keyboard)) {
+              return KeyEventResult.ignored;
+            }
+            if (target < index) {
+              node.previousFocus();
+            } else {
+              node.nextFocus();
+            }
+            go(clients[target]);
+            return KeyEventResult.handled;
+          },
+          child: Semantics(
+            liveRegion: selected || failed,
+            label: '${client.title}, ${client.stageText}',
+            excludeSemantics: true,
+            child: Tooltip(
+              message:
+                  '${client.title} · $status\n${tr('Demo', '试玩')} · ${_description(client.row)}',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    client.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTextStyle.subheadline
+                        .of(context, emphasized: true)
+                        .copyWith(color: foreground),
+                  ),
+                  Row(
+                    spacing: 4,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          status,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.listCaptionStyle.copyWith(
+                            color: selected || failed
+                                ? foreground
+                                : colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                      if (selected)
+                        GlyphIcon(Glyphs.check, size: 14, color: foreground),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return FocusTraversalGroup(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final columns = _clientColumns(clients.length, constraints.maxWidth);
+          final width =
+              (constraints.maxWidth - (columns - 1) * _clientGap) / columns;
+          final overview = Wrap(
+            spacing: _clientGap,
+            runSpacing: _clientGap,
+            children: [
+              for (var i = 0; i < clients.length; i++) button(i, width),
+            ],
+          );
+          if (clients.length <= 4) return overview;
+          return ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 160),
+            child: SingleChildScrollView(child: overview),
+          );
+        },
+      ),
+    );
+  }
+
   Widget sessionView(_Session session) {
     final row =
         rows.where((r) => r.id == session.row.id).firstOrNull ?? session.row;
     final event = session.progress;
     final stopping = session.stopping != null;
     final busy = tabs.preparing;
+    final clients = session.development
+        ? tabs.clients.toList(growable: false)
+        : const <_Session>[];
     return Padding(
       padding: const EdgeInsets.all(24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 14,
         children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(12),
-            child: Stack(
-              alignment: Alignment.bottomLeft,
-              children: [
-                Positioned.fill(child: InstanceArt(row: row)),
-                Positioned.fill(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [Color(0x10061120), Color(0xdd061120)],
+          if (clients.length > 1)
+            clientOverview(clients, session)
+          else
+            ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: Stack(
+                alignment: Alignment.bottomLeft,
+                children: [
+                  Positioned.fill(child: InstanceArt(row: row)),
+                  Positioned.fill(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Color(0x10061120), Color(0xdd061120)],
+                        ),
                       ),
                     ),
                   ),
-                ),
-                Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    20,
-                    session.failure == null ? 36 : 12,
-                    20,
-                    14,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: 4,
-                    children: [
-                      sessionTitle(session),
-                      Semantics(
-                        liveRegion: true,
-                        child: Text(
-                          [
-                            if (session.demo) tr('Demo', '试玩'),
-                            ?session.account?.name,
-                            _description(row),
-                            session.stageText,
-                          ].join(' · '),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: Color(0xffeeeeff)),
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      20,
+                      session.failure == null ? 36 : 12,
+                      20,
+                      14,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 4,
+                      children: [
+                        sessionTitle(session),
+                        Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            [
+                              if (session.demo) tr('Demo', '试玩'),
+                              ?session.account?.name,
+                              _description(row),
+                              session.stageText,
+                            ].join(' · '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: Color(0xffeeeeff)),
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
           if (session.preparing || session.paused || session.queued) ...[
             if (session.preparing || (event != null && event.total > 0))
               LinearProgressIndicator(
@@ -969,8 +1130,8 @@ class _WorkspaceState extends State<Workspace> {
             if (event != null && event.total > 0)
               Text(_transferSummary(session)),
             if (session.canCancel || session.removable)
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
+              Wrap(
+                alignment: WrapAlignment.center,
                 spacing: 8,
                 children: [
                   if (session.paused)
@@ -997,7 +1158,7 @@ class _WorkspaceState extends State<Workspace> {
           ],
           if (session.failure case final failure?) ...[
             Text(failure, maxLines: 5, overflow: TextOverflow.ellipsis),
-            Row(
+            Wrap(
               spacing: 8,
               children: [
                 restartButton(session, filled: true),
@@ -1156,9 +1317,7 @@ class _WorkspaceState extends State<Workspace> {
       for (final s in tabs.topSessions)
         (
           s,
-          s.development
-              ? '${tr('Developer', '开发会话')} · ${tabs.clients.length}'
-              : '${s.indicator} · ${s.title}',
+          s.development ? tabs.developerLabel : '${s.indicator} · ${s.title}',
         ),
     ];
     final session = tabs.sessions[current?.id];

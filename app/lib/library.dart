@@ -36,7 +36,7 @@ class _Library extends StatefulWidget {
   State<_Library> createState() => _LibraryState();
 }
 
-enum _Tab { settings, mods, logs }
+enum _Tab { settings, mods, logs, worlds }
 
 class _LibraryState extends State<_Library> {
   final search = TextEditingController();
@@ -430,6 +430,7 @@ class _LibraryState extends State<_Library> {
           segments: [
             (_Tab.settings, tr('Settings', '设置')),
             if (row.fabric) (_Tab.mods, tr('Mods', '模组')),
+            (_Tab.worlds, tr('Worlds', '存档')),
             (_Tab.logs, tr('Logs', '日志')),
           ],
           value: tab,
@@ -468,6 +469,15 @@ class _LibraryState extends State<_Library> {
                   row: row,
                   locked: widget.locked,
                   onRepaired: widget.onRepaired,
+                )
+              else
+                const SizedBox.shrink(),
+              if (tab == _Tab.worlds)
+                _Worlds(
+                  key: ValueKey(('worlds', row.id)),
+                  row: row,
+                  rows: widget.rows,
+                  locked: widget.locked,
                 )
               else
                 const SizedBox.shrink(),

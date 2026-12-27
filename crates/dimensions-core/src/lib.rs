@@ -24,6 +24,35 @@ pub mod runtime;
 mod swap;
 pub mod worlds;
 
+pub fn runtime_memory_mb() -> u32 {
+    #[cfg(unix)]
+    {
+        // SAFETY: sysconf only queries fixed system properties.
+        let (pages, size) = unsafe {
+            (
+                libc::sysconf(libc::_SC_PHYS_PAGES),
+                libc::sysconf(libc::_SC_PAGESIZE),
+            )
+        };
+        if pages > 0 && size > 0 {
+            return ((pages as u64 * size as u64) >> 20) as u32;
+        }
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        let mut state = MEMORYSTATUSEX {
+            dwLength: size_of::<MEMORYSTATUSEX>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: the initialized size matches the supplied output buffer.
+        if unsafe { GlobalMemoryStatusEx(&mut state) } != 0 {
+            return (state.ullTotalPhys >> 20) as u32;
+        }
+    }
+    0
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target<'a> {
     Instance(&'a str),

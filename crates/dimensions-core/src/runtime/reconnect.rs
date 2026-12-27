@@ -1,5 +1,5 @@
 use super::{LiveGame, directory, games_root};
-use crate::library;
+use crate::migration;
 #[cfg(unix)]
 use crate::process_stamp;
 use serde::{Deserialize, Serialize};
@@ -116,7 +116,7 @@ fn inspect(root: &Path, game: &Path, id: &str, path: &Path) -> Option<LiveGame> 
         if let Ok(text) = super::read_tail(game)
             && text.contains("[Render thread/INFO]: Stopping!")
         {
-            let _ = library::played(&root.join("instances"), id);
+            let _ = super::record_played(root, id, migration::development(root, id).is_some());
         }
         return None;
     }

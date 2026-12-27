@@ -1,7 +1,7 @@
 use crate::{
     accounts, download, fabric, java, jre,
     library::{self, Instance},
-    manifest, microsoft, preferences,
+    manifest, microsoft, migration, preferences,
 };
 use std::{
     env,
@@ -197,6 +197,7 @@ fn command(
     cache: &Path,
     temp: &Path,
     profile: Option<&microsoft::Identity>,
+    development: Option<&(String, String)>,
 ) -> Result<Command, String> {
     if !(1024..=32768).contains(&row.memory_mb) {
         return Err("Invalid memory limit".into());
@@ -256,14 +257,11 @@ fn command(
         if !cfg!(windows) {
             cmd.stdin(Stdio::null());
         }
-        cmd.args([
-            main,
-            "--demo",
-            "--username",
-            "DemoPlayer",
-            "--accessToken",
-            "0",
-        ]);
+        let name = development.map_or("DemoPlayer", |(name, _)| name.as_str());
+        cmd.args([main, "--demo", "--username", name, "--accessToken", "0"]);
+        if let Some((_, server)) = development {
+            cmd.arg("--quickPlayMultiplayer").arg(server);
+        }
     }
     cmd.args([
         "--version",
@@ -398,6 +396,20 @@ pub enum Launch<'a> {
     Profile(&'a str),
 }
 
+fn validate_launch(mode: &Launch<'_>, development: bool) -> Result<(), String> {
+    if development && !matches!(mode, Launch::Demo) {
+        return Err("Development instances require demo mode.".into());
+    }
+    Ok(())
+}
+
+fn record_played(root: &Path, id: &str, development: bool) -> Result<(), String> {
+    if development {
+        return Ok(());
+    }
+    library::played(&root.join("instances"), id)
+}
+
 #[cfg(unix)]
 fn spawn_locked(
     cmd: &mut Command,
@@ -439,6 +451,8 @@ pub fn run(
     let _instance = instance_lock(root, id)?;
     let preparation = lock(root)?;
     let row = instance(root, id)?;
+    let development = migration::development(root, id);
+    validate_launch(&mode, development.is_some())?;
     let cache = directory(root, "runtime")?;
     let installed = install(&cache, &row, mirror, cancel, report)?;
     let identity = match mode {
@@ -478,6 +492,7 @@ pub fn run(
         &cache,
         temp.path(),
         identity.as_ref(),
+        development.as_ref(),
     )?;
     cmd.stdout(log.try_clone().map_err(message)?).stderr(log);
     #[cfg(unix)]
@@ -511,7 +526,7 @@ pub fn run(
     report(Phase::Running(child.id()), 0, 0, 0, 0);
     let status = child.wait().map_err(message)?;
     if check_exit(&game, status)? {
-        library::played(&root.join("instances"), id)?;
+        record_played(root, id, development.is_some())?;
     }
     Ok(())
 }
@@ -621,6 +636,7 @@ mod tests {
                     Path::new("cache"),
                     Path::new("temp"),
                     Some(&identity),
+                    None,
                 )
                 .unwrap();
                 let args: Vec<_> = cmd.get_args().map(|s| s.to_str().unwrap()).collect();
@@ -641,10 +657,12 @@ mod tests {
                     Path::new("cache"),
                     Path::new("temp"),
                     None,
+                    None,
                 )
                 .unwrap();
                 let demo_args: Vec<_> = demo.get_args().map(|s| s.to_str().unwrap()).collect();
                 assert!(demo_args.contains(&"--demo"));
+                assert!(!demo_args.contains(&"--quickPlayMultiplayer"));
                 assert!(
                     demo_args
                         .windows(2)
@@ -663,6 +681,52 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn development_requires_demo_and_joins_the_local_server() {
+        assert!(validate_launch(&Launch::Profile("account"), true).is_err());
+        assert!(validate_launch(&Launch::Verify, true).is_err());
+        validate_launch(&Launch::Demo, true).unwrap();
+
+        let root = tempfile::tempdir().unwrap();
+        let id = create_instance(root.path());
+        let row = instance(root.path(), &id).unwrap();
+        let cmd = command(
+            Installation {
+                java: "java".into(),
+                libraries: vec![],
+                index: "34",
+            },
+            &row,
+            Path::new("game"),
+            Path::new("cache"),
+            Path::new("temp"),
+            None,
+            Some(&("DevPlayer2".into(), "localhost:25566".into())),
+        )
+        .unwrap();
+        let args: Vec<_> = cmd.get_args().map(|s| s.to_str().unwrap()).collect();
+        assert!(args.contains(&"--demo"));
+        assert!(args.windows(2).any(|a| a == ["--username", "DevPlayer2"]));
+        assert!(args.windows(2).any(|a| a == ["--accessToken", "0"]));
+        assert!(
+            args.windows(2)
+                .any(|a| a == ["--quickPlayMultiplayer", "localhost:25566"])
+        );
+        assert_eq!(args.contains(&"AuthenticatedLaunch"), cfg!(windows));
+        assert_eq!(args.contains(&"--wait-for-launcher"), cfg!(windows));
+    }
+
+    #[test]
+    fn development_sessions_leave_play_history_unchanged() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let id = create_instance(root);
+        record_played(root, &id, true).unwrap();
+        assert_eq!(instance(root, &id).unwrap().last_played, 0);
+        record_played(root, &id, false).unwrap();
+        assert!(instance(root, &id).unwrap().last_played > 0);
+    }
+
     #[test]
     fn report_omits_partial_credentials_and_locates_before_redaction() {
         let tmp = tempfile::tempdir().unwrap();

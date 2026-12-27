@@ -437,8 +437,36 @@ pub fn launch(
     mirror: bool,
     sink: StreamSink<Progress>,
 ) {
-    if let Err(error) = run(id, preview, account, demo, mirror, &sink) {
-        let _ = sink.add_error(error);
+    // The bridge pool can be as small as two workers. Waiting for the JVM
+    // there would starve log reads, cancellation and subsequent launches.
+    let mut state = PREPARING.lock().unwrap();
+    if state.is_some() {
+        let _ = sink.add_error("A game or installation is already active".to_owned());
+        return;
+    }
+    let cancel = std::sync::Arc::new(AtomicBool::new(false));
+    *state = Some((id.clone(), cancel.clone()));
+    let sink = std::sync::Arc::new(sink);
+    let errors = sink.clone();
+    let result = std::thread::Builder::new()
+        .name("Minecraft session".into())
+        .spawn(move || {
+            let result = run(id, preview, account, demo, mirror, &sink, &cancel);
+            let mut guard = PREPARING.lock().unwrap();
+            if guard
+                .as_ref()
+                .is_some_and(|(_, flag)| std::sync::Arc::ptr_eq(flag, &cancel))
+            {
+                *guard = None;
+            }
+            drop(guard);
+            if let Err(error) = result {
+                let _ = sink.add_error(error);
+            }
+        });
+    if let Err(error) = result {
+        *state = None;
+        let _ = errors.add_error(error.to_string());
     }
 }
 fn run(
@@ -448,18 +476,11 @@ fn run(
     demo: bool,
     mirror: bool,
     sink: &StreamSink<Progress>,
+    cancel: &AtomicBool,
 ) -> Result<(), String> {
     let root = data(preview)?;
     let _stable = storage(&root, false)?;
     let meter = Mutex::new(Meter { last: None });
-    let cancel = std::sync::Arc::new(AtomicBool::new(false));
-    {
-        let mut state = PREPARING.lock().unwrap();
-        if state.is_some() {
-            return Err("A game or installation is already active".into());
-        }
-        *state = Some((id.clone(), cancel.clone()));
-    }
     let result = runtime::run(
         &root,
         &id,
@@ -469,7 +490,7 @@ fn run(
             None => runtime::Launch::Verify,
         },
         mirror,
-        &cancel,
+        cancel,
         &|phase, verified, total, bytes, remaining| {
             let pid = if let Phase::Running(pid) = phase {
                 pid
@@ -511,13 +532,6 @@ fn run(
             }
         },
     );
-    let mut state = PREPARING.lock().unwrap();
-    if state
-        .as_ref()
-        .is_some_and(|(_, flag)| std::sync::Arc::ptr_eq(flag, &cancel))
-    {
-        *state = None;
-    }
     if cancel.load(Ordering::Acquire) {
         Ok(())
     } else {

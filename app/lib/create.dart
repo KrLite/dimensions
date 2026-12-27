@@ -9,7 +9,7 @@ class _NewInstance extends StatefulWidget {
 class _NewInstanceState extends State<_NewInstance> {
   final name = TextEditingController();
   String version = '26.4.1';
-  bool fabric = false;
+  String loader = 'Vanilla';
   bool busy = false;
   String? error;
 
@@ -29,7 +29,7 @@ class _NewInstanceState extends State<_NewInstance> {
       final row = await createInstance(
         name: name.text,
         version: version,
-        fabric: fabric,
+        loader: loader,
         preview: _preview,
       );
       if (mounted) Navigator.pop(context, row);
@@ -89,10 +89,13 @@ class _NewInstanceState extends State<_NewInstance> {
               value: version,
               onChanged: (v) => setState(() => version = v),
             ),
-            SegmentedControl<bool>(
-              segments: [(false, tr('Vanilla', '原版')), (true, 'Fabric')],
-              value: fabric,
-              onChanged: (v) => setState(() => fabric = v),
+            SegmentedControl<String>(
+              segments: [
+                ('Vanilla', tr('Vanilla', '原版')),
+                ('Fabric', 'Fabric'),
+              ],
+              value: loader,
+              onChanged: (v) => setState(() => loader = v),
             ),
             if (error != null) Text(error!),
           ],

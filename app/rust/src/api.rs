@@ -250,7 +250,8 @@ pub struct Instance {
     pub id: String,
     pub name: String,
     pub version: String,
-    pub fabric: bool,
+    pub loader: String,
+    pub loader_version: Option<String>,
     pub archived: bool,
     pub pinned: bool,
     pub memory_mb: u32,
@@ -263,7 +264,8 @@ fn instance(root: &Path, value: library::Instance) -> Instance {
         id: value.id,
         name: value.name,
         version: value.version,
-        fabric: value.fabric,
+        loader: value.loader.name().into(),
+        loader_version: value.loader.version().map(String::from),
         archived: value.archived,
         pinned: value.pinned,
         memory_mb: value.memory_mb,
@@ -334,10 +336,13 @@ fn instances_by_kind(preview: bool, development: bool) -> Result<Vec<Instance>, 
         .map(|v| instance(&root, v))
         .collect())
 }
+pub fn loader_versions(game: String, loader: String) -> Result<Vec<String>, String> {
+    dimensions_core::loader_catalog::versions(&game, &loader)
+}
 pub fn create_instance(
     name: String,
     version: String,
-    fabric: bool,
+    loader: String,
     preview: bool,
 ) -> Result<Instance, String> {
     let root = data(preview)?;
@@ -345,7 +350,11 @@ pub fn create_instance(
         &root.join("instances"),
         name,
         version,
-        fabric,
+        match loader.as_str() {
+            "Vanilla" => library::Loader::Vanilla,
+            "Fabric" => library::Loader::Fabric("0.20.1".into()),
+            _ => return Err("Unsupported loader".into()),
+        },
         preferences::load(&root)?.memory_mb,
     )
     .map(|v| instance(&root, v))
@@ -785,7 +794,7 @@ pub struct GameMod {
 fn fabric_game(preview: bool, id: &str) -> Result<(PathBuf, String), String> {
     let root = data(preview)?;
     let row = runtime::instance(&root, id)?;
-    if !row.fabric {
+    if !row.loader.supported_fabric()? {
         return Err("This instance uses Vanilla".into());
     }
     Ok((runtime::game_dir(&root, id)?, row.version))

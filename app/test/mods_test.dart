@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart'
     show ExternalLibrary;
+import 'package:dimensions/instance.dart';
 import 'package:dimensions/mods.dart';
 import 'package:dimensions/src/rust/api.dart';
 import 'package:dimensions/src/rust/frb_generated.dart';
@@ -11,6 +12,36 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 void main() {
+  Instance instance(String loader, String? loaderVersion) => Instance(
+    id: '00000000-0000-0000-0000-000000000000',
+    name: 'Test',
+    version: '26.4.1',
+    loader: loader,
+    loaderVersion: loaderVersion,
+    archived: false,
+    pinned: false,
+    memoryMb: 2048,
+    lastPlayed: 0,
+  );
+
+  test('loader labels never substitute the supported Fabric version', () {
+    expect(instance('Fabric', null).loaderLabel, 'Fabric');
+    expect(instance('Fabric', '0.20.0').loaderLabel, 'Fabric 0.20.0');
+  });
+
+  test('only Fabric 0.20.1 supports mod operations', () {
+    expect(instance('Fabric', '0.20.1').supportsMods, isTrue);
+    for (final row in [
+      instance('Vanilla', null),
+      instance('Fabric', null),
+      instance('Fabric', '0.20.0'),
+      for (final loader in ['Forge', 'NeoForge', 'Quilt'])
+        instance(loader, '0.20.1'),
+    ]) {
+      expect(row.supportsMods, isFalse, reason: row.loaderLabel);
+    }
+  });
+
   testWidgets('online search and installed filters keep distinct input state', (
     tester,
   ) async {
@@ -26,16 +57,7 @@ void main() {
         ),
       ),
     );
-    const row = Instance(
-      id: '00000000-0000-0000-0000-000000000000',
-      name: 'Test',
-      version: '26.4.1',
-      fabric: true,
-      archived: false,
-      pinned: false,
-      memoryMb: 2048,
-      lastPlayed: 0,
-    );
+    final row = instance('Fabric', '0.20.1');
     await tester.pumpWidget(
       PrismApp(
         localizationsDelegates: const [PrismStrings()],
@@ -44,7 +66,7 @@ void main() {
           isMobile: false,
           child: child!,
         ),
-        home: const Center(
+        home: Center(
           child: SizedBox(
             width: 490,
             height: 390,

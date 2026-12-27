@@ -8,6 +8,7 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import 'cover_tint.dart';
+import 'instance.dart';
 import 'panorama.dart';
 import 'src/rust/api.dart';
 import 'strings.dart';
@@ -223,7 +224,7 @@ class _HomeState extends State<Home> {
         ),
         const SizedBox(height: 7),
         Text(
-          '${current.fabric ? 'Fabric' : tr('Vanilla', '原版')}   ·   ${current.version}',
+          '${current.loaderLabel}   ·   ${current.version}',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(

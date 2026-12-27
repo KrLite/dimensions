@@ -126,15 +126,20 @@ Future<void> discardDevelopment({required String id, required bool preview}) =>
 Future<int> physicalMemoryMb() =>
     RustLib.instance.api.crateApiPhysicalMemoryMb();
 
+Future<List<String>> loaderVersions({
+  required String game,
+  required String loader,
+}) => RustLib.instance.api.crateApiLoaderVersions(game: game, loader: loader);
+
 Future<Instance> createInstance({
   required String name,
   required String version,
-  required bool fabric,
+  required String loader,
   required bool preview,
 }) => RustLib.instance.api.crateApiCreateInstance(
   name: name,
   version: version,
-  fabric: fabric,
+  loader: loader,
   preview: preview,
 );
 
@@ -569,7 +574,8 @@ class Instance {
   final String id;
   final String name;
   final String version;
-  final bool fabric;
+  final String loader;
+  final String? loaderVersion;
   final bool archived;
   final bool pinned;
   final int memoryMb;
@@ -580,7 +586,8 @@ class Instance {
     required this.id,
     required this.name,
     required this.version,
-    required this.fabric,
+    required this.loader,
+    this.loaderVersion,
     required this.archived,
     required this.pinned,
     required this.memoryMb,
@@ -593,7 +600,8 @@ class Instance {
       id.hashCode ^
       name.hashCode ^
       version.hashCode ^
-      fabric.hashCode ^
+      loader.hashCode ^
+      loaderVersion.hashCode ^
       archived.hashCode ^
       pinned.hashCode ^
       memoryMb.hashCode ^
@@ -608,7 +616,8 @@ class Instance {
           id == other.id &&
           name == other.name &&
           version == other.version &&
-          fabric == other.fabric &&
+          loader == other.loader &&
+          loaderVersion == other.loaderVersion &&
           archived == other.archived &&
           pinned == other.pinned &&
           memoryMb == other.memoryMb &&

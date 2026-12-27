@@ -1,9 +1,6 @@
 part of 'main.dart';
 
-const _fabricLoader = '0.20.1';
-
-String _description(Instance row) =>
-    '${row.version} · ${row.fabric ? 'Fabric $_fabricLoader' : tr('Vanilla', '原版')}';
+String _description(Instance row) => '${row.version} · ${row.loaderLabel}';
 
 typedef _Guard = Future<void> Function(Future<void> Function());
 
@@ -431,7 +428,7 @@ class _LibraryState extends State<_Library> {
         SegmentedControl<_Tab>(
           segments: [
             (_Tab.settings, tr('Settings', '设置')),
-            if (row.fabric) (_Tab.mods, tr('Mods', '模组')),
+            if (row.supportsMods) (_Tab.mods, tr('Mods', '模组')),
             (_Tab.packs, tr('Packs', '资源')),
             (_Tab.worlds, tr('Worlds', '存档')),
             (_Tab.logs, tr('Logs', '日志')),
@@ -459,7 +456,7 @@ class _LibraryState extends State<_Library> {
                 verify: () => widget.onPlay(row, verify: true),
                 refresh: widget.onChange,
               ),
-              if (row.fabric)
+              if (row.supportsMods)
                 ModsPanel(
                   key: ValueKey(('mods', row.id, widget.modRevision)),
                   instance: row,

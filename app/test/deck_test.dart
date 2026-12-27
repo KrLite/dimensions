@@ -15,7 +15,8 @@ void main() {
           id: name,
           name: name,
           version: '26.3',
-          fabric: false,
+          loader: name == 'South' ? 'NeoForge' : 'Vanilla',
+          loaderVersion: name == 'South' ? '26.3.7' : null,
           archived: false,
           pinned: false,
           memoryMb: 2048,
@@ -51,6 +52,7 @@ void main() {
       await gesture.moveTo(to);
       await tester.pumpAndSettle();
       expect(find.text('South'), findsNWidgets(2));
+      expect(find.textContaining('NeoForge 26.3.7'), findsOneWidget);
       expect(selected, isEmpty);
       if (cancel) {
         await gesture.cancel();
@@ -61,6 +63,7 @@ void main() {
       if (cancel) {
         expect(selected, isEmpty);
         expect(find.text('North'), findsNWidgets(2));
+        expect(find.textContaining(tr('Vanilla', '原版')), findsOneWidget);
       }
     }
     expect(selected, [rows.last]);

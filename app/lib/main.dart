@@ -13,6 +13,7 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import 'home.dart';
+import 'instance.dart';
 import 'mods.dart';
 import 'pack.dart' as modpack;
 import 'src/rust/api.dart';
@@ -397,7 +398,8 @@ bool _testSessionTabs() {
     id: id,
     name: 'Test',
     version: '26.4.1',
-    fabric: false,
+    loader: 'Vanilla',
+    loaderVersion: null,
     archived: false,
     pinned: false,
     memoryMb: 2048,

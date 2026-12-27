@@ -451,7 +451,18 @@ pub enum Launch<'a> {
     Verify,
     Demo,
     Profile(&'a str),
+    Local(&'a str),
     Offline(&'a str),
+}
+
+impl<'a> Launch<'a> {
+    pub fn account(id: &'a str) -> Self {
+        if accounts::is_local(id) {
+            Self::Local(id)
+        } else {
+            Self::Profile(id)
+        }
+    }
 }
 
 fn validate_launch(mode: &Launch<'_>, development: bool) -> Result<(), String> {
@@ -464,16 +475,15 @@ fn validate_launch(mode: &Launch<'_>, development: bool) -> Result<(), String> {
 // An ordinary world needs the owner's original UUID. Only isolated local
 // clients use the persistent identity of their temporary instance instead.
 fn local_player(
-    verified: accounts::Profile,
-    row: &Instance,
+    selected: accounts::Profile,
     development: Option<&(String, String)>,
 ) -> accounts::Profile {
     match development {
         Some((name, _)) => accounts::Profile {
             name: name.clone(),
-            id: row.id.replace('-', ""),
+            id: accounts::local_uuid(name),
         },
-        None => verified,
+        None => selected,
     }
 }
 
@@ -534,12 +544,8 @@ pub fn run(
     let identity = match mode {
         Launch::Verify => return Ok(()),
         Launch::Demo => None,
-        Launch::Offline(account) => {
-            let profile = local_player(
-                accounts::offline(root, account)?,
-                &row,
-                development.as_ref(),
-            );
+        Launch::Local(account) | Launch::Offline(account) => {
+            let profile = local_player(accounts::offline(root, account)?, development.as_ref());
             // The Java wrapper requires a nonempty argument. Never pass a
             // Microsoft credential to a client running in offline mode.
             Some((profile, "0".to_owned()))
@@ -872,13 +878,13 @@ mod tests {
         let mut ids = std::collections::HashSet::new();
         for slot in 1..=2 {
             let row = instance(root.path(), &create_instance(root.path())).unwrap();
-            let normal = local_player(owner.clone(), &row, None);
+            let normal = local_player(owner.clone(), None);
             assert_eq!((&normal.name, &normal.id), (&owner.name, &owner.id));
             let dev = (format!("Dev{slot}"), "localhost:25565".to_string());
-            let player = local_player(owner.clone(), &row, Some(&dev));
+            let player = local_player(owner.clone(), Some(&dev));
             assert_ne!(player.id, owner.id);
             assert!(ids.insert(player.id.clone()));
-            assert_eq!(player.id, local_player(owner.clone(), &row, Some(&dev)).id);
+            assert_eq!(player.id, local_player(owner.clone(), Some(&dev)).id);
             let cmd = command(
                 Installation {
                     java: "java".into(),

@@ -16,6 +16,53 @@ pub struct Profile {
     pub name: String,
 }
 
+const LOCAL: &str = "local:";
+
+pub fn is_local(id: &str) -> bool {
+    id.starts_with(LOCAL)
+}
+
+// Match Java's UUID.nameUUIDFromBytes("OfflinePlayer:" + name) for world data.
+// The prefix belongs only to the account index, never to Minecraft or Keychain.
+pub(crate) fn local_uuid(name: &str) -> String {
+    use md5::{Digest, Md5};
+    let hash = Md5::new()
+        .chain_update(b"OfflinePlayer:")
+        .chain_update(name.as_bytes())
+        .finalize();
+    uuid::Builder::from_md5_bytes(hash.into())
+        .into_uuid()
+        .simple()
+        .to_string()
+}
+
+fn local_id(name: &str) -> Result<String, String> {
+    if !(3..=16).contains(&name.len())
+        || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+    {
+        return Err("Use 3–16 letters, numbers or underscores".into());
+    }
+    Ok(format!("{LOCAL}{}", local_uuid(name)))
+}
+
+pub fn create_local(root: &Path, name: String) -> Result<Accounts, String> {
+    exclusive(|| {
+        let id = local_id(&name)?;
+        let mut accounts = list(root)?;
+        if accounts
+            .profiles
+            .iter()
+            .any(|p| is_local(&p.id) && p.name.eq_ignore_ascii_case(&name))
+        {
+            return Err("Offline account already exists".into());
+        }
+        accounts.selected = Some(id.clone());
+        accounts.profiles.push(Profile { id, name });
+        accounts.save(root)?;
+        Ok(accounts)
+    })
+}
+
 #[derive(Default, Serialize, Deserialize)]
 pub struct Accounts {
     pub profiles: Vec<Profile>,
@@ -105,7 +152,7 @@ impl Accounts {
         self.profiles
             .iter()
             .position(|p| p.id == id)
-            .ok_or_else(|| "Sign in with Microsoft first".into())
+            .ok_or_else(|| "Select an account first".into())
     }
 
     fn selected_index(&self, id: &str) -> Result<usize, String> {
@@ -122,9 +169,11 @@ pub fn select(root: &Path, id: &str, remove: bool) -> Result<Accounts, String> {
         let mut accounts = list(root)?;
         accounts.require(id)?;
         if remove {
-            match entry(root, id)?.delete_credential() {
-                Ok(()) | Err(keyring::Error::NoEntry) => (),
-                Err(_) => return Err("Could not remove the saved sign-in".into()),
+            if !is_local(id) {
+                match entry(root, id)?.delete_credential() {
+                    Ok(()) | Err(keyring::Error::NoEntry) => (),
+                    Err(_) => return Err("Could not remove the saved sign-in".into()),
+                }
             }
             accounts.profiles.retain(|p| p.id != id);
             if accounts.selected.as_deref() == Some(id) {
@@ -184,7 +233,17 @@ pub(crate) fn offline(root: &Path, id: &str) -> Result<Profile, String> {
     exclusive(|| {
         let accounts = list(root)?;
         let index = accounts.selected_index(id)?;
-        offline_profile(&accounts.profiles[index], &entry(root, id)?)
+        let profile = &accounts.profiles[index];
+        if let Some(uuid) = id.strip_prefix(LOCAL) {
+            if local_id(&profile.name)? != id {
+                return Err("Invalid offline identity".into());
+            }
+            return Ok(Profile {
+                id: uuid.into(),
+                name: profile.name.clone(),
+            });
+        }
+        offline_profile(profile, &entry(root, id)?)
     })
 }
 
@@ -231,6 +290,9 @@ pub(crate) fn authorize(root: &Path, id: &str) -> Result<Identity, String> {
     exclusive(|| {
         let mut accounts = list(root)?;
         let index = accounts.selected_index(id)?;
+        if is_local(id) {
+            return Err("Select a Microsoft account".into());
+        }
         let credential = entry(root, id)?;
         let identity = authorize_with(&credential, id, microsoft::refresh, microsoft::verify)?;
         let profile = &mut accounts.profiles[index];
@@ -248,6 +310,7 @@ mod tests {
 
     const ID: &str = "0123456789abcdef0123456789abcdef";
     const OTHER: &str = "fedcba9876543210fedcba9876543210";
+    static ACCOUNT_OPERATIONS: Mutex<()> = Mutex::new(());
 
     fn credential() -> keyring::Entry {
         keyring::Entry::new_with_credential(Box::new(keyring::mock::MockCredential::default()))
@@ -426,7 +489,52 @@ mod tests {
     }
 
     #[test]
+    fn independent_local_profiles_never_need_a_grant() {
+        let _serial = ACCOUNT_OPERATIONS.lock().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for bad in [
+            "",
+            "ab",
+            "12345678901234567",
+            "Dev User",
+            "玩家一",
+            "--demo",
+        ] {
+            assert!(create_local(root, bad.into()).is_err());
+        }
+        let steve = create_local(root, "Steve".into())
+            .unwrap()
+            .selected
+            .unwrap();
+        assert_eq!(
+            offline(root, &steve).unwrap().id,
+            "5627dd98e6be3c21b8a8e92344183641"
+        );
+        assert!(authorize(root, &steve).is_err());
+        assert!(create_local(root, "steve".into()).is_err());
+        let other = create_local(root, "Dev_2".into())
+            .unwrap()
+            .selected
+            .unwrap();
+        assert!(offline(root, &steve).is_err());
+        assert_eq!(offline(root, &other).unwrap().name, "Dev_2");
+        select(root, &steve, false).unwrap();
+        assert_eq!(
+            list(root).unwrap().selected.as_deref(),
+            Some(steve.as_str())
+        );
+        assert!(select(root, &steve, true).unwrap().selected.is_none());
+        assert!(offline(root, &steve).is_err());
+        assert_eq!(
+            create_local(root, "Steve".into()).unwrap().selected,
+            Some(steve)
+        );
+    }
+
+    #[test]
     fn account_selection_is_explicit_and_persistent() {
+        let _serial = ACCOUNT_OPERATIONS.lock().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let mut accounts = list(root).unwrap();

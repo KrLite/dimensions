@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart'
     show AnyhowException;
+import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import 'home.dart';
@@ -147,8 +148,23 @@ class _SessionTabs {
   final sessions = <String, _Session>{};
   _Page launcher = _Page.home;
   _Session? focused;
+  String? _clientId;
   _Destination get page => focused ?? launcher;
   bool get preparing => sessions.values.any((s) => s.preparing);
+  Iterable<_Session> get clients => sessions.values.where((s) => s.development);
+
+  Iterable<_Session> get topSessions sync* {
+    var grouped = false;
+    for (final session in sessions.values) {
+      if (!session.development) {
+        yield session;
+      } else if (!grouped) {
+        // Keep the tab at the first client's position, even when cycling.
+        grouped = true;
+        yield sessions[_clientId] ?? session;
+      }
+    }
+  }
 
   bool isCurrent(_Session session) => sessions[session.row.id] == session;
   bool ownsGame(_Session session, int pid) =>
@@ -175,6 +191,7 @@ class _SessionTabs {
         focused = null;
       case _Session():
         if (!isCurrent(next)) return false;
+        if (next.development) _clientId = next.row.id;
         focused = next;
     }
     return true;
@@ -275,7 +292,7 @@ class _SessionTabs {
   }) {
     final existing = sessions[row.id];
     if (existing != null && (!verify || existing.failure == null)) {
-      focused = existing;
+      select(existing);
       return null;
     }
     if (!verify && !demo && account == null) {
@@ -304,7 +321,7 @@ class _SessionTabs {
 
   bool restart(_Session session) {
     if (!canRestart(session)) return false;
-    if (session.failure != null) focused = session;
+    if (session.failure != null) select(session);
     session.failure = null;
     session.paused = false;
     session.progress = null;
@@ -317,7 +334,10 @@ class _SessionTabs {
   void close(_Session session) {
     if (!isCurrent(session)) return;
     sessions.remove(session.row.id);
-    if (focused == session) focused = null;
+    if (_clientId == session.row.id) _clientId = null;
+    if (focused == session) {
+      focused = session.development ? clients.firstOrNull : null;
+    }
     if (session.development) discard(session.row.id);
   }
 
@@ -463,6 +483,9 @@ bool _testSessionTabs() {
   final four = reopened.sessions['four']!;
   assert(one.preparing && one.demo && one.account == null && !one.verify);
   assert(two.queued && !two.preparing && two.removable && !two.canPause);
+  final second = reopened.sessions['b']!;
+  assert(listEquals(reopened.topSessions.toList(), [first, second, one]));
+  assert(listEquals(reopened.clients.toList(), [one, two, three, four]));
   reopened.close(three);
   reopened.progress(one, event(Stage.starting));
   assert(started.single == 'one' && discarded.single == 'three');
@@ -475,6 +498,10 @@ bool _testSessionTabs() {
     reopened.isCurrent(two) && four.preparing && discarded.single == 'three',
   );
   assert(reopened.restart(two) && !reopened.restart(two));
+  assert(reopened.page == two && reopened.topSessions.last == two);
+  reopened.select(_Page.library);
+  assert(reopened.topSessions.last == two);
+  reopened.select(reopened.topSessions.last);
   final retry = reopened.sessions['two']!;
   assert(retry.queued && retry.development && identical(retry.row, clients[1]));
   assert(
@@ -488,12 +515,23 @@ bool _testSessionTabs() {
   reopened.progress(four, running(54));
   assert(listEquals(started, ['one', 'two', 'four', 'two']));
   reopened.progress(retry, running(52));
+  assert(reopened.page == two && reopened.nextRunning(reverse: false) == four);
+  assert(reopened.nextRunning(reverse: true) == second);
+  reopened.select(four);
+  assert(reopened.nextRunning(reverse: false) == first);
+  assert(reopened.nextRunning(reverse: true) == two);
+  reopened.select(two);
   reopened.finish(retry, 'crash');
   assert(retry.removable && !retry.running && !discarded.contains('two'));
   reopened.close(retry);
   reopened.close(two);
   assert(listEquals(discarded, ['three', 'one', 'two']));
   assert(reopened.ownsGame(four, 54) && reopened.ownsGame(first, 41));
+  assert(reopened.page == four && reopened.topSessions.last == four);
+  assert(!reopened.select(two) && !reopened.ownsGame(two, 52));
+  reopened.finish(four, null);
+  assert(reopened.page == _Page.library && reopened.clients.isEmpty);
+  assert(listEquals(reopened.topSessions.toList(), [first, second]));
 
   final pair = newTabs();
   final normal = pair.open(row('normal'), player, false)!;
@@ -509,6 +547,7 @@ bool _testSessionTabs() {
   right.stopping = _Stop.cancel;
   pair.finish(right, null);
   assert(left.preparing && discarded.last == 'right' && normal.running);
+  assert(pair.page == normal && pair.topSessions.last == left);
 
   discarded.clear();
   final detached = newTabs();
@@ -521,8 +560,12 @@ bool _testSessionTabs() {
     started: 678,
     demo: true,
   );
+  detached.select(client);
   detached.disconnected(client, [replacementGame]);
   assert(detached.ownsGame(detached.sessions['b']!, 43));
+  assert(
+    detached.topSessions.single == detached.page && !detached.select(client),
+  );
   detached.disconnected(detached.sessions['b']!, []);
   assert(detached.sessions.isEmpty && discarded.single == 'b');
   return true;
@@ -669,16 +712,19 @@ class _WorkspaceState extends State<Workspace> {
     }
   }
 
-  void go(_Destination next) {
+  void go(_Destination next, {bool showClient = false}) {
     if (!mounted || !tabs.select(next)) return;
     setState(() => error = note = null);
     revealTab();
-    if (next case _Session(gamePid: final pid?)) windowAction(next, pid);
+    if (next case _Session(gamePid: final pid?)
+        when !next.development || showClient) {
+      windowAction(next, pid);
+    }
   }
 
   void cycleGame({required bool reverse}) {
     final next = tabs.nextRunning(reverse: reverse);
-    if (next != null) go(next);
+    if (next != null) go(next, showClient: true);
   }
 
   void revealTab() {
@@ -686,13 +732,14 @@ class _WorkspaceState extends State<Workspace> {
       if (!mounted || !tabScroll.hasClients) return;
       final position = tabScroll.position;
       if (position.maxScrollExtent == 0) return;
-      final index = tabs.focused == null
-          ? tabs.launcher.index
-          : _Page.values.length +
-                tabs.sessions.values.takeWhile((s) => s != tabs.focused).length;
+      var index = tabs.launcher.index;
+      var count = _Page.values.length;
+      for (final session in tabs.topSessions) {
+        if (session == tabs.focused) index = count;
+        count++;
+      }
       final width =
-          (position.viewportDimension + position.maxScrollExtent) /
-          (_Page.values.length + tabs.sessions.length);
+          (position.viewportDimension + position.maxScrollExtent) / count;
       final left = index * width;
       final right = left + width - position.viewportDimension;
       if (left < position.pixels) {
@@ -747,7 +794,7 @@ class _WorkspaceState extends State<Workspace> {
       );
       if (!mounted) return;
       tabs.enqueue(clients, mirror);
-      if (tabs.page == _Page.library) go(_Page.downloads);
+      if (tabs.page == _Page.library) go(tabs.sessions[clients.first.id]!);
     } finally {
       if (mounted) setState(() => creatingDevelopment = false);
     }
@@ -891,16 +938,7 @@ class _WorkspaceState extends State<Workspace> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     spacing: 4,
                     children: [
-                      Text(
-                        session.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Color(0xffffffff),
-                          fontSize: 24,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
+                      sessionTitle(session),
                       Semantics(
                         liveRegion: true,
                         child: Text(
@@ -1110,6 +1148,19 @@ class _WorkspaceState extends State<Workspace> {
         recent.firstOrNull ??
         active.firstOrNull;
     final page = tabs.page;
+    final segments = <(_Destination, String)>[
+      (_Page.home, tr('Home', '主页')),
+      (_Page.library, tr('Library', '实例库')),
+      (_Page.downloads, tr('Downloads', '下载')),
+      (_Page.settings, tr('Settings', '设置')),
+      for (final s in tabs.topSessions)
+        (
+          s,
+          s.development
+              ? '${tr('Developer', '开发会话')} · ${tabs.clients.length}'
+              : '${s.indicator} · ${s.title}',
+        ),
+    ];
     final session = tabs.sessions[current?.id];
     final preparing = tabs.preparing || creatingDevelopment;
     final immersive = page == _Page.home && current != null;
@@ -1201,18 +1252,11 @@ class _WorkspaceState extends State<Workspace> {
                   child: SizedBox(
                     width: tabs.sessions.isEmpty
                         ? 420
-                        : 136.0 * (_Page.values.length + tabs.sessions.length),
+                        : 136.0 * segments.length,
                     child: SegmentedControl<_Destination>(
                       value: page,
                       onChanged: go,
-                      segments: [
-                        (_Page.home, tr('Home', '主页')),
-                        (_Page.library, tr('Library', '实例库')),
-                        (_Page.downloads, tr('Downloads', '下载')),
-                        (_Page.settings, tr('Settings', '设置')),
-                        for (final s in tabs.sessions.values)
-                          (s, '${s.indicator} · ${s.title}'),
-                      ],
+                      segments: segments,
                     ),
                   ),
                 ),

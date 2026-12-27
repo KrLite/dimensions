@@ -23,6 +23,55 @@ String _transferSummary(_Session session) {
 }
 
 extension _SessionControls on _WorkspaceState {
+  Widget sessionTitle(_Session session) {
+    final title = Text(
+      session.title,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(
+        color: Color(0xffffffff),
+        fontSize: 24,
+        fontWeight: FontWeight.bold,
+      ),
+    );
+    if (!session.development || tabs.clients.length == 1) return title;
+    return PopupAnchor(
+      bare: true,
+      placement: PopupPlacement.overAnchorStart,
+      targetBuilder: (open) => Semantics(
+        hint: tr('Switch client', '切换客户端'),
+        child: PressSurface(
+          fill: const Color(0x00000000),
+          shape: AppShape.all(8),
+          onPressed: open,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 6,
+            children: [
+              Flexible(child: title),
+              const GlyphIcon(
+                Glyphs.chevronDown,
+                color: Color(0xffffffff),
+                size: 20,
+              ),
+            ],
+          ),
+        ),
+      ),
+      popupBuilder: (_) => PopupMenu(
+        items: [
+          for (final client in tabs.clients)
+            PopupMenuItem(
+              label: client.title,
+              subtitle: client.indicator,
+              checked: client == session,
+              onPressed: () => go(client),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget gameControls(_Session session) {
     final pid = session.gamePid;
     return Wrap(

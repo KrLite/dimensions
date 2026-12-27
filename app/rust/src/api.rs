@@ -420,12 +420,14 @@ pub struct Profile {
     pub id: String,
     pub name: String,
     pub selected: bool,
+    pub local: bool,
 }
 fn profiles(list: accounts::Accounts) -> Vec<Profile> {
     list.profiles
         .into_iter()
         .map(|p| Profile {
             selected: list.selected.as_ref() == Some(&p.id),
+            local: accounts::is_local(&p.id),
             name: p.name,
             id: p.id,
         })
@@ -433,6 +435,9 @@ fn profiles(list: accounts::Accounts) -> Vec<Profile> {
 }
 pub fn accounts_list(preview: bool) -> Result<Vec<Profile>, String> {
     accounts::list(&data(preview)?).map(profiles)
+}
+pub fn create_offline_account(preview: bool, name: String) -> Result<Vec<Profile>, String> {
+    accounts::create_local(&data(preview)?, name).map(profiles)
 }
 pub fn sign_in(preview: bool) -> Result<Vec<Profile>, String> {
     accounts::sign_in(&data(preview)?).map(profiles)
@@ -483,6 +488,7 @@ pub fn launch(
     preview: bool,
     account: Option<String>,
     demo: bool,
+    offline: bool,
     mirror: bool,
     sink: StreamSink<Progress>,
 ) {
@@ -500,7 +506,8 @@ pub fn launch(
     let result = std::thread::Builder::new()
         .name("Minecraft session".into())
         .spawn(move || {
-            let result = run(id, preview, account, demo, mirror, &sink, &cancel);
+            let result = launch_mode(account.as_deref(), demo, offline)
+                .and_then(|mode| run(id, preview, mode, mirror, &sink, &cancel));
             let mut guard = PREPARING.lock().unwrap();
             if guard
                 .as_ref()
@@ -518,11 +525,36 @@ pub fn launch(
         let _ = errors.add_error(error.to_string());
     }
 }
+fn launch_mode(
+    account: Option<&str>,
+    demo: bool,
+    offline: bool,
+) -> Result<runtime::Launch<'_>, String> {
+    use runtime::Launch;
+    match (account, demo, offline) {
+        (Some(id), false, true) => Ok(Launch::Offline(id)),
+        (Some(id), false, false) => Ok(Launch::account(id)),
+        (None, true, false) => Ok(Launch::Demo),
+        (None, false, false) => Ok(Launch::Verify),
+        _ => Err("Invalid launch mode or missing account".into()),
+    }
+}
+
+#[test]
+fn offline_never_falls_back_to_another_mode() {
+    assert!(matches!(
+        launch_mode(Some("owner"), false, true),
+        Ok(runtime::Launch::Offline("owner"))
+    ));
+    assert!(launch_mode(None, false, true).is_err());
+    assert!(launch_mode(Some("owner"), true, true).is_err());
+    assert!(launch_mode(None, true, true).is_err());
+}
+
 fn run(
     id: String,
     preview: bool,
-    account: Option<String>,
-    demo: bool,
+    mode: runtime::Launch<'_>,
     mirror: bool,
     sink: &StreamSink<Progress>,
     cancel: &AtomicBool,
@@ -533,11 +565,7 @@ fn run(
     let result = runtime::run(
         &root,
         &id,
-        match account.as_deref() {
-            Some(id) => runtime::Launch::Profile(id),
-            None if demo => runtime::Launch::Demo,
-            None => runtime::Launch::Verify,
-        },
+        mode,
         mirror,
         cancel,
         &|phase, verified, total, bytes, remaining| {

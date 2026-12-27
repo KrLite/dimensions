@@ -95,7 +95,7 @@ bool _testCompareLogs() {
     id,
     null,
     false,
-    true,
+    _LaunchMode.demo,
     development: true,
   );
   const running = Progress(

@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `data`, `fabric_game`, `game`, `instance`, `instances_by_kind`, `profiles`, `run`, `sample`, `storage`
+// These functions are ignored because they are not marked as `pub`: `data`, `game`, `instance`, `instances_by_kind`, `launch_mode`, `mod_game`, `profiles`, `run`, `sample`, `storage`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Meter`
 
 Future<List<RecentProject>> recentProjects({required bool preview}) =>
@@ -179,6 +179,14 @@ Future<void> setCover({
 Future<List<Profile>> accountsList({required bool preview}) =>
     RustLib.instance.api.crateApiAccountsList(preview: preview);
 
+Future<List<Profile>> createOfflineAccount({
+  required bool preview,
+  required String name,
+}) => RustLib.instance.api.crateApiCreateOfflineAccount(
+  preview: preview,
+  name: name,
+);
+
 Future<List<Profile>> signIn({required bool preview}) =>
     RustLib.instance.api.crateApiSignIn(preview: preview);
 
@@ -207,12 +215,14 @@ Stream<Progress> launch({
   required bool preview,
   String? account,
   required bool demo,
+  required bool offline,
   required bool mirror,
 }) => RustLib.instance.api.crateApiLaunch(
   id: id,
   preview: preview,
   account: account,
   demo: demo,
+  offline: offline,
   mirror: mirror,
 );
 
@@ -823,11 +833,18 @@ class Profile {
   final String id;
   final String name;
   final bool selected;
+  final bool local;
 
-  const Profile({required this.id, required this.name, required this.selected});
+  const Profile({
+    required this.id,
+    required this.name,
+    required this.selected,
+    required this.local,
+  });
 
   @override
-  int get hashCode => id.hashCode ^ name.hashCode ^ selected.hashCode;
+  int get hashCode =>
+      id.hashCode ^ name.hashCode ^ selected.hashCode ^ local.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -836,7 +853,8 @@ class Profile {
           runtimeType == other.runtimeType &&
           id == other.id &&
           name == other.name &&
-          selected == other.selected;
+          selected == other.selected &&
+          local == other.local;
 }
 
 class Progress {

@@ -11,6 +11,7 @@ class _Library extends StatefulWidget {
     required this.modRevision,
     required this.onRepaired,
     required this.current,
+    required this.signedIn,
     required this.locked,
     required this.onSelect,
     required this.onHome,
@@ -24,11 +25,11 @@ class _Library extends StatefulWidget {
   final int modRevision;
   final ValueChanged<String> onRepaired;
   final Instance? current;
-  final bool locked;
+  final bool signedIn, locked;
   final ValueChanged<Instance> onSelect, onHome;
   final ValueChanged<Instance> onDevelop;
   final Future<void> Function([String?]) onChange;
-  final void Function(Instance, {bool verify, bool demo}) onPlay;
+  final void Function(Instance, {_LaunchMode mode}) onPlay;
   final void Function({bool pack}) onAdd;
   final _Guard guard;
   @override
@@ -358,16 +359,19 @@ class _LibraryState extends State<_Library> {
   }
 
   Widget detail(Instance row, bool compact, {bool narrow = false}) {
+    final mode = widget.signedIn ? _LaunchMode.offline : _LaunchMode.demo;
     final actions = [
       TextButton(
-        key: ValueKey(('demo', widget.locked)),
-        onPressed: widget.locked ? null : () => widget.onPlay(row, demo: true),
-        child: Text(tr('Play Demo', '试玩')),
+        key: ValueKey((mode, widget.locked)),
+        onPressed: widget.locked ? null : () => widget.onPlay(row, mode: mode),
+        child: Text(
+          widget.signedIn ? tr('Play Offline', '离线启动') : tr('Play Demo', '试玩'),
+        ),
       ),
       FilledButton(
         key: ValueKey(widget.locked),
         onPressed: widget.locked ? null : () => widget.onPlay(row),
-        child: Text(tr('Play', '启动游戏')),
+        child: Text(widget.signedIn ? tr('Play', '启动游戏') : tr('Sign in', '登录')),
       ),
     ];
     return Column(
@@ -453,7 +457,7 @@ class _LibraryState extends State<_Library> {
                 onCopySettings: () => duplicate(row, entire: false),
                 onDuplicate: () => duplicate(row, entire: true),
                 onArchive: () => setArchived([row.id], true),
-                verify: () => widget.onPlay(row, verify: true),
+                verify: () => widget.onPlay(row, mode: _LaunchMode.verify),
                 refresh: widget.onChange,
               ),
               if (row.supportsMods)

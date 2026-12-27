@@ -85,18 +85,30 @@ enum _Page implements _Destination {
 
 enum _Stop { pause, cancel }
 
+enum _LaunchMode { online, offline, demo, verify }
+
 class _Session implements _Destination {
   _Session(
     this.row,
     this.title,
     this.account,
     this.mirror,
-    this.demo, {
+    this.mode, {
     this.development = false,
   });
-  final bool demo, development;
+  // Recovered ordinary games don't report whether they launched offline.
+  final _LaunchMode? mode;
+  final bool development;
   RunningGame? recovered;
-  bool get verify => recovered == null && !demo && account == null;
+  bool get verify => mode == _LaunchMode.verify;
+  bool get demo => mode == _LaunchMode.demo;
+  bool get offline => mode == _LaunchMode.offline;
+  String? get modeLabel => switch (mode) {
+    _LaunchMode.offline => tr('Offline', '离线'),
+    _LaunchMode.online when account?.local == true => tr('Offline', '离线'),
+    _LaunchMode.demo => tr('Demo', '试玩'),
+    _ => null,
+  };
 
   final Instance row;
   final String title;
@@ -256,7 +268,11 @@ class _SessionTabs {
             previous?.title ?? titleFor(row),
             null,
             false,
-            game.demo,
+            game.demo
+                ? _LaunchMode.demo
+                : development
+                ? _LaunchMode.offline
+                : null,
             development: development,
           )
           ..queued = false
@@ -283,14 +299,15 @@ class _SessionTabs {
     }
   }
 
-  void enqueue(List<Instance> clients, bool mirror) {
+  void enqueue(List<Instance> clients, Profile? account, bool mirror) {
+    final mode = account == null ? _LaunchMode.demo : _LaunchMode.offline;
     for (final row in clients) {
       sessions[row.id] = _Session(
         row,
         titleFor(row),
-        null,
+        account,
         mirror,
-        true,
+        mode,
         development: true,
       );
     }
@@ -317,15 +334,17 @@ class _SessionTabs {
     Instance row,
     Profile? account,
     bool mirror, {
-    bool verify = false,
-    bool demo = false,
+    _LaunchMode mode = _LaunchMode.online,
   }) {
     final existing = sessions[row.id];
-    if (existing != null && (!verify || existing.failure == null)) {
+    if (existing != null &&
+        (mode != _LaunchMode.verify || existing.failure == null)) {
       select(existing);
       return null;
     }
-    if (!verify && !demo && account == null) {
+    final needsAccount =
+        mode == _LaunchMode.online || mode == _LaunchMode.offline;
+    if (needsAccount && account == null) {
       select(_Page.settings);
       return null;
     }
@@ -334,9 +353,9 @@ class _SessionTabs {
     final session = _Session(
       row,
       title,
-      verify || demo ? null : account,
+      needsAccount ? account : null,
       mirror,
-      demo,
+      mode,
     );
     sessions[row.id] = session;
     focused = session;
@@ -405,7 +424,12 @@ bool _testSessionTabs() {
     memoryMb: 2048,
     lastPlayed: 0,
   );
-  const player = Profile(id: 'player', name: 'Player', selected: true);
+  const player = Profile(
+    id: 'player',
+    name: 'Player',
+    selected: true,
+    local: false,
+  );
   final started = <String>[];
   final discarded = <String>[];
   _SessionTabs newTabs() => _SessionTabs(
@@ -423,13 +447,14 @@ bool _testSessionTabs() {
   );
   Progress running(int pid) => event(Stage.running, pid);
   final game = tabs.open(row('a'), player, false)!;
+  assert(game.account == player && !game.demo && !game.offline && !game.verify);
   assert(tabs.open(row('b'), player, false) == null);
   assert(tabs.nextRunning(reverse: false) == null);
   game.progress = running(0);
   assert(tabs.nextRunning(reverse: true) == null && !tabs.ownsGame(game, 0));
   game.progress = running(1);
   assert(tabs.nextRunning(reverse: true) == game && tabs.ownsGame(game, 1));
-  final install = tabs.open(row('b'), player, true, verify: true)!;
+  final install = tabs.open(row('b'), player, true, mode: _LaunchMode.verify)!;
   assert(install.title != game.title);
   assert(tabs.open(row('a'), player, true) == null && tabs.focused == game);
   install.stopping = _Stop.pause;
@@ -487,11 +512,57 @@ bool _testSessionTabs() {
   tabs.finish(replacement, null);
   final failed = tabs.open(row('a'), player, false)!;
   tabs.finish(failed, 'crash');
-  final repair = tabs.open(row('a'), player, false, verify: true)!;
+  final repair = tabs.open(row('a'), player, false, mode: _LaunchMode.verify)!;
+  assert(repair.verify && !repair.demo && !repair.offline);
   assert(repair.account == null && repair.preparing && tabs.focused == repair);
   tabs.finish(repair, null);
-  final trial = tabs.open(row('b'), player, false, demo: true)!;
-  assert(!trial.verify && trial.demo && trial.account == null);
+  final trial = tabs.open(row('b'), player, false, mode: _LaunchMode.demo)!;
+  assert(
+    !trial.verify && trial.demo && trial.account == null && !trial.offline,
+  );
+  tabs.finish(trial, null);
+  assert(tabs.open(row('b'), null, false, mode: _LaunchMode.offline) == null);
+  assert(tabs.page == _Page.settings && tabs.sessions.isEmpty);
+  final offline = tabs.open(row('b'), player, true, mode: _LaunchMode.offline)!;
+  assert(offline.offline && !offline.demo && !offline.verify);
+  assert(offline.modeLabel == tr('Offline', '离线') && offline.account == player);
+  tabs.finish(offline, 'failed');
+  const alternate = Profile(
+    id: 'other',
+    name: 'Other',
+    selected: true,
+    local: true,
+  );
+  assert(tabs.open(row('b'), alternate, false) == null);
+  assert(tabs.restart(offline) && offline.account == player && offline.offline);
+  assert(offline.mirror && offline.preparing);
+  tabs.finish(offline, null);
+  const accounts = [player, alternate];
+  assert(_offlineNameError('pLaYeR', accounts) == null);
+  assert(_offlineNameError('oThEr', accounts) != null);
+  assert(_offlineNameError('A_0', accounts) == null);
+  assert(_offlineNameError('0123456789abcdef', accounts) == null);
+  for (final invalid in [
+    '',
+    'ab',
+    '0123456789abcdefg',
+    'A B',
+    'abc ',
+    'a-b',
+    '玩家1',
+  ]) {
+    assert(_offlineNameError(invalid, accounts) != null);
+  }
+  final personal = newTabs().open(row('local'), alternate, false)!;
+  assert(personal.account == alternate && personal.mode == _LaunchMode.online);
+  assert(!personal.offline && personal.modeLabel == tr('Offline', '离线'));
+  final strict = newTabs().open(
+    row('local'),
+    alternate,
+    false,
+    mode: _LaunchMode.offline,
+  )!;
+  assert(strict.offline && strict.modeLabel == personal.modeLabel);
   final reopened = newTabs();
   const games = [
     RunningGame(id: 'a', pid: 41, started: 123, demo: false),
@@ -503,7 +574,8 @@ bool _testSessionTabs() {
   assert(
     reopened.sessions.length == 2 &&
         reopened.ownsGame(first, 41) &&
-        !first.verify,
+        !first.verify &&
+        first.modeLabel == null,
   );
   assert(
     reopened.sessions['b']!.demo &&
@@ -517,7 +589,7 @@ bool _testSessionTabs() {
 
   started.clear();
   final clients = [row('one'), row('two'), row('three'), row('four')];
-  reopened.enqueue(clients, true);
+  reopened.enqueue(clients, null, true);
   final one = reopened.sessions['one']!;
   final two = reopened.sessions['two']!;
   final three = reopened.sessions['three']!;
@@ -561,6 +633,7 @@ bool _testSessionTabs() {
     retry.account == null &&
         retry.mirror &&
         retry.demo &&
+        !retry.offline &&
         retry.failure == null,
   );
   reopened.finish(one, null);
@@ -588,9 +661,17 @@ bool _testSessionTabs() {
 
   final pair = newTabs();
   final normal = pair.open(row('normal'), player, false)!;
-  pair.enqueue([row('left'), row('right')], false);
+  pair.enqueue([row('left'), row('right')], player, false);
   final left = pair.sessions['left']!, right = pair.sessions['right']!;
   assert(left.queued && right.queued);
+  for (final member in pair.clients) {
+    assert(
+      member.account == player &&
+          member.offline &&
+          !member.demo &&
+          !member.verify,
+    );
+  }
   pair.progress(normal, running(60));
   assert(left.preparing && right.queued);
   left.stopping = _Stop.pause;
@@ -601,12 +682,18 @@ bool _testSessionTabs() {
   pair.finish(right, null);
   assert(left.preparing && discarded.last == 'right' && normal.running);
   assert(pair.page == normal && pair.topSessions.last == left);
+  assert(left.account == player && left.offline);
+  pair.finish(left, 'failed');
+  assert(
+    pair.restart(left) && left.account == player && left.offline && !left.demo,
+  );
 
   discarded.clear();
   final detached = newTabs();
   detached.restore([row('b'), row('unknown')], games, development: true);
   final client = detached.sessions.values.single;
   assert(client.development && detached.ownsGame(client, 42));
+  assert(client.demo && !client.offline);
   const replacementGame = RunningGame(
     id: 'b',
     pid: 43,
@@ -621,7 +708,28 @@ bool _testSessionTabs() {
   );
   detached.disconnected(detached.sessions['b']!, []);
   assert(detached.sessions.isEmpty && discarded.single == 'b');
+  detached.restore([row('a')], games, development: true);
+  final local = detached.clients.single;
+  assert(
+    local.offline && !local.demo && !local.verify && local.account == null,
+  );
   return true;
+}
+
+final _playerName = RegExp(r'^[A-Za-z0-9_]{3,16}$');
+
+String? _offlineNameError(String name, List<Profile> profiles) {
+  if (!_playerName.hasMatch(name)) {
+    return tr(
+      'Use 3–16 letters (A–Z), digits or underscores.',
+      '请输入 3–16 个英文字母、数字或下划线。',
+    );
+  }
+  final key = name.toLowerCase();
+  if (profiles.any((p) => p.local && p.name.toLowerCase() == key)) {
+    return tr('This offline player already exists.', '该离线玩家已存在。');
+  }
+  return null;
 }
 
 class Workspace extends StatefulWidget {
@@ -859,7 +967,8 @@ class _WorkspaceState extends State<Workspace> {
     if (creatingDevelopment) return;
     setState(() => creatingDevelopment = true);
     try {
-      final options = await showDeveloper(context, row);
+      final account = user;
+      final options = await _showDeveloper(context, row, account);
       if (options == null || !mounted) return;
       final clients = await createDevelopment(
         id: row.id,
@@ -869,7 +978,7 @@ class _WorkspaceState extends State<Workspace> {
         server: options.server,
       );
       if (!mounted) return;
-      tabs.enqueue(clients, mirror);
+      tabs.enqueue(clients, account, mirror);
       if (tabs.page == _Page.library) go(tabs.sessions[clients.first.id]!);
     } finally {
       if (mounted) setState(() => creatingDevelopment = false);
@@ -885,13 +994,13 @@ class _WorkspaceState extends State<Workspace> {
     }
   }
 
-  void play(Instance row, {bool verify = false, bool demo = false}) {
+  void play(Instance row, {_LaunchMode mode = _LaunchMode.online}) {
     final existing = tabs.sessions[row.id];
     if (existing != null && existing.running) {
       go(existing);
       return;
     }
-    tabs.open(row, user, mirror, verify: verify, demo: demo);
+    tabs.open(row, user, mirror, mode: mode);
     setState(() => error = note = null);
     revealTab();
   }
@@ -905,6 +1014,7 @@ class _WorkspaceState extends State<Workspace> {
         preview: _preview,
         account: session.account?.id,
         demo: session.demo,
+        offline: session.offline,
         mirror: session.mirror,
       )) {
         if (!mounted || !tabs.isCurrent(session)) return;
@@ -985,7 +1095,7 @@ class _WorkspaceState extends State<Workspace> {
           : selected
           ? (colors.primaryContainer, colors.onPrimaryContainer)
           : (colors.surfaceContainerHigh, colors.onSurface);
-      final status = client.clientStatus;
+      final status = '${client.clientStatus} · ${client.modeLabel}';
       return SizedBox(
         key: ObjectKey(client),
         width: width,
@@ -1020,11 +1130,10 @@ class _WorkspaceState extends State<Workspace> {
           },
           child: Semantics(
             liveRegion: selected || failed,
-            label: '${client.title}, ${client.stageText}',
+            label: '${client.title}, ${client.modeLabel}, ${client.stageText}',
             excludeSemantics: true,
             child: Tooltip(
-              message:
-                  '${client.title} · $status\n${tr('Demo', '试玩')} · ${_description(client.row)}',
+              message: '${client.title} · $status\n${_description(client.row)}',
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -1137,7 +1246,7 @@ class _WorkspaceState extends State<Workspace> {
                           liveRegion: true,
                           child: Text(
                             [
-                              if (session.demo) tr('Demo', '试玩'),
+                              ?session.modeLabel,
                               ?session.account?.name,
                               _description(row),
                               session.stageText,
@@ -1235,6 +1344,58 @@ class _WorkspaceState extends State<Workspace> {
     );
   }
 
+  void addOfflinePlayer() => guard(() async {
+    var name = '';
+    final result = await showFloatingDialog<String>(
+      context: context,
+      child: StatefulBuilder(
+        builder: (context, update) {
+          final problem = _offlineNameError(name, profiles);
+          return AlertDialog(
+            title: tr('Add offline account', '添加离线账户'),
+            hasFields: true,
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(tr('Cancel', '取消')),
+              ),
+              FilledButton(
+                key: ValueKey(problem == null),
+                onPressed: problem == null
+                    ? () => Navigator.pop(context, name)
+                    : null,
+                child: Text(tr('Add', '添加')),
+              ),
+            ],
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 8,
+              children: [
+                Semantics(
+                  label: tr('Player name', '玩家名'),
+                  child: TextFormField(
+                    autofocus: true,
+                    onEditingComplete: () {
+                      if (_offlineNameError(name, profiles) == null) {
+                        Navigator.pop(context, name);
+                      }
+                    },
+                    onChanged: (value) => update(() => name = value),
+                  ),
+                ),
+                if (problem != null) Text(problem),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+    if (result == null || !mounted) return;
+    final next = await createOfflineAccount(preview: _preview, name: result);
+    if (mounted) setState(() => profiles = next);
+  });
+
   Widget settings() {
     final working = tabs.preparing;
     return Center(
@@ -1259,9 +1420,7 @@ class _WorkspaceState extends State<Workspace> {
                   child: ListRow(
                     title: Text(p.name),
                     subtitle: Text(
-                      p.selected
-                          ? tr('Active · Microsoft', '当前账户 · Microsoft')
-                          : 'Microsoft',
+                      '${p.selected ? tr('Active · ', '当前账户 · ') : ''}${p.local ? tr('Offline', '离线') : 'Microsoft'}',
                     ),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -1279,7 +1438,11 @@ class _WorkspaceState extends State<Workspace> {
                           onPressed: working || signingIn
                               ? null
                               : () => choose(p, true),
-                          child: Text(tr('Sign out', '退出登录')),
+                          child: Text(
+                            p.local
+                                ? tr('Remove', '移除')
+                                : tr('Sign out', '退出登录'),
+                          ),
                         ),
                       ],
                     ),
@@ -1295,15 +1458,22 @@ class _WorkspaceState extends State<Workspace> {
                   ),
                 )
               else
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: FilledButton(
-                    key: ValueKey(working),
-                    onPressed: working ? null : login,
-                    child: Text(
-                      tr('Sign in with Microsoft', '使用 Microsoft 账户登录'),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    FilledButton(
+                      key: ValueKey(('login', working)),
+                      onPressed: working ? null : login,
+                      child: Text(
+                        tr('Sign in with Microsoft', '使用 Microsoft 账户登录'),
+                      ),
                     ),
-                  ),
+                    TextButton(
+                      key: ValueKey(('offline', working)),
+                      onPressed: working ? null : addOfflinePlayer,
+                      child: Text(tr('Add offline account', '添加离线账户')),
+                    ),
+                  ],
                 ),
               if (_preferences.value case final config?)
                 _PreferencesPanel(
@@ -1418,25 +1588,29 @@ class _WorkspaceState extends State<Workspace> {
         Positioned.fill(
           key: const ValueKey('library'),
           top: 64,
-          child: Offstage(
-            offstage: page != _Page.library,
-            child: _Library(
-              key: libraryKey,
-              rows: rows,
-              current: current,
-              modRevision: modRevision[current?.id] ?? 0,
-              onRepaired: repaired,
-              locked:
-                  preparing ||
-                  session?.running == true ||
-                  session?.paused == true,
-              onSelect: (r) => select(r, _Page.library),
-              onHome: (r) => select(r, _Page.home),
-              onChange: refresh,
-              onPlay: play,
-              onDevelop: develop,
-              onAdd: add,
-              guard: guard,
+          child: ExcludeFocus(
+            excluding: page != _Page.library,
+            child: Offstage(
+              offstage: page != _Page.library,
+              child: _Library(
+                key: libraryKey,
+                rows: rows,
+                signedIn: user != null,
+                current: current,
+                modRevision: modRevision[current?.id] ?? 0,
+                onRepaired: repaired,
+                locked:
+                    preparing ||
+                    session?.running == true ||
+                    session?.paused == true,
+                onSelect: (r) => select(r, _Page.library),
+                onHome: (r) => select(r, _Page.home),
+                onChange: refresh,
+                onPlay: play,
+                onDevelop: develop,
+                onAdd: add,
+                guard: guard,
+              ),
             ),
           ),
         ),

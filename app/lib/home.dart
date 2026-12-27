@@ -312,8 +312,13 @@ class _DeckState extends State<_Deck> {
   String? _hovered;
   String? _focused;
   Instance? _dragged;
+  double? _position;
   void _scrub(double x, double width) {
-    final slot = ((x / width - .5) / .82).round().clamp(0, _count - 1);
+    final position = ((x / width - .5) / .82).clamp(0.0, _count - 1.0);
+    final slot = position.round();
+    if (!context.disableAnimations && _position != position) {
+      setState(() => _position = position);
+    }
     final item = widget.recent[_first + slot];
     if (_dragged == item) return;
     _dragged = item;
@@ -323,7 +328,10 @@ class _DeckState extends State<_Deck> {
   void _end(bool commit) {
     final item = _dragged;
     if (item == null) return;
-    _dragged = null;
+    setState(() {
+      _position = null;
+      _dragged = null;
+    });
     widget.onPreview(null);
     if (commit && widget.recent.contains(item)) {
       widget.onSelect(item);
@@ -380,13 +388,18 @@ class _DeckState extends State<_Deck> {
     final width = math.min(widget.width / spans, widget.height * .86);
     final height = math.min(widget.height, width * 1.32);
     final front = _dragged?.id ?? _hovered ?? _focused ?? widget.current.id;
-    final duration = context.motionDuration(const Duration(milliseconds: 170));
+    final duration = _position == null
+        ? context.motionDuration(const Duration(milliseconds: 140))
+        : Duration.zero;
     assert(_first >= 0 && _first + count <= widget.recent.length);
     assert(width * spans <= widget.width + .001);
 
     Widget card(int slot) {
       final item = widget.recent[_first + slot];
       final selected = item.id == widget.current.id;
+      final lift = _position == null
+          ? (selected ? 1.0 : 0.0)
+          : math.max(0.0, 1 - (_position! - slot).abs());
       final tilt = count == 1 ? 0.0 : const [-6.0, 2.5, -3.5, 5.5][slot];
       return Positioned(
         key: ValueKey(item.id),
@@ -395,11 +408,11 @@ class _DeckState extends State<_Deck> {
         width: width,
         height: height,
         child: AnimatedSlide(
-          offset: Offset(0, selected ? -.075 : 0),
+          offset: Offset(0, -.075 * lift),
           duration: duration,
           curve: Curves.easeOut,
           child: AnimatedRotation(
-            turns: selected ? 0 : tilt / 360,
+            turns: (1 - lift) * tilt / 360,
             duration: duration,
             curve: Curves.easeOut,
             child: _face(item, width, height, selected, item.id == front),

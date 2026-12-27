@@ -1,10 +1,13 @@
 use super::{LiveGame, directory, games_root};
-use crate::{library, process_stamp};
+use crate::library;
+#[cfg(unix)]
+use crate::process_stamp;
 use serde::{Deserialize, Serialize};
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::{
     fs::{self, File, TryLockError},
     io::{Read, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
 
@@ -15,6 +18,8 @@ struct Record {
     demo: bool,
     device: u64,
     inode: u64,
+    #[cfg(windows)]
+    lease: usize,
 }
 
 // The launcher's guard is dropped before the instance lock on normal exit.
@@ -26,21 +31,35 @@ impl Drop for Registration {
     }
 }
 
-pub(super) fn register(root: &Path, id: &str, pid: u32, demo: bool) -> Option<Registration> {
+#[cfg(unix)]
+fn log_id(path: &Path) -> Option<(u64, u64)> {
+    let meta = path.symlink_metadata().ok()?;
+    meta.is_file().then(|| (meta.dev(), meta.ino()))
+}
+#[cfg(windows)]
+use super::windows::log_id;
+
+pub(super) fn register(
+    root: &Path,
+    id: &str,
+    pid: u32,
+    demo: bool,
+    #[cfg(windows)] identity: (u64, usize),
+) -> Option<Registration> {
     let dir = directory(root, "sessions").ok()?;
     let path = dir.join(format!("{id}.json"));
-    let log = games_root(root)
-        .ok()?
-        .join(id)
-        .join("launcher.log")
-        .symlink_metadata()
-        .ok()?;
+    let (device, inode) = log_id(&games_root(root).ok()?.join(id).join("launcher.log"))?;
     let record = Record {
         pid,
+        #[cfg(unix)]
         started: process_stamp::start(pid)?,
+        #[cfg(windows)]
+        started: identity.0,
+        #[cfg(windows)]
+        lease: identity.1,
         demo,
-        device: log.dev(),
-        inode: log.ino(),
+        device,
+        inode,
     };
     let mut file = tempfile::NamedTempFile::new_in(dir).ok()?;
     file.write_all(&serde_json::to_vec(&record).ok()?).ok()?;
@@ -48,12 +67,20 @@ pub(super) fn register(root: &Path, id: &str, pid: u32, demo: bool) -> Option<Re
     Some(Registration(path))
 }
 
+fn open(path: &Path) -> Option<File> {
+    let mut options = File::options();
+    #[cfg(unix)]
+    options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::custom_flags(
+        &mut options,
+        windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT,
+    );
+    options.read(true).open(path).ok()
+}
+
 fn read(path: &Path) -> Option<Record> {
-    let file = File::options()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .ok()?;
+    let file = open(path)?;
     let meta = file.metadata().ok()?;
     if !meta.is_file() || meta.len() > 1024 {
         return None;
@@ -65,11 +92,7 @@ fn inspect(root: &Path, game: &Path, id: &str, path: &Path) -> Option<LiveGame> 
     if !game.symlink_metadata().ok()?.is_dir() {
         return None;
     }
-    let lock = File::options()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(game.join("runtime.lock"))
-        .ok()?;
+    let lock = open(&game.join("runtime.lock"))?;
     if !lock.metadata().ok()?.is_file() {
         return None;
     }
@@ -78,14 +101,15 @@ fn inspect(root: &Path, game: &Path, id: &str, path: &Path) -> Option<LiveGame> 
         Err(TryLockError::WouldBlock) => false,
         Err(_) => return None,
     };
+    #[cfg(windows)]
+    let ended = ended && !super::windows::busy(game).ok()?;
     let record = read(path);
     if ended {
         let _ = fs::remove_file(path);
     }
     let record = record?;
     let log = game.join("launcher.log");
-    let meta = log.symlink_metadata().ok()?;
-    if !meta.is_file() || meta.dev() != record.device || meta.ino() != record.inode {
+    if log_id(&log)? != (record.device, record.inode) {
         return None;
     }
     if ended {
@@ -96,6 +120,11 @@ fn inspect(root: &Path, game: &Path, id: &str, path: &Path) -> Option<LiveGame> 
         }
         return None;
     }
+    #[cfg(windows)]
+    if !super::windows::owns(game, record.pid, record.started, record.lease) {
+        return None;
+    }
+    #[cfg(unix)]
     if !process_stamp::owns_log(record.pid, &log)
         || process_stamp::start(record.pid) != Some(record.started)
     {
@@ -135,7 +164,7 @@ pub fn sessions(root: &Path) -> Result<Vec<LiveGame>, String> {
     Ok(result)
 }
 
-#[cfg(test)]
+#[cfg(all(unix, test))]
 mod tests {
     use super::*;
     use std::process::{Command, Stdio};

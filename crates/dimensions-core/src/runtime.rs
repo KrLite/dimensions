@@ -70,7 +70,13 @@ pub fn games_root(root: &Path) -> Result<PathBuf, String> {
 
 pub fn instance_lock(root: &Path, id: &str) -> Result<File, String> {
     instance(root, id)?;
-    lock(&game_dir(root, id)?)
+    let game = game_dir(root, id)?;
+    let guard = lock(&game)?;
+    #[cfg(windows)]
+    if windows::busy(&game).map_err(message)? {
+        return Err("Instance is running".into());
+    }
+    Ok(guard)
 }
 
 pub fn lock(root: &Path) -> Result<File, String> {
@@ -228,9 +234,14 @@ fn command(
     )
     .map_err(|_| "Invalid Java classpath separator in data directory".to_string())?;
     cmd.arg("-cp").arg(classpath);
+    if cfg!(windows) || profile.is_some() {
+        cmd.arg("AuthenticatedLaunch");
+    }
+    if cfg!(windows) {
+        cmd.arg("--wait-for-launcher");
+    }
     if let Some(profile) = profile {
         cmd.args([
-            "AuthenticatedLaunch",
             main,
             "--username",
             &profile.name,
@@ -242,7 +253,10 @@ fn command(
             "msa",
         ]);
     } else {
-        cmd.stdin(Stdio::null()).args([
+        if !cfg!(windows) {
+            cmd.stdin(Stdio::null());
+        }
+        cmd.args([
             main,
             "--demo",
             "--username",
@@ -357,9 +371,13 @@ pub fn log_report(game: &Path) -> Result<(String, Option<usize>, Option<&'static
     ))
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::check_storage;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod reconnect;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub use reconnect::sessions;
 
 pub struct LiveGame {
@@ -369,7 +387,7 @@ pub struct LiveGame {
     pub demo: bool,
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn sessions(_: &Path) -> Result<Vec<LiveGame>, String> {
     Ok(Vec::new())
 }
@@ -440,7 +458,7 @@ pub fn run(
     }
     let game = game_dir(root, id)?;
     let temp = tempfile::tempdir_in(&game).map_err(message)?;
-    if identity.is_some() {
+    if cfg!(windows) || identity.is_some() {
         fs::write(
             temp.path().join("AuthenticatedLaunch.class"),
             include_bytes!(concat!(env!("OUT_DIR"), "/AuthenticatedLaunch.class")),
@@ -469,6 +487,15 @@ pub fn run(
     let mut child = spawned.map_err(|e| format!("Could not start Java: {e}"))?;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let _record = reconnect::register(root, id, child.id(), identity.is_none());
+    #[cfg(windows)]
+    let _record = match windows::handoff(root, &game, id, &mut child, identity.is_none()) {
+        Ok(record) => record,
+        Err(error) => {
+            drop(child.stdin.take());
+            let _ = child.wait();
+            return Err(format!("Could not transfer game locks: {error}"));
+        }
+    };
     let sent = identity.map(|profile| {
         child
             .stdin
@@ -623,7 +650,8 @@ mod tests {
                         .windows(2)
                         .any(|pair| pair == ["--username", "DemoPlayer"])
                 );
-                assert!(!demo_args.contains(&"AuthenticatedLaunch"));
+                assert_eq!(demo_args.contains(&"AuthenticatedLaunch"), cfg!(windows));
+                assert_eq!(demo_args.contains(&"--wait-for-launcher"), cfg!(windows));
                 assert_eq!(
                     demo_args.contains(&"net.fabricmc.loader.impl.launch.knot.KnotClient"),
                     fabric

@@ -60,7 +60,17 @@ BOOL CALLBACK FindGameWindow(HWND window, LPARAM data) {
   return FALSE;
 }
 
-bool RequestGameWindow(int64_t pid, bool close) {
+bool SameLaunch(HANDLE process, int64_t started) {
+  FILETIME creation, exit, kernel, user;
+  if (started <= 0 || !GetProcessTimes(process, &creation, &exit, &kernel, &user)) {
+    return false;
+  }
+  const uint64_t stamp = (static_cast<uint64_t>(creation.dwHighDateTime) << 32) |
+                         creation.dwLowDateTime;
+  return static_cast<uint64_t>(started) == stamp;
+}
+
+bool RequestGameWindow(int64_t pid, bool close, int64_t started) {
   if (!IsGamePid(pid, GetCurrentProcessId())) {
     return false;
   }
@@ -71,7 +81,7 @@ bool RequestGameWindow(int64_t pid, bool close) {
     return false;
   }
   bool success = false;
-  if (IsDirectChild(search.pid, process)) {
+  if (started ? SameLaunch(process, started) : IsDirectChild(search.pid, process)) {
     EnumWindows(FindGameWindow, reinterpret_cast<LPARAM>(&search));
     if (search.window && WaitForSingleObject(process, 0) == WAIT_TIMEOUT) {
       if (close) {
@@ -99,10 +109,19 @@ void RegisterGameWindowChannel(flutter::FlutterEngine* engine) {
       return;
     }
     const auto* args = call.arguments();
-    const auto* small = std::get_if<int32_t>(args);
-    const auto* large = std::get_if<int64_t>(args);
-    const int64_t pid = small ? *small : (large ? *large : 0);
-    result->Success(flutter::EncodableValue(RequestGameWindow(pid, close)));
+    const auto integer = [](const flutter::EncodableValue* value) -> int64_t {
+      if (const auto* small = std::get_if<int32_t>(value)) return *small;
+      if (const auto* large = std::get_if<int64_t>(value)) return *large;
+      return 0;
+    };
+    const auto* record = std::get_if<flutter::EncodableList>(args);
+    if (record && (record->size() != 2 || integer(&record->at(1)) <= 0)) {
+      result->Success(flutter::EncodableValue(false));
+      return;
+    }
+    const auto pid = integer(record ? &record->at(0) : args);
+    const auto started = record ? integer(&record->at(1)) : 0;
+    result->Success(flutter::EncodableValue(RequestGameWindow(pid, close, started)));
   });
 }
 

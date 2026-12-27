@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `data`, `fabric_game`, `game`, `instance`, `profiles`, `run`, `sample`, `storage`
+// These functions are ignored because they are not marked as `pub`: `data`, `fabric_game`, `game`, `instance`, `instances_by_kind`, `profiles`, `run`, `sample`, `storage`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Meter`
 
 Future<AppSettings> settingsGet({required bool preview}) =>
@@ -60,6 +60,29 @@ Future<List<RunningGame>> runningGames({required bool preview}) =>
 
 Future<List<Instance>> listInstances({required bool preview}) =>
     RustLib.instance.api.crateApiListInstances(preview: preview);
+
+Future<List<Instance>> developmentInstances({required bool preview}) =>
+    RustLib.instance.api.crateApiDevelopmentInstances(preview: preview);
+
+Future<List<Instance>> createDevelopment({
+  required String id,
+  required bool preview,
+  required int count,
+  required int memory,
+  required String server,
+}) => RustLib.instance.api.crateApiCreateDevelopment(
+  id: id,
+  preview: preview,
+  count: count,
+  memory: memory,
+  server: server,
+);
+
+Future<void> discardDevelopment({required String id, required bool preview}) =>
+    RustLib.instance.api.crateApiDiscardDevelopment(id: id, preview: preview);
+
+Future<int> physicalMemoryMb() =>
+    RustLib.instance.api.crateApiPhysicalMemoryMb();
 
 Future<Instance> createInstance({
   required String name,

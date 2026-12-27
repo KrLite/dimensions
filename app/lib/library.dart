@@ -19,6 +19,7 @@ class _Library extends StatefulWidget {
     required this.onHome,
     required this.onChange,
     required this.onPlay,
+    required this.onDevelop,
     required this.onAdd,
     required this.guard,
   });
@@ -28,6 +29,7 @@ class _Library extends StatefulWidget {
   final Instance? current;
   final bool locked;
   final ValueChanged<Instance> onSelect, onHome;
+  final ValueChanged<Instance> onDevelop;
   final Future<void> Function([String?]) onChange;
   final void Function(Instance, {bool verify, bool demo}) onPlay;
   final void Function({bool pack}) onAdd;
@@ -449,6 +451,7 @@ class _LibraryState extends State<_Library> {
                 onSave: (name, memory) =>
                     update(row, name: name, memory: memory),
                 onCover: () => widget.onHome(row),
+                onDevelop: () => widget.onDevelop(row),
                 onPin: () => update(row, pin: !row.pinned),
                 onCopySettings: () => duplicate(row, entire: false),
                 onDuplicate: () => duplicate(row, entire: true),
@@ -671,6 +674,7 @@ class _Editor extends StatefulWidget {
     required this.locked,
     required this.onSave,
     required this.onCover,
+    required this.onDevelop,
     required this.onPin,
     required this.onCopySettings,
     required this.onDuplicate,
@@ -682,6 +686,7 @@ class _Editor extends StatefulWidget {
   final Instance row;
   final bool locked;
   final void Function(String, int) onSave;
+  final VoidCallback onDevelop;
   final VoidCallback onCover,
       onPin,
       onCopySettings,
@@ -829,6 +834,11 @@ class _EditorState extends State<_Editor> {
                       : tr('Open Folder', '打开文件夹'),
                 ),
               ),
+            TextButton(
+              key: ValueKey(('develop', locked)),
+              onPressed: locked ? null : widget.onDevelop,
+              child: Text(tr('Developer Session…', '启动开发会话…')),
+            ),
             TextButton(
               key: ValueKey(('copy', locked)),
               onPressed: locked ? null : widget.onCopySettings,

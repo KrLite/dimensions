@@ -97,6 +97,16 @@ extension _SessionControls on _WorkspaceState {
     });
   }
 
+  Widget restartButton(_Session session, {bool filled = false}) {
+    final enabled = tabs.canRestart(session);
+    final key = ValueKey((session.paused, enabled));
+    final label = Text(session.paused ? tr('Resume', '继续') : tr('Retry', '重试'));
+    final onPressed = enabled ? () => restart(session) : null;
+    return filled
+        ? FilledButton(key: key, onPressed: onPressed, child: label)
+        : TextButton(key: key, onPressed: onPressed, child: label);
+  }
+
   Widget downloads() {
     if (tabs.sessions.isEmpty && completed.isEmpty) {
       return Center(child: Text(tr('No downloads', '暂无下载任务')));
@@ -152,22 +162,8 @@ extension _SessionControls on _WorkspaceState {
                         Wrap(
                           spacing: 12,
                           children: [
-                            if (session.failure != null)
-                              TextButton(
-                                key: ValueKey(('retry', tabs.preparing)),
-                                onPressed: tabs.preparing
-                                    ? null
-                                    : () => retry(session),
-                                child: Text(tr('Retry', '重试')),
-                              )
-                            else if (session.paused)
-                              TextButton(
-                                key: ValueKey(('resume', tabs.preparing)),
-                                onPressed: tabs.preparing
-                                    ? null
-                                    : () => resume(session),
-                                child: Text(tr('Resume', '继续')),
-                              )
+                            if (session.failure != null || session.paused)
+                              restartButton(session)
                             else if (session.canPause &&
                                 session.stopping == null)
                               TextButton(
@@ -175,10 +171,14 @@ extension _SessionControls on _WorkspaceState {
                                 onPressed: () => stop(session, _Stop.pause),
                                 child: Text(tr('Pause', '暂停')),
                               ),
-                            if (session.paused || session.failure != null)
+                            if (session.removable)
                               TextButton(
                                 onPressed: () => close(session),
-                                child: Text(tr('Remove', '移除')),
+                                child: Text(
+                                  session.queued
+                                      ? tr('Cancel', '取消')
+                                      : tr('Remove', '移除'),
+                                ),
                               )
                             else if (session.canCancel &&
                                 session.stopping == null)

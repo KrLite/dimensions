@@ -19,6 +19,7 @@ import 'src/rust/frb_generated.dart';
 import 'strings.dart';
 
 part 'create.dart';
+part 'developer.dart';
 part 'library.dart';
 part 'packs.dart';
 part 'worlds.dart';
@@ -75,8 +76,15 @@ enum _Page implements _Destination { home, library, downloads, settings }
 enum _Stop { pause, cancel }
 
 class _Session implements _Destination {
-  _Session(this.row, this.title, this.account, this.mirror, this.demo);
-  final bool demo;
+  _Session(
+    this.row,
+    this.title,
+    this.account,
+    this.mirror,
+    this.demo, {
+    this.development = false,
+  });
+  final bool demo, development;
   RunningGame? recovered;
   bool get verify => recovered == null && !demo && account == null;
 
@@ -88,11 +96,12 @@ class _Session implements _Destination {
   String? failure;
   _Stop? stopping;
   Future<void>? stopRequest;
-  bool paused = false;
+  bool queued = true, paused = false;
 
   bool get running => failure == null && progress?.stage == Stage.running;
   int? get gamePid => running && progress!.pid > 0 ? progress!.pid : null;
-  bool get preparing => !running && !paused && failure == null;
+  bool get removable => queued || paused || failure != null;
+  bool get preparing => !running && !removable;
   bool get canCancel =>
       preparing && progress != null && progress!.stage != Stage.starting;
   bool get canPause => canCancel && progress!.stage != Stage.authorizing;
@@ -100,6 +109,7 @@ class _Session implements _Destination {
   String get stageText {
     if (failure != null) return tr('Failed', '失败');
     if (paused) return tr('Paused', '已暂停');
+    if (queued) return tr('Queued', '排队中');
     if (stopping == _Stop.pause) return tr('Pausing…', '正在暂停…');
     if (stopping == _Stop.cancel) return tr('Cancelling…', '正在取消…');
     return switch (progress?.stage) {
@@ -131,6 +141,9 @@ class _Session implements _Destination {
 }
 
 class _SessionTabs {
+  _SessionTabs({required this.start, required this.discard});
+  final ValueChanged<_Session> start;
+  final ValueChanged<String> discard;
   final sessions = <String, _Session>{};
   _Page launcher = _Page.home;
   _Session? focused;
@@ -176,22 +189,81 @@ class _SessionTabs {
     return title;
   }
 
-  void restore(List<Instance> rows, List<RunningGame> games) {
+  void restore(
+    List<Instance> rows,
+    List<RunningGame> games, {
+    bool development = false,
+  }) {
     for (final row in rows) {
       if (row.archived || sessions.containsKey(row.id)) continue;
       final game = games.where((g) => g.id == row.id).firstOrNull;
-      if (game == null) continue;
-      sessions[row.id] = _Session(row, titleFor(row), null, false, game.demo)
-        ..recovered = game
-        ..progress = Progress(
-          stage: Stage.running,
-          verified: 0,
-          total: 0,
-          pid: game.pid,
-          speed: 0,
-          remaining: 0,
-        );
+      if (game != null) _attach(row, game, development);
     }
+  }
+
+  void _attach(Instance row, RunningGame game, bool development) {
+    final previous = sessions[row.id];
+    final session =
+        _Session(
+            row,
+            previous?.title ?? titleFor(row),
+            null,
+            false,
+            game.demo,
+            development: development,
+          )
+          ..queued = false
+          ..recovered = game
+          ..progress = Progress(
+            stage: Stage.running,
+            verified: 0,
+            total: 0,
+            pid: game.pid,
+            speed: 0,
+            remaining: 0,
+          );
+    sessions[row.id] = session;
+    if (previous != null && focused == previous) focused = session;
+  }
+
+  void disconnected(_Session session, List<RunningGame> games) {
+    final next = games.where((g) => g.id == session.row.id).firstOrNull;
+    if (next == null) {
+      close(session);
+    } else {
+      // A different process already owns the instance. Never discard it.
+      _attach(session.row, next, session.development);
+    }
+  }
+
+  void enqueue(List<Instance> clients, bool mirror) {
+    for (final row in clients) {
+      sessions[row.id] = _Session(
+        row,
+        titleFor(row),
+        null,
+        mirror,
+        true,
+        development: true,
+      );
+    }
+    _advance();
+  }
+
+  void _advance() {
+    if (preparing) return;
+    for (final session in sessions.values) {
+      if (!session.queued) continue;
+      session.queued = false;
+      start(session);
+      return;
+    }
+  }
+
+  void progress(_Session session, Progress event) {
+    session.progress = event;
+    // The runtime holds the preparation lock until the child is running.
+    if (event.stage == Stage.running) _advance();
   }
 
   _Session? open(
@@ -200,10 +272,9 @@ class _SessionTabs {
     bool mirror, {
     bool verify = false,
     bool demo = false,
-    bool retry = false,
   }) {
     final existing = sessions[row.id];
-    if (existing != null && ((!retry && !verify) || existing.failure == null)) {
+    if (existing != null && (!verify || existing.failure == null)) {
       focused = existing;
       return null;
     }
@@ -222,13 +293,24 @@ class _SessionTabs {
     );
     sessions[row.id] = session;
     focused = session;
+    _advance();
     return session;
   }
 
-  bool resume(_Session session) {
-    if (!isCurrent(session) || !session.paused || preparing) return false;
+  bool canRestart(_Session session) =>
+      isCurrent(session) &&
+      (session.paused || session.failure != null) &&
+      (session.development || !preparing);
+
+  bool restart(_Session session) {
+    if (!canRestart(session)) return false;
+    if (session.failure != null) focused = session;
+    session.failure = null;
     session.paused = false;
     session.progress = null;
+    session.stopRequest = null;
+    session.queued = true;
+    _advance();
     return true;
   }
 
@@ -236,6 +318,7 @@ class _SessionTabs {
     if (!isCurrent(session)) return;
     sessions.remove(session.row.id);
     if (focused == session) focused = null;
+    if (session.development) discard(session.row.id);
   }
 
   void finish(_Session session, String? failure) {
@@ -248,6 +331,7 @@ class _SessionTabs {
     } else {
       session.failure = failure;
     }
+    _advance();
   }
 }
 
@@ -263,15 +347,22 @@ bool _testSessionTabs() {
     lastPlayed: 0,
   );
   const player = Profile(id: 'player', name: 'Player', selected: true);
-  final tabs = _SessionTabs();
-  Progress running(int pid) => Progress(
-    stage: Stage.running,
+  final started = <String>[];
+  final discarded = <String>[];
+  _SessionTabs newTabs() => _SessionTabs(
+    start: (session) => started.add(session.row.id),
+    discard: discarded.add,
+  );
+  final tabs = newTabs();
+  Progress event(Stage stage, [int pid = 0]) => Progress(
+    stage: stage,
     verified: 0,
     total: 0,
     pid: pid,
     speed: 0,
     remaining: 0,
   );
+  Progress running(int pid) => event(Stage.running, pid);
   final game = tabs.open(row('a'), player, false)!;
   assert(tabs.open(row('b'), player, false) == null);
   assert(tabs.nextRunning(reverse: false) == null);
@@ -286,7 +377,7 @@ bool _testSessionTabs() {
   tabs.finish(install, null);
   assert(install.paused && !tabs.preparing && tabs.focused == game);
   final other = tabs.open(row('c'), player, false)!;
-  assert(!tabs.resume(install));
+  assert(!tabs.restart(install));
   other.progress = const Progress(
     stage: Stage.assets,
     verified: 2,
@@ -298,7 +389,7 @@ bool _testSessionTabs() {
   assert(other.canPause && other.indicator == '40%');
   other.stopping = _Stop.pause;
   tabs.finish(other, null);
-  assert(tabs.resume(other) && other.account == player && !other.mirror);
+  assert(tabs.restart(other) && other.account == player && !other.mirror);
   other.progress = running(2);
   final third = tabs.open(row('d'), player, false)!..progress = running(3);
   tabs.select(_Page.downloads);
@@ -315,8 +406,8 @@ bool _testSessionTabs() {
   assert(tabs.nextRunning(reverse: true) == game);
   assert(!tabs.ownsGame(other, 1));
   tabs.finish(third, null);
-  assert(tabs.resume(install) && install.account == null && install.mirror);
-  assert(!tabs.resume(install));
+  assert(tabs.restart(install) && install.account == null && install.mirror);
+  assert(!tabs.restart(install));
   tabs.finish(game, 'crash');
   assert(!game.running && game.failure != null && tabs.focused == other);
   assert(!tabs.ownsGame(game, 1) && tabs.nextRunning(reverse: false) == other);
@@ -340,7 +431,7 @@ bool _testSessionTabs() {
   tabs.finish(repair, null);
   final trial = tabs.open(row('b'), player, false, demo: true)!;
   assert(!trial.verify && trial.demo && trial.account == null);
-  final reopened = _SessionTabs();
+  final reopened = newTabs();
   const games = [
     RunningGame(id: 'a', pid: 41, started: 123, demo: false),
     RunningGame(id: 'b', pid: 42, started: 345, demo: true),
@@ -361,6 +452,79 @@ bool _testSessionTabs() {
   assert(
     reopened.open(row('a'), player, false) == null && reopened.focused == first,
   );
+  assert(discarded.isEmpty);
+
+  started.clear();
+  final clients = [row('one'), row('two'), row('three'), row('four')];
+  reopened.enqueue(clients, true);
+  final one = reopened.sessions['one']!;
+  final two = reopened.sessions['two']!;
+  final three = reopened.sessions['three']!;
+  final four = reopened.sessions['four']!;
+  assert(one.preparing && one.demo && one.account == null && !one.verify);
+  assert(two.queued && !two.preparing && two.removable && !two.canPause);
+  reopened.close(three);
+  reopened.progress(one, event(Stage.starting));
+  assert(started.single == 'one' && discarded.single == 'three');
+  reopened.progress(one, running(51));
+  assert(
+    one.running && two.preparing && four.queued && reopened.focused == first,
+  );
+  reopened.finish(two, 'failed');
+  assert(
+    reopened.isCurrent(two) && four.preparing && discarded.single == 'three',
+  );
+  assert(reopened.restart(two) && !reopened.restart(two));
+  final retry = reopened.sessions['two']!;
+  assert(retry.queued && retry.development && identical(retry.row, clients[1]));
+  assert(
+    retry.account == null &&
+        retry.mirror &&
+        retry.demo &&
+        retry.failure == null,
+  );
+  reopened.finish(one, null);
+  assert(retry.queued && four.preparing);
+  reopened.progress(four, running(54));
+  assert(listEquals(started, ['one', 'two', 'four', 'two']));
+  reopened.progress(retry, running(52));
+  reopened.finish(retry, 'crash');
+  assert(retry.removable && !retry.running && !discarded.contains('two'));
+  reopened.close(retry);
+  reopened.close(two);
+  assert(listEquals(discarded, ['three', 'one', 'two']));
+  assert(reopened.ownsGame(four, 54) && reopened.ownsGame(first, 41));
+
+  final pair = newTabs();
+  final normal = pair.open(row('normal'), player, false)!;
+  pair.enqueue([row('left'), row('right')], false);
+  final left = pair.sessions['left']!, right = pair.sessions['right']!;
+  assert(left.queued && right.queued);
+  pair.progress(normal, running(60));
+  assert(left.preparing && right.queued);
+  left.stopping = _Stop.pause;
+  pair.finish(left, null);
+  assert(right.preparing && left.paused && !discarded.contains('left'));
+  assert(pair.restart(left) && left.queued);
+  right.stopping = _Stop.cancel;
+  pair.finish(right, null);
+  assert(left.preparing && discarded.last == 'right' && normal.running);
+
+  discarded.clear();
+  final detached = newTabs();
+  detached.restore([row('b'), row('unknown')], games, development: true);
+  final client = detached.sessions.values.single;
+  assert(client.development && detached.ownsGame(client, 42));
+  const replacementGame = RunningGame(
+    id: 'b',
+    pid: 43,
+    started: 678,
+    demo: true,
+  );
+  detached.disconnected(client, [replacementGame]);
+  assert(detached.ownsGame(detached.sessions['b']!, 43));
+  detached.disconnected(detached.sessions['b']!, []);
+  assert(detached.sessions.isEmpty && discarded.single == 'b');
   return true;
 }
 
@@ -373,7 +537,7 @@ class Workspace extends StatefulWidget {
 class _WorkspaceState extends State<Workspace> {
   List<Instance> rows = [];
   List<Profile> profiles = [];
-  final tabs = _SessionTabs();
+  late final tabs = _SessionTabs(start: run, discard: discard);
   final completed = <String>[];
   final modRevision = <String, int>{};
   final libraryKey = GlobalKey<_LibraryState>();
@@ -382,6 +546,7 @@ class _WorkspaceState extends State<Workspace> {
   final tabScroll = ScrollController();
   String? selected, error, note;
   bool loading = true, mirror = false, signingIn = false;
+  bool creatingDevelopment = false;
   late final AppLifecycleListener lifecycle;
   Timer? gameWatch;
 
@@ -391,7 +556,7 @@ class _WorkspaceState extends State<Workspace> {
     lifecycle = AppLifecycleListener(
       onExitRequested: () async {
         final running = tabs.sessions.values.any((s) => s.running);
-        final busy = tabs.preparing || signingIn;
+        final busy = tabs.preparing || creatingDevelopment || signingIn;
         if (!running && !busy) return AppExitResponse.exit;
         final leave = await showFloatingDialog<bool>(
           context: context,
@@ -447,6 +612,10 @@ class _WorkspaceState extends State<Workspace> {
     _preferences.value = await settingsGet(preview: _preview);
     final games = await runningGames(preview: _preview);
     final instances = await listInstances(preview: _preview);
+    final clients =
+        games.any((game) => !instances.any((row) => row.id == game.id))
+        ? await developmentInstances(preview: _preview)
+        : const <Instance>[];
     final users = await accountsList(preview: _preview);
     final source = await mirrorEnabled(preview: _preview);
     if (mounted) {
@@ -455,6 +624,7 @@ class _WorkspaceState extends State<Workspace> {
         profiles = users;
         mirror = source;
         tabs.restore(rows, games);
+        tabs.restore(clients, games, development: true);
         loading = false;
       });
       scheduleWatch();
@@ -475,7 +645,7 @@ class _WorkspaceState extends State<Workspace> {
         if (ended.isEmpty) return;
         setState(() {
           for (final s in ended) {
-            tabs.close(s);
+            tabs.disconnected(s, games);
           }
           tabs.restore(rows, games);
         });
@@ -562,44 +732,45 @@ class _WorkspaceState extends State<Workspace> {
     }
   });
 
-  void play(
-    Instance row, {
-    bool verify = false,
-    bool demo = false,
-    bool retry = false,
-  }) {
+  Future<void> develop(Instance row) => guard(() async {
+    if (creatingDevelopment) return;
+    setState(() => creatingDevelopment = true);
+    try {
+      final options = await showDeveloper(context, row);
+      if (options == null || !mounted) return;
+      final clients = await createDevelopment(
+        id: row.id,
+        preview: _preview,
+        count: options.count,
+        memory: options.memory,
+        server: options.server,
+      );
+      if (!mounted) return;
+      tabs.enqueue(clients, mirror);
+      if (tabs.page == _Page.library) go(_Page.downloads);
+    } finally {
+      if (mounted) setState(() => creatingDevelopment = false);
+    }
+  });
+
+  Future<void> discard(String id) async {
+    modRevision.remove(id);
+    try {
+      await discardDevelopment(id: id, preview: _preview);
+    } catch (e) {
+      if (mounted) setState(() => error = _message(e));
+    }
+  }
+
+  void play(Instance row, {bool verify = false, bool demo = false}) {
     final existing = tabs.sessions[row.id];
     if (existing != null && existing.running) {
       go(existing);
       return;
     }
-    if (retry && !verify && !demo && existing?.account?.id != user?.id) {
-      setState(
-        () => error = tr(
-          'Switch back to the original account to retry.',
-          '请切换回原账户再重试。',
-        ),
-      );
-      return;
-    }
-    final session = tabs.open(
-      row,
-      user,
-      retry && existing != null ? existing.mirror : mirror,
-      verify: verify,
-      demo: demo,
-      retry: retry,
-    );
+    tabs.open(row, user, mirror, verify: verify, demo: demo);
     setState(() => error = note = null);
     revealTab();
-    if (session != null) run(session);
-  }
-
-  void retry(_Session session) {
-    if (!tabs.isCurrent(session) || session.failure == null || tabs.preparing) {
-      return;
-    }
-    play(session.row, verify: session.verify, demo: session.demo, retry: true);
   }
 
   Future<void> run(_Session session) async {
@@ -614,7 +785,7 @@ class _WorkspaceState extends State<Workspace> {
         mirror: session.mirror,
       )) {
         if (!mounted || !tabs.isCurrent(session)) return;
-        setState(() => session.progress = event);
+        setState(() => tabs.progress(session, event));
       }
     } catch (e) {
       failure = _message(e);
@@ -632,6 +803,7 @@ class _WorkspaceState extends State<Workspace> {
     });
     if (session.paused || session.failure != null) return;
     revealTab();
+    if (session.development) return;
     try {
       await refresh();
     } catch (e) {
@@ -653,24 +825,28 @@ class _WorkspaceState extends State<Workspace> {
     });
   }
 
-  void resume(_Session session) {
-    if (!tabs.isCurrent(session) || !session.paused) return;
+  void restart(_Session session) {
     if (session.account != null && session.account!.id != user?.id) {
       setState(
-        () => error = tr(
-          'Switch back to the original account to resume.',
-          '请切换回原账户再继续。',
-        ),
+        () => error = session.paused
+            ? tr(
+                'Switch back to the original account to resume.',
+                '请切换回原账户再继续。',
+              )
+            : tr(
+                'Switch back to the original account to retry.',
+                '请切换回原账户再重试。',
+              ),
       );
       return;
     }
-    if (!tabs.resume(session)) return;
+    if (!tabs.restart(session)) return;
     setState(() => error = note = null);
-    run(session);
+    revealTab();
   }
 
   void close(_Session session) {
-    if (!session.paused && session.failure == null) return;
+    if (!session.removable) return;
     setState(() => tabs.close(session));
     revealTab();
   }
@@ -745,8 +921,8 @@ class _WorkspaceState extends State<Workspace> {
               ],
             ),
           ),
-          if (session.preparing || session.paused) ...[
-            if (!session.paused || (event != null && event.total > 0))
+          if (session.preparing || session.paused || session.queued) ...[
+            if (session.preparing || (event != null && event.total > 0))
               LinearProgressIndicator(
                 value: event == null || event.total == 0
                     ? null
@@ -754,17 +930,13 @@ class _WorkspaceState extends State<Workspace> {
               ),
             if (event != null && event.total > 0)
               Text(_transferSummary(session)),
-            if (session.canCancel || session.paused)
+            if (session.canCancel || session.removable)
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 spacing: 8,
                 children: [
                   if (session.paused)
-                    FilledButton(
-                      key: ValueKey(busy),
-                      onPressed: busy ? null : () => resume(session),
-                      child: Text(tr('Resume', '继续')),
-                    )
+                    restartButton(session, filled: true)
                   else if (session.canPause)
                     TextButton(
                       key: ValueKey((_Stop.pause, stopping)),
@@ -777,7 +949,7 @@ class _WorkspaceState extends State<Workspace> {
                     key: ValueKey((_Stop.cancel, stopping)),
                     onPressed: stopping
                         ? null
-                        : session.paused
+                        : session.removable
                         ? () => close(session)
                         : () => stop(session, _Stop.cancel),
                     child: Text(tr('Cancel', '取消')),
@@ -790,11 +962,7 @@ class _WorkspaceState extends State<Workspace> {
             Row(
               spacing: 8,
               children: [
-                FilledButton(
-                  key: ValueKey(busy),
-                  onPressed: busy ? null : () => retry(session),
-                  child: Text(tr('Retry', '重试')),
-                ),
+                restartButton(session, filled: true),
                 TextButton(
                   onPressed: () => close(session),
                   child: Text(tr('Close', '关闭')),
@@ -943,7 +1111,7 @@ class _WorkspaceState extends State<Workspace> {
         active.firstOrNull;
     final page = tabs.page;
     final session = tabs.sessions[current?.id];
-    final preparing = tabs.preparing;
+    final preparing = tabs.preparing || creatingDevelopment;
     final immersive = page == _Page.home && current != null;
     final content = Stack(
       fit: StackFit.expand,
@@ -1005,6 +1173,7 @@ class _WorkspaceState extends State<Workspace> {
               onHome: (r) => select(r, _Page.home),
               onChange: refresh,
               onPlay: play,
+              onDevelop: develop,
               onAdd: add,
               guard: guard,
             ),

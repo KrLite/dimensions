@@ -211,9 +211,38 @@ pub fn running_games(preview: bool) -> Result<Vec<RunningGame>, String> {
 }
 
 pub fn list_instances(preview: bool) -> Result<Vec<Instance>, String> {
+    instances_by_kind(preview, false)
+}
+pub fn development_instances(preview: bool) -> Result<Vec<Instance>, String> {
+    instances_by_kind(preview, true)
+}
+pub fn create_development(
+    id: String,
+    preview: bool,
+    count: u32,
+    memory: u32,
+    server: String,
+) -> Result<Vec<Instance>, String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    Ok(migration::develop(&root, &id, count, memory, server)?
+        .into_iter()
+        .map(|v| instance(&root, v))
+        .collect())
+}
+pub fn discard_development(id: String, preview: bool) -> Result<(), String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    migration::discard(&root, &id)
+}
+pub fn physical_memory_mb() -> u32 {
+    dimensions_core::runtime_memory_mb()
+}
+fn instances_by_kind(preview: bool, development: bool) -> Result<Vec<Instance>, String> {
     let root = data(preview)?;
     Ok(library::list(&root.join("instances"))?
         .into_iter()
+        .filter(|row| migration::development(&root, &row.id).is_some() == development)
         .map(|v| instance(&root, v))
         .collect())
 }

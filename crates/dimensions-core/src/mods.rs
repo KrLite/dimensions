@@ -1,8 +1,13 @@
-use crate::{library::Instance, neo_mod};
-use serde::{Deserialize, Serialize};
+mod preflight;
+
+use crate::{library::Instance, neo_mod, requirements};
+use serde::{
+    Deserialize, Serialize,
+    de::{DeserializeOwned, IgnoredAny},
+};
 use std::{
     fs::{self, File},
-    io::{self, BufReader, ErrorKind, Read},
+    io::{self, BufReader, ErrorKind, Read, Seek},
     path::{Path, PathBuf},
 };
 use tempfile::NamedTempFile;
@@ -24,34 +29,21 @@ impl Target {
         }
         Err("This instance uses Vanilla".into())
     }
+}
 
-    fn display(self, file: &File) -> io::Result<(String, String)> {
-        match self {
-            Self::Fabric => {
-                let item = inspect(file)?;
-                Ok((
-                    item.name
-                        .filter(|n| !n.trim().is_empty())
-                        .unwrap_or(item.id),
-                    item.version,
-                ))
-            }
-            Self::NeoForge => {
-                let entries = neo_mod::inspect(file)?;
-                let version = entries
-                    .first()
-                    .ok_or_else(|| io::Error::other("Empty NeoForge JAR"))?
-                    .version
-                    .clone();
-                let name = entries
-                    .iter()
-                    .map(|m| m.name.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                Ok((name, version))
-            }
-        }
-    }
+fn neo_display(file: &File) -> io::Result<(String, String)> {
+    let entries = neo_mod::inspect(file)?;
+    let version = entries
+        .first()
+        .ok_or_else(|| io::Error::other("Empty NeoForge JAR"))?
+        .version
+        .clone();
+    let name = entries
+        .iter()
+        .map(|m| m.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    Ok((name, version))
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -60,15 +52,35 @@ pub struct Mod {
     pub name: String,
     pub version: String,
     pub enabled: bool,
+    pub issues: Vec<ModIssue>,
 }
 
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct ModIssue {
+    pub id: String,
+    pub constraint: String,
+    pub installed: Option<String>,
+    pub disabled: Option<String>,
+}
+
+// Import, toggling and log repair only need the identity, not dependency metadata.
 #[derive(Deserialize)]
-struct Fabric {
+struct Fabric<T = IgnoredAny> {
     #[serde(default, rename = "schemaVersion")]
     schema_version: u32,
     id: String,
     name: Option<String>,
     version: String,
+    #[serde(default)]
+    environment: T,
+    #[serde(default)]
+    side: T,
+    #[serde(default)]
+    depends: T,
+    #[serde(default)]
+    provides: T,
+    #[serde(default)]
+    jars: T,
 }
 
 fn metadata(path: &Path) -> io::Result<fs::Metadata> {
@@ -136,9 +148,29 @@ fn jar_name(filename: &str) -> io::Result<&str> {
     Ok(jar)
 }
 
-fn inspect(file: &File) -> io::Result<Fabric> {
-    const LIMIT: u64 = 1024 * 1024;
-    let mut archive = ZipArchive::new(BufReader::new(file))?;
+fn read_entry<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    name: &str,
+    limit: u64,
+) -> io::Result<Vec<u8>> {
+    let entry = archive
+        .by_name(name)
+        .map_err(|e| io::Error::other(format!("Cannot read {name}: {e}")))?;
+    let size = entry.size();
+    if !entry.is_file() || size > limit {
+        return Err(io::Error::other(format!("Invalid {name} entry")));
+    }
+    let mut bytes = Vec::with_capacity(size as usize);
+    entry.take(size + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != size {
+        return Err(io::Error::other(format!("Incorrect {name} size")));
+    }
+    Ok(bytes)
+}
+
+fn read_fabric<R: Read + Seek, T: Default + DeserializeOwned>(
+    archive: &mut ZipArchive<R>,
+) -> io::Result<Fabric<T>> {
     if archive.file_names().any(|name| {
         name.contains(['\\', '\0'])
             || name
@@ -153,26 +185,10 @@ fn inspect(file: &File) -> io::Result<Fabric> {
     }) {
         return Err(io::Error::other("Unsafe JAR entry"));
     }
-    let entry = archive
-        .by_name("fabric.mod.json")
-        .map_err(|e| io::Error::other(format!("Cannot read fabric.mod.json: {e}")))?;
-    let size = entry.size();
-    if !entry.is_file() || size > LIMIT {
-        return Err(io::Error::other("Invalid fabric.mod.json entry"));
-    }
-    let mut bytes = Vec::with_capacity(size as usize);
-    entry.take(LIMIT + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 != size {
-        return Err(io::Error::other("Incorrect fabric.mod.json size"));
-    }
-    let fabric: Fabric = serde_json::from_slice(&bytes)?;
-    let id = fabric.id.as_bytes();
+    let bytes = read_entry(archive, "fabric.mod.json", 1024 * 1024)?;
+    let fabric: Fabric<T> = serde_json::from_slice(&bytes)?;
     if fabric.schema_version > 1
-        || !(2..=64).contains(&id.len())
-        || !id[0].is_ascii_lowercase()
-        || !id
-            .iter()
-            .all(|&b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_'))
+        || !requirements::valid_id(&fabric.id)
         || fabric.version.is_empty()
         || fabric.version.len() > 256
         || fabric
@@ -182,6 +198,10 @@ fn inspect(file: &File) -> io::Result<Fabric> {
         return Err(io::Error::other("Invalid Fabric mod schema, ID or version"));
     }
     Ok(fabric)
+}
+
+fn inspect(file: &File) -> io::Result<Fabric> {
+    read_fabric(&mut ZipArchive::new(BufReader::new(file))?)
 }
 
 fn installed(path: &Path) -> io::Result<Fabric> {
@@ -236,26 +256,35 @@ pub fn enabled_versions(
     Ok(versions)
 }
 
-pub fn list(game: &Path, target: Target) -> Result<Vec<Mod>, String> {
+pub fn list(game: &Path, target: Target, minecraft: &str) -> Result<Vec<Mod>, String> {
     let dir = match directory(game, false) {
         Ok(dir) => dir,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e.to_string()),
     };
     let mut mods = Vec::new();
+    let mut preflight = preflight::Preflight::default();
     visit(&dir, |filename, path| {
         regular(path)?;
         let file = File::open(path)?;
-        let (name, version) = target.display(&file).unwrap_or_default();
+        let enabled = filename.ends_with(".jar");
+        let (name, version) = match target {
+            Target::Fabric => preflight.inspect(&file, mods.len(), enabled),
+            Target::NeoForge => neo_display(&file).unwrap_or_default(),
+        };
         mods.push(Mod {
-            enabled: filename.ends_with(".jar"),
+            enabled,
             filename,
             name,
             version,
+            issues: Vec::new(),
         });
         Ok(())
     })
     .map_err(|e| e.to_string())?;
+    if target == Target::Fabric {
+        preflight.check(&mut mods, minecraft);
+    }
     mods.sort_unstable_by(|a, b| {
         a.name
             .cmp(&b.name)
@@ -349,13 +378,45 @@ fn install(game: &Path, source: &Path, target: Target) -> io::Result<()> {
 }
 
 pub fn toggle(game: &Path, filename: &str, loader: Target) -> Result<(), String> {
-    switch(game, filename, loader).map_err(|e| e.to_string())
+    switch(game, filename, loader, None).map_err(|e| e.to_string())
 }
 
-fn switch(game: &Path, filename: &str, loader: Target) -> io::Result<()> {
+pub fn enable_dependency(
+    game: &Path,
+    minecraft: &str,
+    dependency: &str,
+    filename: &str,
+) -> Result<(), String> {
+    switch(
+        game,
+        filename,
+        Target::Fabric,
+        Some((minecraft, dependency)),
+    )
+    .map_err(|e| e.to_string())
+}
+
+fn switch(
+    game: &Path,
+    filename: &str,
+    loader: Target,
+    repair: Option<(&str, &str)>,
+) -> io::Result<()> {
     let jar = jar_name(filename)?;
     let dir = directory(game, false)?;
     let _lock = lock(game)?;
+    if let Some((minecraft, dependency)) = repair {
+        let current = list(game, loader, minecraft).map_err(io::Error::other)?;
+        if !current
+            .iter()
+            .flat_map(|m| &m.issues)
+            .any(|issue| issue.id == dependency && issue.disabled.as_deref() == Some(filename))
+        {
+            return Err(io::Error::other(
+                "Mods changed. Check the dependency again.",
+            ));
+        }
+    }
     let source = dir.join(filename);
     regular(&source)?;
     let target = if jar == filename {
@@ -421,7 +482,12 @@ mod tests {
         import(&game, &dep, neo).unwrap();
         import(&game, &leaf, neo).unwrap();
         assert!(toggle(&game, "lib.jar", neo).is_err());
-        assert!(list(&game, neo).unwrap().iter().all(|m| m.enabled));
+        assert!(
+            list(&game, neo, "26.3")
+                .unwrap()
+                .iter()
+                .all(|m| m.enabled && m.issues.is_empty())
+        );
         toggle(&game, "leaf.jar", neo).unwrap();
         toggle(&game, "lib.jar", neo).unwrap();
         assert!(toggle(&game, "leaf.jar.disabled", neo).is_err());
@@ -438,7 +504,7 @@ mod tests {
     fn imports_and_switches_only_the_selected_jar() {
         let root = tempfile::tempdir().unwrap();
         let game = root.path().join("games/instance");
-        assert!(list(&game, Target::Fabric).unwrap().is_empty());
+        assert!(list(&game, Target::Fabric, "1.21.11").unwrap().is_empty());
         assert!(!game.exists());
         let source = root.path().join("one.jar");
         jar(&source, &[("fabric.mod.json", LEAF)]);
@@ -453,26 +519,28 @@ mod tests {
         fs::write(dir.join("notes.txt"), "ignore").unwrap();
         toggle(&game, "one.jar", Target::Fabric).unwrap();
         assert_eq!(
-            list(&game, Target::Fabric).unwrap(),
+            list(&game, Target::Fabric, "1.21.11").unwrap(),
             [
                 Mod {
                     filename: "one.jar.disabled".into(),
                     name: "Leaf".into(),
                     version: "1.2".into(),
                     enabled: false,
+                    issues: Vec::new(),
                 },
                 Mod {
                     filename: "two.jar".into(),
                     name: "wood".into(),
                     version: "2".into(),
                     enabled: true,
+                    issues: Vec::new(),
                 },
             ]
         );
         assert!(!dir.join("one.jar").exists());
         toggle(&game, "one.jar.disabled", Target::Fabric).unwrap();
         assert!(
-            list(&game, Target::Fabric)
+            list(&game, Target::Fabric, "1.21.11")
                 .unwrap()
                 .iter()
                 .all(|m| m.enabled)
@@ -485,6 +553,222 @@ mod tests {
             fs::read(dir.join("two.jar")).unwrap(),
             fs::read(other).unwrap()
         );
+    }
+
+    #[test]
+    fn preflight_checks_only_enabled_client_dependencies_against_the_instance() {
+        let root = tempfile::tempdir().unwrap();
+        let game = root.path();
+        let dir = directory(game, true).unwrap();
+        let meta = "fabric.mod.json";
+        jar(
+            &dir.join("client.jar"),
+            &[(
+                meta,
+                r#"{
+            "schemaVersion":1,"id":"client","version":"1","environment":"client",
+            "depends":{"minecraft":["26.3","26.4.x"],"java":">=25","fabricloader":">=1",
+                       "other":"~2.1","opaque":">2","unknown":"bad range","invalid/id":"*"},
+            "recommends":{"optional":"*"},"suggests":{"another":"*"},"breaks":{"other":"*"}
+        }"#,
+            )],
+        );
+        jar(
+            &dir.join("other.jar"),
+            &[(meta, r#"{"id":"other","version":"2.2"}"#)],
+        );
+        jar(
+            &dir.join("opaque.jar"),
+            &[(meta, r#"{"id":"opaque","version":"snapshot"}"#)],
+        );
+        jar(
+            &dir.join("server.jar"),
+            &[(
+                meta,
+                r#"{"id":"server","version":"1","environment":"server","depends":{"absent":"*"}}"#,
+            )],
+        );
+        jar(
+            &dir.join("off.jar.disabled"),
+            &[(
+                meta,
+                r#"{"id":"off","version":"1","depends":{"absent":"*"}}"#,
+            )],
+        );
+        let rows = list(game, Target::Fabric, "1.21.11").unwrap();
+        assert_eq!(rows[0].filename, "client.jar");
+        assert!(rows[1..].iter().all(|m| m.issues.is_empty()));
+        let found: Vec<_> = rows[0]
+            .issues
+            .iter()
+            .map(|issue| {
+                (
+                    issue.id.as_str(),
+                    issue.constraint.as_str(),
+                    issue.installed.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("fabricloader", ">=1", Some(crate::library::FABRIC_VERSION)),
+                ("java", ">=25", Some("21")),
+                ("minecraft", "26.3 || 26.4.x", Some("1.21.11")),
+                ("other", "~2.1", Some("2.2")),
+            ]
+        );
+        let rows = list(game, Target::Fabric, "26.4.1").unwrap();
+        assert_eq!(
+            rows[0]
+                .issues
+                .iter()
+                .map(|i| i.id.as_str())
+                .collect::<Vec<_>>(),
+            ["fabricloader", "other"]
+        );
+    }
+
+    #[test]
+    fn preflight_offers_only_a_unique_compatible_file_and_tracks_toggles() {
+        let root = tempfile::tempdir().unwrap();
+        let game = root.path();
+        let dir = directory(game, true).unwrap();
+        let meta = "fabric.mod.json";
+        jar(
+            &dir.join("seed.jar"),
+            &[(
+                meta,
+                r#"{"id":"seed","version":"1","depends":{"leaf":[">=1.1 <2","3.x"]}}"#,
+            )],
+        );
+        jar(
+            &dir.join("old.jar.disabled"),
+            &[(meta, r#"{"id":"leaf","version":"1.0"}"#)],
+        );
+        jar(
+            &dir.join("server.jar.disabled"),
+            &[(
+                meta,
+                r#"{"id":"leaf","version":"1.2","environment":"server"}"#,
+            )],
+        );
+        let issues = || {
+            list(game, Target::Fabric, "1.21.11")
+                .unwrap()
+                .into_iter()
+                .find(|m| m.filename == "seed.jar")
+                .unwrap()
+                .issues
+        };
+        assert_eq!(
+            issues(),
+            [ModIssue {
+                id: "leaf".into(),
+                constraint: ">=1.1 <2 || 3.x".into(),
+                installed: None,
+                disabled: None
+            }]
+        );
+        let candidate = "Actual File.jar.disabled";
+        jar(&dir.join(candidate), &[(meta, LEAF)]);
+        assert_eq!(issues()[0].disabled.as_deref(), Some(candidate));
+        let other = dir.join("other.jar");
+        jar(
+            &other,
+            &[(
+                meta,
+                r#"{"id":"other","version":"1","depends":{"leaf":">=4"}}"#,
+            )],
+        );
+        assert_eq!(issues()[0].disabled, None);
+        assert!(enable_dependency(game, "1.21.11", "leaf", candidate).is_err());
+        assert!(dir.join(candidate).is_file());
+        fs::remove_file(other).unwrap();
+        enable_dependency(game, "1.21.11", "leaf", candidate).unwrap();
+        assert!(issues().is_empty());
+        toggle(game, "Actual File.jar", Target::Fabric).unwrap();
+        let alias = "replacement.jar.disabled";
+        jar(
+            &dir.join(alias),
+            &[(
+                meta,
+                r#"{"id":"replacement","version":"3.1","provides":["leaf"]}"#,
+            )],
+        );
+        assert_eq!(issues()[0].disabled, None);
+        toggle(game, alias, Target::Fabric).unwrap();
+        assert!(issues().is_empty());
+        toggle(game, "replacement.jar", Target::Fabric).unwrap();
+        toggle(game, "old.jar.disabled", Target::Fabric).unwrap();
+        let wrong = issues();
+        assert_eq!(wrong[0].installed.as_deref(), Some("1.0"));
+        assert_eq!(wrong[0].disabled, None);
+    }
+
+    #[test]
+    fn nested_providers_belong_to_the_outer_file_and_incomplete_scans_fail_open() {
+        use std::io::Cursor;
+        fn bundle(meta: &str, child: Option<&[u8]>) -> Vec<u8> {
+            let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+            zip.start_file("fabric.mod.json", SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(meta.as_bytes()).unwrap();
+            if let Some(bytes) = child {
+                zip.start_file("libs/child.jar", SimpleFileOptions::default())
+                    .unwrap();
+                zip.write_all(bytes).unwrap();
+            }
+            zip.finish().unwrap().into_inner()
+        }
+        let root = tempfile::tempdir().unwrap();
+        let game = root.path();
+        let dir = directory(game, true).unwrap();
+        let outer = r#"{"id":"outer","version":"1","jars":[{"file":"libs/child.jar"}]}"#;
+        let inner = bundle(r#"{"id":"inner","version":"2","provides":["alias"]}"#, None);
+        let middle = bundle(
+            r#"{"id":"middle","version":"1","jars":[{"file":"libs/child.jar"}]}"#,
+            Some(&inner),
+        );
+        let parent = bundle(outer, Some(&middle));
+        fs::write(dir.join("pack.jar.disabled"), &parent).unwrap();
+        jar(
+            &dir.join("seed.jar"),
+            &[(
+                "fabric.mod.json",
+                r#"{"id":"seed","version":"1","depends":{"alias":">=2","inner":"*","missing":"*","java":">=25"}}"#,
+            )],
+        );
+        let issues = || {
+            list(game, Target::Fabric, "1.21.11")
+                .unwrap()
+                .into_iter()
+                .find(|m| m.filename == "seed.jar")
+                .unwrap()
+                .issues
+        };
+        let disabled = issues();
+        assert_eq!(disabled.len(), 4);
+        assert!(
+            disabled[..2]
+                .iter()
+                .all(|i| i.disabled.as_deref() == Some("pack.jar.disabled"))
+        );
+        toggle(game, "pack.jar.disabled", Target::Fabric).unwrap();
+        assert_eq!(
+            issues().iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
+            ["java", "missing"]
+        );
+        let mut deep = parent;
+        for _ in 0..3 {
+            deep = bundle(outer, Some(&deep));
+        }
+        for unreadable in [deep, bundle(outer, Some(b"not a zip")), bundle(outer, None)] {
+            fs::write(dir.join("pack.jar"), unreadable).unwrap();
+            let uncertain = issues();
+            assert_eq!(uncertain.len(), 1);
+            assert_eq!(uncertain[0].id, "java");
+        }
     }
 
     #[test]
@@ -565,7 +849,7 @@ mod tests {
         let game = root.path();
         let dir = directory(game, true).unwrap();
         fs::write(dir.join("bad.jar"), b"broken").unwrap();
-        let rows = list(game, Target::Fabric).unwrap();
+        let rows = list(game, Target::Fabric, "1.21.11").unwrap();
         assert!(rows[0].enabled && rows[0].version.is_empty());
         toggle(game, "bad.jar", Target::Fabric).unwrap();
         assert!(toggle(game, "bad.jar.disabled", Target::Fabric).is_err());
@@ -573,7 +857,7 @@ mod tests {
         jar(&good, &[("fabric.mod.json", LEAF)]);
         import(game, &good, Target::Fabric).unwrap();
         assert!(
-            list(game, Target::Fabric)
+            list(game, Target::Fabric, "1.21.11")
                 .unwrap()
                 .iter()
                 .any(|item| item.enabled && item.name == "Leaf")
@@ -622,13 +906,13 @@ mod tests {
         fs::remove_file(&game).unwrap();
         fs::create_dir(&game).unwrap();
         symlink(root.path(), &dir).unwrap();
-        assert!(list(&game, Target::Fabric).is_err());
+        assert!(list(&game, Target::Fabric, "1.21.11").is_err());
         assert!(import(&game, &outside, Target::Fabric).is_err());
         assert!(toggle(&game, "outside.jar", Target::Fabric).is_err());
         fs::remove_file(&dir).unwrap();
         import(&game, &outside, Target::Fabric).unwrap();
         symlink(&outside, dir.join("linked.jar")).unwrap();
-        assert!(list(&game, Target::Fabric).is_err());
+        assert!(list(&game, Target::Fabric, "1.21.11").is_err());
         assert!(toggle(&game, "linked.jar", Target::Fabric).is_err());
         let target = dir.join("outside.jar.disabled");
         symlink(root.path().join("missing"), &target).unwrap();

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 use uuid::Uuid;
 
-const FABRIC_VERSION: &str = "0.20.1";
+pub(crate) const FABRIC_VERSION: &str = "0.20.1";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "version", try_from = "StoredLoader")]

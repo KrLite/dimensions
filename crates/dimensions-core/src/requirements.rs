@@ -12,7 +12,7 @@ pub struct Requirement {
 
 const MAX_REQUIREMENTS: usize = 32;
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     (2..=64).contains(&id.len())
         && id.as_bytes()[0].is_ascii_lowercase()
         && id
@@ -253,6 +253,82 @@ impl Constraint<'_> {
     }
 }
 
+fn family(text: &str) -> Option<Constraint<'_>> {
+    let mut parts = text.split('.');
+    let major = parts.next()?;
+    let minor = parts.next();
+    if !number(major) || minor.is_some_and(|n| !number(n)) || parts.next().is_some() {
+        return None;
+    }
+    Some(Constraint::Family(major, minor))
+}
+
+fn predicate(term: &str, version: Option<Version<'_>>) -> Option<bool> {
+    use Constraint::*;
+    let rule = if let Some(v) = term.strip_prefix(">=") {
+        Min(Version::parse(v)?, true)
+    } else if let Some(v) = term.strip_prefix("<=") {
+        Max(Version::parse(v)?, true)
+    } else if let Some(v) = term.strip_prefix('>') {
+        Min(Version::parse(v)?, false)
+    } else if let Some(v) = term.strip_prefix('<') {
+        Max(Version::parse(v)?, false)
+    } else if let Some(v) = term.strip_prefix(['~', '^']) {
+        // Fabric's ^ retains the major even for 0.x; ~ also retains the minor.
+        let min = Version::parse(v)?;
+        let mut parts = min.core.split('.');
+        let major = parts.next()?;
+        let minor = term.starts_with('~').then(|| parts.next().unwrap_or("0"));
+        return Some(
+            version.is_some_and(|v| Min(min, true).accepts(v) && Family(major, minor).accepts(v)),
+        );
+    } else {
+        let v = term.strip_prefix('=').unwrap_or(term);
+        if let Some((base, "x" | "X" | "*")) = v.rsplit_once('.') {
+            family(base)?
+        } else {
+            Exact(Version::parse(v)?)
+        }
+    };
+    Some(version.is_some_and(|v| rule.accepts(v)))
+}
+
+// A missing version still requires a recognizable predicate. Unknown syntax or
+// an opaque installed version must not turn into a diagnosis or an enable action.
+pub(crate) fn fabric_matches(spec: &serde_json::Value, version: Option<&str>) -> Option<bool> {
+    let alternatives = match spec {
+        serde_json::Value::String(_) => std::slice::from_ref(spec),
+        serde_json::Value::Array(items) if (1..=32).contains(&items.len()) => items.as_slice(),
+        _ => return None,
+    };
+    let parsed = version
+        .and_then(Version::parse)
+        .filter(|v| v.pre != Some(""));
+    let mut unknown = false;
+    for item in alternatives {
+        let text = item.as_str()?;
+        if text.len() > 512 || text.trim().is_empty() || text.chars().any(char::is_control) {
+            return None;
+        }
+        let mut matches = true;
+        for term in text.split_ascii_whitespace() {
+            if term == "*" {
+                matches &= version.is_some();
+            } else if let Some(result) = predicate(term, parsed) {
+                matches &= result;
+                unknown |= version.is_some() && parsed.is_none();
+            } else {
+                unknown = true;
+                matches = false;
+            }
+        }
+        if matches {
+            return Some(true);
+        }
+    }
+    (!unknown).then_some(false)
+}
+
 fn endpoint(text: &str) -> Option<(Version<'_>, bool)> {
     if let Some(v) = text.strip_suffix(" (inclusive)") {
         Some((Version::parse(v)?, true))
@@ -287,14 +363,7 @@ fn constraint(text: &str) -> Option<Constraint<'_>> {
         }
         Between(min, left, max, right)
     } else {
-        let family = text.strip_prefix("any ")?.strip_suffix(".x version")?;
-        let mut parts = family.split('.');
-        let major = parts.next()?;
-        let minor = parts.next();
-        if !number(major) || minor.is_some_and(|n| !number(n)) || parts.next().is_some() {
-            return None;
-        }
-        Family(major, minor)
+        family(text.strip_prefix("any ")?.strip_suffix(".x version")?)?
     })
 }
 
@@ -307,6 +376,41 @@ mod tests {
             "Mod 'Example' (example) 1.0 requires {rule} of 'Library' (library), which is missing!"
         );
         parse(&line).pop().unwrap()
+    }
+
+    #[test]
+    fn fabric_predicates_combine_alternatives_and_conjunctions() {
+        use serde_json::json;
+        let range = json!([">=1.2-rc.2 <1.3-", "2.0.x"]);
+        for v in ["1.2-rc.10", "1.2.4+mc1.21", "2", "2.0.1"] {
+            assert_eq!(fabric_matches(&range, Some(v)), Some(true), "{v}");
+        }
+        for v in ["1.2-rc.1", "1.3-beta", "2.1"] {
+            assert_eq!(fabric_matches(&range, Some(v)), Some(false), "{v}");
+        }
+        for (rule, yes, no) in [
+            ("^0.2.1", "0.9", "1.0"),
+            ("~1.21.1", "1.21.11", "1.22"),
+            ("=2.0+build", "2", "2-rc"),
+            (">1 <=2", "2", "1.0"),
+            ("1.*", "1.2", "2"),
+        ] {
+            assert_eq!(fabric_matches(&json!(rule), Some(yes)), Some(true));
+            assert_eq!(fabric_matches(&json!(rule), Some(no)), Some(false));
+        }
+        assert_eq!(fabric_matches(&json!("*"), Some("snapshot")), Some(true));
+        assert_eq!(fabric_matches(&json!("*"), None), Some(false));
+        assert_eq!(fabric_matches(&range, Some("snapshot")), None);
+        for spec in [
+            json!([]),
+            json!(["1", "???"]),
+            json!("1 || 2"),
+            json!(" "),
+            json!({}),
+        ] {
+            assert_eq!(fabric_matches(&spec, None), None);
+            assert_eq!(fabric_matches(&spec, Some("3")), None);
+        }
     }
 
     #[test]

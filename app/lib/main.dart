@@ -14,6 +14,7 @@ import 'package:prism_ui/prism_ui.dart';
 
 import 'home.dart';
 import 'instance.dart';
+import 'local_server.dart';
 import 'mods.dart';
 import 'pack.dart' as modpack;
 import 'src/rust/api.dart';
@@ -290,6 +291,7 @@ class _SessionTabs {
   }
 
   void disconnected(_Session session, List<RunningGame> games) {
+    if (!isCurrent(session)) return;
     final next = games.where((g) => g.id == session.row.id).firstOrNull;
     if (next == null) {
       close(session);
@@ -703,6 +705,8 @@ bool _testSessionTabs() {
   detached.select(client);
   detached.disconnected(client, [replacementGame]);
   assert(detached.ownsGame(detached.sessions['b']!, 43));
+  detached.disconnected(client, [games.last]);
+  assert(detached.ownsGame(detached.sessions['b']!, 43));
   assert(
     detached.topSessions.single == detached.page && !detached.select(client),
   );
@@ -1095,7 +1099,8 @@ class _WorkspaceState extends State<Workspace> {
           : selected
           ? (colors.primaryContainer, colors.onPrimaryContainer)
           : (colors.surfaceContainerHigh, colors.onSurface);
-      final status = '${client.clientStatus} · ${client.modeLabel}';
+      final target = client.row.server ?? tr('Main menu', '主菜单');
+      final status = '${client.clientStatus} · $target';
       return SizedBox(
         key: ObjectKey(client),
         width: width,
@@ -1130,10 +1135,12 @@ class _WorkspaceState extends State<Workspace> {
           },
           child: Semantics(
             liveRegion: selected || failed,
-            label: '${client.title}, ${client.modeLabel}, ${client.stageText}',
+            label:
+                '${client.title}, ${client.modeLabel}, $target, ${client.stageText}',
             excludeSemantics: true,
             child: Tooltip(
-              message: '${client.title} · $status\n${_description(client.row)}',
+              message:
+                  '${client.title} · ${client.modeLabel} · $status\n${_description(client.row)}',
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -1247,7 +1254,10 @@ class _WorkspaceState extends State<Workspace> {
                           child: Text(
                             [
                               ?session.modeLabel,
-                              ?session.account?.name,
+                              if (session.development)
+                                session.row.server ?? tr('Main menu', '主菜单')
+                              else
+                                ?session.account?.name,
                               _description(row),
                               session.stageText,
                             ].join(' · '),
@@ -1598,6 +1608,7 @@ class _WorkspaceState extends State<Workspace> {
                 signedIn: user != null,
                 current: current,
                 modRevision: modRevision[current?.id] ?? 0,
+                visible: page == _Page.library,
                 onRepaired: repaired,
                 locked:
                     preparing ||

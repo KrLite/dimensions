@@ -22,6 +22,7 @@ part 'create.dart';
 part 'library.dart';
 part 'worlds.dart';
 part 'logs.dart';
+part 'gallery.dart';
 part 'preferences.dart';
 part 'transfers.dart';
 

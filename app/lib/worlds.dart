@@ -8,8 +8,22 @@ extension on World {
   String get details {
     return [
       if (backup) tr('Backup', '备份'),
-      if (modified > 0)
-        DateTime.fromMillisecondsSinceEpoch(modified * 1000)
+      if (mode case final int m when m >= 0 && m < 4)
+        [
+          tr('Survival', '生存'),
+          tr('Creative', '创造'),
+          tr('Adventure', '冒险'),
+          tr('Spectator', '旁观'),
+        ][m],
+      if (difficulty case final int d when d >= 0 && d < 4)
+        [
+          tr('Peaceful', '和平'),
+          tr('Easy', '简单'),
+          tr('Normal', '普通'),
+          tr('Hard', '困难'),
+        ][d],
+      if ((played ?? modified) > 0)
+        DateTime.fromMillisecondsSinceEpoch((played ?? modified) * 1000)
             .toString()
             .substring(0, 16),
       if (folder != name) folder,

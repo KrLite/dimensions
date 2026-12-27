@@ -166,6 +166,11 @@ Future<void> copyWorld({
 Future<SessionReport> sessionLog({required bool preview, required String id}) =>
     RustLib.instance.api.crateApiSessionLog(preview: preview, id: id);
 
+Future<List<String>> listScreenshots({
+  required bool preview,
+  required String id,
+}) => RustLib.instance.api.crateApiListScreenshots(preview: preview, id: id);
+
 Future<void> openFolder({
   required bool preview,
   required String id,
@@ -754,6 +759,9 @@ class World {
   final String name;
   final String? icon;
   final PlatformInt64 modified;
+  final int? mode;
+  final int? difficulty;
+  final PlatformInt64? played;
   final bool backup;
 
   const World({
@@ -761,6 +769,9 @@ class World {
     required this.name,
     this.icon,
     required this.modified,
+    this.mode,
+    this.difficulty,
+    this.played,
     required this.backup,
   });
 
@@ -770,6 +781,9 @@ class World {
       name.hashCode ^
       icon.hashCode ^
       modified.hashCode ^
+      mode.hashCode ^
+      difficulty.hashCode ^
+      played.hashCode ^
       backup.hashCode;
 
   @override
@@ -781,5 +795,8 @@ class World {
           name == other.name &&
           icon == other.icon &&
           modified == other.modified &&
+          mode == other.mode &&
+          difficulty == other.difficulty &&
+          played == other.played &&
           backup == other.backup;
 }

@@ -482,6 +482,9 @@ pub struct World {
     pub name: String,
     pub icon: Option<String>,
     pub modified: i64,
+    pub mode: Option<i32>,
+    pub difficulty: Option<i32>,
+    pub played: Option<i64>,
     pub backup: bool,
 }
 
@@ -495,6 +498,9 @@ pub fn list_worlds(id: String, preview: bool) -> Result<Vec<World>, String> {
             name: w.name,
             icon: w.icon,
             modified: w.modified,
+            mode: w.mode,
+            difficulty: w.difficulty,
+            played: w.played,
             backup: w.backup,
         })
         .collect())
@@ -578,6 +584,37 @@ pub fn session_log(preview: bool, id: String) -> Result<SessionReport, String> {
         advice: advice.unwrap_or_default().to_owned(),
         text,
     })
+}
+pub fn list_screenshots(preview: bool, id: String) -> Result<Vec<String>, String> {
+    let _stable = storage(&data(preview)?, false)?;
+    let dir = game(preview, &id)?.join("screenshots");
+    if !dir.try_exists().map_err(|e| e.to_string())? {
+        return Ok(vec![]);
+    }
+    if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Err("Invalid screenshots directory".into());
+    }
+    let mut images = Vec::new();
+    for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        let Some(name) = path.to_str() else { continue };
+        if !path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+            matches!(
+                e.to_ascii_lowercase().as_str(),
+                "png" | "jpg" | "jpeg" | "webp"
+            )
+        }) {
+            continue;
+        }
+        let Ok(meta) = path.symlink_metadata() else {
+            continue;
+        };
+        if meta.is_file() {
+            images.push((meta.modified().ok(), name.to_owned()));
+        }
+    }
+    images.sort_unstable_by(|a, b| b.cmp(a));
+    Ok(images.into_iter().map(|(_, path)| path).collect())
 }
 pub fn open_folder(preview: bool, id: String, screenshots: bool) -> Result<(), String> {
     let mut folder = game(preview, &id)?;

@@ -704,10 +704,14 @@ class _EditorState extends State<_Editor> {
             ],
           );
     if (!clear && file == null) return;
-    await setCover(preview: _preview, id: row.id, path: file?.path);
+    await applyCover(row, file?.path);
+  });
+  Future<void> applyCover(Instance row, String? path) async {
+    await setCover(preview: _preview, id: row.id, path: path);
     if (row.coverPath != null) await FileImage(File(row.coverPath!)).evict();
     await widget.refresh();
-  });
+  }
+
   @override
   Widget build(BuildContext context) {
     final row = widget.row;
@@ -787,13 +791,21 @@ class _EditorState extends State<_Editor> {
           children: [
             for (final screenshots in [false, true])
               TextButton(
-                onPressed: () => widget.guard(
-                  () => openFolder(
-                    preview: _preview,
-                    id: row.id,
-                    screenshots: screenshots,
-                  ),
-                ),
+                onPressed: () => widget.guard(() async {
+                  if (!screenshots) {
+                    await openFolder(
+                      preview: _preview,
+                      id: row.id,
+                      screenshots: false,
+                    );
+                    return;
+                  }
+                  final path = await showFloatingDialog<String>(
+                    context: context,
+                    child: _Gallery(row: row),
+                  );
+                  if (path != null && mounted) await applyCover(row, path);
+                }),
                 child: Text(
                   screenshots
                       ? tr('Screenshots', '游戏截图')

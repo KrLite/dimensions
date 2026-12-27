@@ -225,7 +225,7 @@ fn command(
     cache: &Path,
     temp: &Path,
     profile: Option<(&str, &str)>,
-    development: Option<&(String, String)>,
+    server: Option<&str>,
 ) -> Result<Command, String> {
     if !(1024..=32768).contains(&row.memory_mb) {
         return Err("Invalid memory limit".into());
@@ -302,7 +302,7 @@ fn command(
         }
         cmd.args([main, "--demo", "--username", "Player", "--accessToken", "0"]);
     }
-    if let Some((_, server)) = development {
+    if let Some(server) = server {
         cmd.arg("--quickPlayMultiplayer").arg(server);
     }
     cmd.args([
@@ -474,13 +474,10 @@ fn validate_launch(mode: &Launch<'_>, development: bool) -> Result<(), String> {
 
 // An ordinary world needs the owner's original UUID. Only isolated local
 // clients use the persistent identity of their temporary instance instead.
-fn local_player(
-    selected: accounts::Profile,
-    development: Option<&(String, String)>,
-) -> accounts::Profile {
-    match development {
-        Some((name, _)) => accounts::Profile {
-            name: name.clone(),
+fn local_player(selected: accounts::Profile, player: Option<&str>) -> accounts::Profile {
+    match player {
+        Some(name) => accounts::Profile {
+            name: name.to_owned(),
             id: accounts::local_uuid(name),
         },
         None => selected,
@@ -545,7 +542,10 @@ pub fn run(
         Launch::Verify => return Ok(()),
         Launch::Demo => None,
         Launch::Local(account) | Launch::Offline(account) => {
-            let profile = local_player(accounts::offline(root, account)?, development.as_ref());
+            let profile = local_player(
+                accounts::offline(root, account)?,
+                development.as_ref().map(|(name, _)| name.as_str()),
+            );
             // The Java wrapper requires a nonempty argument. Never pass a
             // Microsoft credential to a client running in offline mode.
             Some((profile, "0".to_owned()))
@@ -587,7 +587,9 @@ pub fn run(
         identity
             .as_ref()
             .map(|(p, _)| (p.name.as_str(), p.id.as_str())),
-        development.as_ref(),
+        development
+            .as_ref()
+            .and_then(|(_, server)| server.as_deref()),
     )?;
     cmd.stdout(log.try_clone().map_err(message)?).stderr(log);
     #[cfg(unix)]
@@ -880,7 +882,8 @@ mod tests {
             let row = instance(root.path(), &create_instance(root.path())).unwrap();
             let normal = local_player(owner.clone(), None);
             assert_eq!((&normal.name, &normal.id), (&owner.name, &owner.id));
-            let dev = (format!("Dev{slot}"), "localhost:25565".to_string());
+            let dev = format!("Dev{slot}");
+            let server = (slot == 2).then_some("localhost:25565");
             let player = local_player(owner.clone(), Some(&dev));
             assert_ne!(player.id, owner.id);
             assert!(ids.insert(player.id.clone()));
@@ -896,16 +899,20 @@ mod tests {
                 Path::new("cache"),
                 Path::new("temp"),
                 Some((&player.name, &player.id)),
-                Some(&dev),
+                server,
             )
             .unwrap();
             let args: Vec<_> = cmd.get_args().map(|a| a.to_str().unwrap()).collect();
             assert!(!args.contains(&"--demo"));
-            assert!(args.windows(2).any(|a| a == ["--username", &dev.0]));
-            assert!(
-                args.windows(2)
-                    .any(|a| a == ["--quickPlayMultiplayer", &dev.1])
-            );
+            assert!(args.windows(2).any(|a| a == ["--username", &dev]));
+            if let Some(server) = server {
+                assert!(
+                    args.windows(2)
+                        .any(|a| a == ["--quickPlayMultiplayer", server])
+                );
+            } else {
+                assert!(!args.contains(&"--quickPlayMultiplayer"));
+            }
             assert!(!args.contains(&owner.name.as_str()));
             assert!(!args.contains(&owner.id.as_str()));
         }
@@ -931,7 +938,7 @@ mod tests {
             Path::new("cache"),
             Path::new("temp"),
             None,
-            Some(&("DevPlayer2".into(), "localhost:25566".into())),
+            Some("localhost:25566"),
         )
         .unwrap();
         let args: Vec<_> = cmd.get_args().map(|s| s.to_str().unwrap()).collect();

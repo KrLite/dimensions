@@ -1,5 +1,5 @@
 use crate::{
-    library::{self, Instance},
+    library::{self, FABRIC_VERSION, Instance},
     manifest, runtime,
 };
 use serde::{Deserialize, Serialize};
@@ -12,7 +12,6 @@ use std::{
 };
 use tempfile::{Builder, TempDir, TempPath};
 
-const FABRIC: &str = "0.20.1";
 const CHANGED: &str = "The source changed. Review the instance again before copying.";
 
 #[derive(Debug)]
@@ -55,9 +54,9 @@ fn components(json: &str) -> io::Result<(String, bool)> {
                 minecraft = Some(component.version);
             }
             "net.fabricmc.fabric-loader" if !fabric => {
-                if component.version != FABRIC {
+                if component.version != FABRIC_VERSION {
                     return Err(io::Error::other(format!(
-                        "Unsupported Fabric Loader version: {}. Dimensions uses {FABRIC}.",
+                        "Unsupported Fabric Loader version: {}. Dimensions uses {FABRIC_VERSION}.",
                         component.version
                     )));
                 }
@@ -203,7 +202,11 @@ enum Contents {
 // The game directory also serves as Java's home. Never import its entire contents.
 fn selected(name: &str, depth: usize, contents: Contents) -> bool {
     if matches!(contents, Contents::Reports) {
-        return depth > 0 || matches!(name, "launcher.log" | "crash-reports");
+        return depth > 0
+            || matches!(
+                name,
+                "launcher.log" | "crash-reports" | "saves" | "screenshots"
+            );
     }
     if depth == 0 {
         if matches!(
@@ -444,7 +447,7 @@ pub fn inspect(source: &Path) -> Result<Review, String> {
         files: prism.tree.files,
         bytes: prism.tree.bytes,
         loader: if prism.fabric {
-            FABRIC.into()
+            FABRIC_VERSION.into()
         } else {
             String::new()
         },
@@ -596,7 +599,9 @@ pub fn duplicate(root: &Path, id: &str, name: String) -> Result<Instance, String
 struct Development<'a> {
     id: &'a str,
     player: &'a str,
-    server: &'a str,
+    // An explicit null means menu. A truncated marker must never authorize discard.
+    #[serde(deserialize_with = "Deserialize::deserialize", borrow)]
+    server: Option<&'a str>,
 }
 
 fn local_server(server: &str) -> bool {
@@ -609,7 +614,7 @@ fn local_server(server: &str) -> bool {
         && port.parse::<u16>().is_ok_and(|n| n != 0)
 }
 
-pub fn development(root: &Path, id: &str) -> Option<(String, String)> {
+pub fn development(root: &Path, id: &str) -> Option<(String, Option<String>)> {
     if id.len() != 36 || uuid::Uuid::try_parse(id).is_err() {
         return None;
     }
@@ -618,7 +623,7 @@ pub fn development(root: &Path, id: &str) -> Option<(String, String)> {
     let (json, _) = descriptor(&dir.join(format!("{id}.json"))).ok()?;
     let marker: Development = serde_json::from_str(&json).ok()?;
     if marker.id != id
-        || !local_server(marker.server)
+        || marker.server.is_some_and(|server| !local_server(server))
         || !(3..=16).contains(&marker.player.len())
         || !marker
             .player
@@ -627,7 +632,7 @@ pub fn development(root: &Path, id: &str) -> Option<(String, String)> {
     {
         return None;
     }
-    Some((marker.player.to_owned(), marker.server.to_owned()))
+    Some((marker.player.to_owned(), marker.server.map(str::to_owned)))
 }
 
 pub fn develop(
@@ -635,12 +640,12 @@ pub fn develop(
     id: &str,
     count: u32,
     memory: u32,
-    server: String,
+    server: Option<&str>,
 ) -> Result<Vec<Instance>, String> {
     if !(2..=4).contains(&count) {
         return Err("Choose 2–4 development players".into());
     }
-    if !local_server(&server) {
+    if server.is_some_and(|server| !local_server(server)) {
         return Err("Enter a loopback server with a port, such as localhost:25565".into());
     }
     let (source, _lock) = locked_game(root, id)?;
@@ -676,7 +681,7 @@ pub fn develop(
             &Development {
                 id: &row.id,
                 player: &row.name,
-                server: &server,
+                server,
             },
         )
         .map_err(|e| e.to_string())?;
@@ -838,7 +843,7 @@ mod tests {
             fs::create_dir_all(game.join(path).parent().unwrap()).unwrap();
             fs::write(game.join(path), "source").unwrap();
         }
-        let rows = develop(root, &original.id, 4, 3072, "localhost:25565".into()).unwrap();
+        let rows = develop(root, &original.id, 4, 3072, Some("localhost:25565")).unwrap();
         assert_eq!(rows.len(), 4);
         let mut players = std::collections::HashSet::new();
         for row in &rows {
@@ -847,7 +852,7 @@ mod tests {
             assert!(row.loader.supported_fabric().unwrap());
             assert_eq!(row.memory_mb, 3072);
             let (player, server) = development(root, &row.id).unwrap();
-            assert_eq!(server, "localhost:25565");
+            assert_eq!(server.as_deref(), Some("localhost:25565"));
             assert!(player.len() <= 16 && players.insert(player));
             let copy = games.join(&row.id);
             for path in excluded {
@@ -864,12 +869,38 @@ mod tests {
     }
 
     #[test]
+    fn menu_clients_keep_new_worlds_and_require_explicit_markers() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = &tmp.path().canonicalize().unwrap();
+        let original = source(root);
+        for row in develop(root, &original.id, 2, 1024, None).unwrap() {
+            let id = &row.id;
+            let dir = root.join("development");
+            let marker = dir.join(format!("{id}.json"));
+            let game = runtime::game_dir(root, id).unwrap();
+            let world = "saves/New World/level.dat";
+            fs::create_dir_all(game.join("saves/New World")).unwrap();
+            fs::write(game.join(world), "new world").unwrap();
+            assert_eq!(development(root, id), Some((row.name.clone(), None)));
+            let valid = fs::read(&marker).unwrap();
+            let mut malformed: serde_json::Value = serde_json::from_slice(&valid).unwrap();
+            malformed.as_object_mut().unwrap().remove("server");
+            fs::write(&marker, malformed.to_string()).unwrap();
+            assert!(discard(root, id).is_err());
+            fs::write(&marker, valid).unwrap();
+            discard(root, id).unwrap();
+            assert!(!game.exists());
+            assert_eq!(fs::read(dir.join(id).join(world)).unwrap(), b"new world");
+        }
+    }
+
+    #[test]
     fn development_requires_a_local_port_valid_settings_and_an_idle_source() {
         let tmp = tempfile::tempdir().unwrap();
         let root = &tmp.path().canonicalize().unwrap();
         let original = source(root);
         let start =
-            |count, memory, server: &str| develop(root, &original.id, count, memory, server.into());
+            |count, memory, server: &str| develop(root, &original.id, count, memory, Some(server));
         for server in [
             "",
             "localhost",
@@ -926,7 +957,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = &tmp.path().canonicalize().unwrap();
         let original = source(root);
-        let rows = develop(root, &original.id, 2, 1024, "127.0.0.1:65535".into()).unwrap();
+        let rows = develop(root, &original.id, 2, 1024, Some("127.0.0.1:65535")).unwrap();
         let id = &rows[0].id;
         let dir = root.join("development");
         let marker = dir.join(format!("{id}.json"));
@@ -977,7 +1008,7 @@ mod tests {
         let private = root.join("accounts.json");
         fs::write(&private, "private").unwrap();
         symlink(&private, game.join("mods")).unwrap();
-        let start = || develop(root, &original.id, 2, 2048, "[::1]:1".into());
+        let start = || develop(root, &original.id, 2, 2048, Some("[::1]:1"));
         assert!(start().is_err());
         fs::remove_file(game.join("mods")).unwrap();
         symlink(&private, game.join("saves")).unwrap();

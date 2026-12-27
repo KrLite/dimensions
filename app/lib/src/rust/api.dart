@@ -10,6 +10,24 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 // These functions are ignored because they are not marked as `pub`: `data`, `fabric_game`, `game`, `instance`, `instances_by_kind`, `profiles`, `run`, `sample`, `storage`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Meter`
 
+Future<List<RecentProject>> recentProjects({required bool preview}) =>
+    RustLib.instance.api.crateApiRecentProjects(preview: preview);
+
+Future<void> rememberProject({
+  required bool preview,
+  required String root,
+  required String javaHome,
+  required String task,
+}) => RustLib.instance.api.crateApiRememberProject(
+  preview: preview,
+  root: root,
+  javaHome: javaHome,
+  task: task,
+);
+
+Future<void> forgetProject({required bool preview, required String root}) =>
+    RustLib.instance.api.crateApiForgetProject(preview: preview, root: root);
+
 Future<GradleProject> inspectProject({required String path}) =>
     RustLib.instance.api.crateApiInspectProject(path: path);
 
@@ -873,6 +891,30 @@ class Project {
           id == other.id &&
           title == other.title &&
           description == other.description;
+}
+
+class RecentProject {
+  final String root;
+  final String javaHome;
+  final List<String> tasks;
+
+  const RecentProject({
+    required this.root,
+    required this.javaHome,
+    required this.tasks,
+  });
+
+  @override
+  int get hashCode => root.hashCode ^ javaHome.hashCode ^ tasks.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RecentProject &&
+          runtimeType == other.runtimeType &&
+          root == other.root &&
+          javaHome == other.javaHome &&
+          tasks == other.tasks;
 }
 
 class RequiredMod {

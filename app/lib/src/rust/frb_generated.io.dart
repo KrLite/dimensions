@@ -100,6 +100,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Project> dco_decode_list_project(dynamic raw);
 
   @protected
+  List<RecentProject> dco_decode_list_recent_project(dynamic raw);
+
+  @protected
   List<RequiredMod> dco_decode_list_required_mod(dynamic raw);
 
   @protected
@@ -146,6 +149,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Project dco_decode_project(dynamic raw);
+
+  @protected
+  RecentProject dco_decode_recent_project(dynamic raw);
 
   @protected
   RequiredMod dco_decode_required_mod(dynamic raw);
@@ -256,6 +262,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Project> sse_decode_list_project(SseDeserializer deserializer);
 
   @protected
+  List<RecentProject> sse_decode_list_recent_project(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<RequiredMod> sse_decode_list_required_mod(SseDeserializer deserializer);
 
   @protected
@@ -302,6 +313,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Project sse_decode_project(SseDeserializer deserializer);
+
+  @protected
+  RecentProject sse_decode_recent_project(SseDeserializer deserializer);
 
   @protected
   RequiredMod sse_decode_required_mod(SseDeserializer deserializer);
@@ -436,6 +450,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_project(List<Project> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_recent_project(
+    List<RecentProject> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_required_mod(
     List<RequiredMod> self,
     SseSerializer serializer,
@@ -497,6 +517,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_project(Project self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_recent_project(RecentProject self, SseSerializer serializer);
 
   @protected
   void sse_encode_required_mod(RequiredMod self, SseSerializer serializer);

@@ -37,18 +37,26 @@ class _GradleRun {
 
 // A grant belongs to one inspection, never to a path in a history of projects.
 class _GradleSession extends ChangeNotifier {
-  _GradleSession(this.project) : root = Directory(project.root).absolute.path;
+  _GradleSession(this.project, List<RecentProject> projects)
+    : root = Directory(project.root).absolute.path {
+    final saved = _saved(projects);
+    javaHome = saved?.javaHome ?? '';
+    recent = saved?.tasks ?? const [];
+  }
 
   final GradleProject project;
   final String root;
-  String javaHome = '';
+  late String javaHome;
+  late List<String> recent;
   bool trusted = false;
   _GradleRun? job;
   Timer? _timer;
   Completer<void>? _waiting;
   bool _disposed = false;
 
+  final search = TextEditingController();
   List<String> tasks = const [];
+  List<String> _ordered = const [];
   List<String> visible = const [];
   String _query = '';
 
@@ -56,11 +64,44 @@ class _GradleSession extends ChangeNotifier {
   bool canRun(String task) =>
       trusted && !busy && (task.isEmpty || tasks.contains(task));
 
+  RecentProject? _saved(List<RecentProject> projects) =>
+      projects.where((p) => p.root == root).firstOrNull;
+
+  void _orderTasks() {
+    // History can rank a discovered task, never introduce one.
+    if (recent.isEmpty || tasks.isEmpty) {
+      _ordered = tasks;
+    } else {
+      final remaining = tasks.toSet();
+      _ordered = [
+        for (final task in recent)
+          if (remaining.remove(task)) task,
+        ...remaining,
+      ];
+    }
+    if (tasks.isEmpty) search.clear();
+    filter(tasks.isEmpty ? '' : _query);
+  }
+
+  Future<void> remember([String task = '']) async {
+    await rememberProject(
+      preview: _preview,
+      root: root,
+      javaHome: javaHome,
+      task: task,
+    );
+    if (task.isEmpty || recent.firstOrNull == task || _disposed) return;
+    final projects = await recentProjects(preview: _preview);
+    if (_disposed) return;
+    recent = _saved(projects)?.tasks ?? const [];
+    _orderTasks();
+  }
+
   void filter(String text) {
     _query = text.trim().toLowerCase();
     visible = _query.isEmpty
-        ? tasks
-        : tasks
+        ? _ordered
+        : _ordered
               .where((t) => t.toLowerCase().contains(_query))
               .toList(growable: false);
   }
@@ -84,6 +125,7 @@ class _GradleSession extends ChangeNotifier {
     // Stop and disposal can both arrive before the bridge returns the job ID.
     if (current.stopping) unawaited(_cancel(current));
     if (_watching) _schedule(current);
+    if (task.isNotEmpty) await remember(task);
   }
 
   bool get _watching => !_disposed || _waiting != null;
@@ -126,9 +168,9 @@ class _GradleSession extends ChangeNotifier {
       current.cancelled = status.cancelled;
       current.success = status.success && !status.cancelled;
       current.error = null;
-      if (current.task.isEmpty && current.success) {
+      if (!_disposed && current.task.isEmpty && current.success) {
         tasks = status.tasks;
-        filter(tasks.isEmpty ? '' : _query);
+        _orderTasks();
       }
       _finish(current);
     } else if (changed && !_disposed) {
@@ -177,19 +219,29 @@ class _GradleSession extends ChangeNotifier {
     // Only an explicit stop has a caller waiting for the terminal snapshot.
     if (_waiting == null) _timer?.cancel();
     if (busy) _requestStop(job!);
+    search.dispose();
     super.dispose();
   }
 }
 
 bool _testProjects() {
-  _GradleSession open(String path) => _GradleSession(
-    GradleProject(
-      root: path,
-      name: 'demo',
-      environments: const [],
-      wrapper: 'wrapper-$path',
+  final saved = [
+    RecentProject(
+      root: Directory('one').absolute.path,
+      javaHome: 'jdk-21',
+      tasks: const ['removed', ':server:runServer', 'build'],
     ),
-  );
+  ];
+  _GradleSession open(String path, {List<RecentProject>? history}) =>
+      _GradleSession(
+        GradleProject(
+          root: path,
+          name: 'demo',
+          environments: const [],
+          wrapper: 'wrapper-$path',
+        ),
+        history ?? saved,
+      );
   GradleStatus result({
     List<String> tasks = const [],
     bool finished = true,
@@ -207,12 +259,30 @@ bool _testProjects() {
   );
 
   final session = open('one');
-  assert(!session.canRun(''));
+  assert(session.javaHome == 'jdk-21' && !session.canRun(''));
+  assert(session.visible.isEmpty && !session.canRun('build'));
   session.trusted = true;
   assert(session.canRun('') && !session.canRun('build'));
   final discovery = session.job = _GradleRun('');
   final tasks = ['build', ':client:runClient', ':server:runServer'];
   session._accept(discovery, result(tasks: tasks));
+  assert(
+    listEquals(session.visible, [
+      ':server:runServer',
+      'build',
+      ':client:runClient',
+    ]),
+  );
+  assert(!session.canRun('removed'));
+  session.recent = const [':client:runClient'];
+  session._orderTasks();
+  assert(
+    listEquals(session.visible, [
+      ':client:runClient',
+      'build',
+      ':server:runServer',
+    ]),
+  );
   session.filter(' RUNc ');
   assert(listEquals(session.visible, [':client:runClient']));
   assert(session.canRun('build') && !session.canRun('runClient'));
@@ -244,7 +314,20 @@ bool _testProjects() {
     listEquals(session.visible, ['new:runClient']) && !session.canRun('build'),
   );
   session.dispose();
+  final reopened = open('one');
+  assert(!reopened.trusted && reopened.javaHome == 'jdk-21');
+  reopened.trusted = true;
+  assert(!reopened.canRun('build') && reopened.visible.isEmpty);
+  reopened.dispose();
+  final forgotten = open('one', history: const []);
+  assert(
+    forgotten.javaHome.isEmpty &&
+        forgotten.recent.isEmpty &&
+        !forgotten.trusted,
+  );
+  forgotten.dispose();
   final switched = open('two');
+  assert(switched.javaHome.isEmpty && switched.recent.isEmpty);
   assert(
     !switched.canRun('') && switched.visible.isEmpty && switched.job == null,
   );
@@ -261,6 +344,7 @@ class _Projects extends StatefulWidget {
 
 class _ProjectsState extends State<_Projects> {
   _GradleSession? session;
+  Future<List<RecentProject>>? history = recentProjects(preview: _preview);
   bool choosing = false;
   final scroll = ScrollController(keepScrollOffset: false);
 
@@ -281,44 +365,62 @@ class _ProjectsState extends State<_Projects> {
     super.dispose();
   }
 
-  Future<void> choose({bool jdk = false}) async {
+  Future<void> update(Future<void> Function() action) async {
     if (locked) return;
     setState(() => choosing = true);
     try {
-      final path = await getDirectoryPath(
-        confirmButtonText: jdk
-            ? tr('Choose JDK', '选择 JDK')
-            : tr('Open Gradle Project', '打开 Gradle 项目'),
-        canCreateDirectories: false,
-      );
-      if (path == null || !mounted) return;
-      if (jdk) {
-        session!.javaHome = path;
-      } else {
-        final project = await inspectProject(path: path);
-        if (!mounted) return;
-        session?.dispose();
-        session = _GradleSession(project);
-      }
+      await action();
     } catch (e) {
-      if (!mounted) return;
-      await showFloatingDialog<void>(
-        context: context,
-        child: AlertDialog(
-          title: tr('Could not open folder', '无法打开文件夹'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(tr('Close', '关闭')),
-            ),
-          ],
-          child: Text(_message(e)),
-        ),
-      );
+      if (mounted) {
+        BannerHost.maybeOf(context)
+            ?.show(_message(e), level: BannerLevel.error);
+      }
     } finally {
       if (mounted) setState(() => choosing = false);
     }
   }
+
+  void browse() => setState(() => history = recentProjects(preview: _preview));
+
+  Future<void> open(List<RecentProject> projects, [String? root]) =>
+      update(() async {
+        final path =
+            root ??
+            await getDirectoryPath(
+              confirmButtonText: tr('Open Gradle Project', '打开 Gradle 项目'),
+              canCreateDirectories: false,
+            );
+        if (path == null || !mounted) return;
+        final project = await inspectProject(path: path);
+        if (!mounted) return;
+        session?.dispose();
+        history = null;
+        final target = session = _GradleSession(project, projects);
+        if (target._saved(projects) == null) await target.remember();
+      });
+
+  Future<void> forget(String root) => update(() async {
+    await forgetProject(preview: _preview, root: root);
+    if (!mounted) return;
+    if (session?.root == root) {
+      session!.dispose();
+      session = null;
+    }
+    browse();
+  });
+
+  Future<void> jdk(_GradleSession target, {bool reset = false}) =>
+      update(() async {
+        final path = reset
+            ? ''
+            : await getDirectoryPath(
+                confirmButtonText: tr('Choose JDK', '选择 JDK'),
+                canCreateDirectories: false,
+              );
+        if (path == null || !mounted || path == target.javaHome) return;
+        target.javaHome = path;
+        await target.remember();
+      });
 
   Future<void> run(_GradleSession target, String task) async {
     if (locked || target != session) return;
@@ -362,7 +464,7 @@ class _ProjectsState extends State<_Projects> {
       if (trust != true) return;
       target.trusted = true;
     }
-    await target.run(task);
+    await update(() => target.run(task));
   }
 
   Widget header(_GradleSession target, double width) {
@@ -389,7 +491,7 @@ class _ProjectsState extends State<_Projects> {
         ),
         TextButton(
           key: ValueKey(('project', locked)),
-          onPressed: locked ? null : choose,
+          onPressed: locked ? null : browse,
           child: Text(tr('Change…', '切换…')),
         ),
         ConstrainedBox(
@@ -400,7 +502,7 @@ class _ProjectsState extends State<_Projects> {
               Flexible(
                 child: TextButton(
                   key: ValueKey(('jdk', locked)),
-                  onPressed: locked ? null : () => choose(jdk: true),
+                  onPressed: locked ? null : () => jdk(target),
                   child: TooltipLabel(
                     home.isEmpty ? tr('System JDK…', '系统 JDK…') : 'JDK · $home',
                     maxLines: 1,
@@ -411,9 +513,7 @@ class _ProjectsState extends State<_Projects> {
                 IconButton(
                   key: ValueKey(locked),
                   tooltip: tr('Use system JDK', '使用系统 JDK'),
-                  onPressed: locked
-                      ? null
-                      : () => setState(() => target.javaHome = ''),
+                  onPressed: locked ? null : () => jdk(target, reset: true),
                   icon: const GlyphIcon(Glyphs.close, size: 16),
                 ),
             ],
@@ -438,6 +538,7 @@ class _ProjectsState extends State<_Projects> {
           children: [
             Expanded(
               child: SearchField(
+                controller: target.search,
                 height: 40,
                 hintText: tr('Filter tasks', '筛选任务'),
                 autocorrect: false,
@@ -468,6 +569,18 @@ class _ProjectsState extends State<_Projects> {
                             ),
                           ),
                         ),
+                        if (target.recent.contains(task))
+                          Tooltip(
+                            message: tr('Recently run', '最近运行'),
+                            child: GlyphIcon(
+                              const Glyph([
+                                GlyphCircle(12, 12, 9),
+                                GlyphPath('M12 6 V12 L16 14'),
+                              ]),
+                              size: 14,
+                              color: context.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
                         IconButton(
                           key: ValueKey((task, locked)),
                           tooltip: tr('Run $task', '运行 $task'),
@@ -657,22 +770,72 @@ class _ProjectsState extends State<_Projects> {
     );
   }
 
+  Widget picker(Future<List<RecentProject>> future) => Center(
+    child: SizedBox(
+      width: 520,
+      child: FutureBuilder(
+        future: future,
+        builder: (context, snapshot) {
+          if (choosing || snapshot.connectionState != ConnectionState.done) {
+            return ActivityIndicator(
+              size: 22,
+              semanticLabel: tr('Loading projects', '正在加载项目'),
+            );
+          }
+          final projects = snapshot.data ?? const <RecentProject>[];
+          return SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              spacing: 4,
+              children: [
+                FilledButton(
+                  onPressed: () => open(projects),
+                  child: Text(tr('Open Gradle Project…', '打开 Gradle 项目…')),
+                ),
+                for (final project in projects)
+                  Row(
+                    key: ValueKey(project.root),
+                    children: [
+                      Expanded(
+                        child: TextButton(
+                          onPressed: () => open(projects, project.root),
+                          child: Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: TooltipLabel(project.root, maxLines: 1),
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: tr(
+                          'Forget ${project.root}',
+                          '从最近项目中移除 ${project.root}',
+                        ),
+                        onPressed: () => forget(project.root),
+                        icon: const GlyphIcon(Glyphs.close, size: 16),
+                      ),
+                    ],
+                  ),
+                if (snapshot.error case final error?) ...[
+                  Text(_message(error)),
+                  TextButton(onPressed: browse, child: Text(tr('Retry', '重试'))),
+                ],
+                if (session != null)
+                  TextButton(
+                    onPressed: () => setState(() => history = null),
+                    child: Text(tr('Cancel', '取消')),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
-    final target = session;
-    if (target == null) {
-      return Center(
-        child: choosing
-            ? ActivityIndicator(
-                size: 22,
-                semanticLabel: tr('Opening project', '正在打开项目'),
-              )
-            : FilledButton(
-                onPressed: choose,
-                child: Text(tr('Open Gradle Project…', '打开 Gradle 项目…')),
-              ),
-      );
-    }
+    if (history case final future?) return picker(future);
+    final target = session!;
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
       child: ListenableBuilder(

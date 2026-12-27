@@ -48,6 +48,36 @@ fn storage(root: &Path, exclusive: bool) -> Result<fs::File, String> {
     Ok(file)
 }
 
+pub struct RecentProject {
+    pub root: String,
+    pub java_home: String,
+    pub tasks: Vec<String>,
+}
+
+pub fn recent_projects(preview: bool) -> Result<Vec<RecentProject>, String> {
+    Ok(dimensions_core::projects::list(&data(preview)?)?
+        .into_iter()
+        .map(|p| RecentProject {
+            root: p.root,
+            java_home: p.java_home,
+            tasks: p.tasks,
+        })
+        .collect())
+}
+
+pub fn remember_project(
+    preview: bool,
+    root: String,
+    java_home: String,
+    task: String,
+) -> Result<(), String> {
+    dimensions_core::projects::remember(&data(preview)?, root, java_home, task)
+}
+
+pub fn forget_project(preview: bool, root: String) -> Result<(), String> {
+    dimensions_core::projects::forget(&data(preview)?, root)
+}
+
 pub struct GradleProject {
     pub root: String,
     pub name: String,

@@ -346,6 +346,7 @@ pub fn create_instance(
     preview: bool,
 ) -> Result<Instance, String> {
     let root = data(preview)?;
+    let neo_available = version == "26.3";
     library::create_with_memory(
         &root.join("instances"),
         name,
@@ -353,6 +354,9 @@ pub fn create_instance(
         match loader.as_str() {
             "Vanilla" => library::Loader::Vanilla,
             "Fabric" => library::Loader::Fabric("0.20.1".into()),
+            "NeoForge" if neo_available => {
+                library::Loader::NeoForge(dimensions_core::neo::VERSION.into())
+            }
             _ => return Err("Unsupported loader".into()),
         },
         preferences::load(&root)?.memory_mb,

@@ -87,12 +87,16 @@ class _NewInstanceState extends State<_NewInstance> {
                 ('1.21.11', '1.21.11'),
               ],
               value: version,
-              onChanged: (v) => setState(() => version = v),
+              onChanged: (v) => setState(() {
+                version = v;
+                if (v != '26.3' && loader == 'NeoForge') loader = 'Vanilla';
+              }),
             ),
             SegmentedControl<String>(
               segments: [
                 ('Vanilla', tr('Vanilla', '原版')),
                 ('Fabric', 'Fabric'),
+                if (version == '26.3') ('NeoForge', 'NeoForge'),
               ],
               value: loader,
               onChanged: (v) => setState(() => loader = v),

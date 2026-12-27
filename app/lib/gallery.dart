@@ -1,8 +1,9 @@
 part of 'main.dart';
 
 class _Gallery extends StatefulWidget {
-  const _Gallery({required this.row});
+  const _Gallery({required this.row, required this.onCover});
   final Instance row;
+  final Future<void> Function(String) onCover;
 
   @override
   State<_Gallery> createState() => _GalleryState();
@@ -43,32 +44,32 @@ class _GalleryState extends State<_Gallery> {
     }
   }
 
-  Future<void> view(List<String> paths, int index) async {
+  Future<void> view(List<String> paths, int index) {
+    final gallery = ModalRoute.of<void>(context)!;
     final duration = context.motionDuration(const Duration(milliseconds: 180));
-    final cover = await Navigator.push<String>(
+    return Navigator.push<void>(
       context,
-      PageRouteBuilder<String>(
+      PageRouteBuilder<void>(
         transitionDuration: duration,
         reverseTransitionDuration: duration,
         pageBuilder: (_, _, _) => Theme(
           data: ThemeData(brightness: Brightness.dark),
-          child: _PhotoViewer(paths: paths, initial: index),
+          child: _PhotoViewer(
+            paths: paths,
+            initial: index,
+            gallery: gallery,
+            onCover: widget.onCover,
+          ),
         ),
         transitionsBuilder: (_, animation, _, child) {
-          final progress = animation.drive(
-            CurveTween(curve: Curves.easeOutCubic),
-          );
+          final motion = _photoMotion(animation, toHome: !gallery.isActive);
           return FadeTransition(
-            opacity: progress,
-            child: ScaleTransition(
-              scale: progress.drive(Tween(begin: 0.96, end: 1.0)),
-              child: child,
-            ),
+            opacity: motion.opacity,
+            child: ScaleTransition(scale: motion.scale, child: child),
           );
         },
       ),
     );
-    if (mounted && cover != null) Navigator.pop(context, cover);
   }
 
   Widget grid(BuildContext context, AsyncSnapshot<List<String>> snapshot) {
@@ -205,7 +206,32 @@ int? _photoStep(int index, int delta, int count) {
   return next >= 0 && next < count ? next : null;
 }
 
+({Animation<double> opacity, Animation<double> scale}) _photoMotion(
+  Animation<double> animation, {
+  required bool toHome,
+}) {
+  if (toHome) {
+    return (
+      opacity: animation.drive(CurveTween(curve: Curves.easeInOut)),
+      scale: kAlwaysCompleteAnimation,
+    );
+  }
+  final progress = animation.drive(CurveTween(curve: Curves.easeOutCubic));
+  return (
+    opacity: progress,
+    scale: progress.drive(Tween(begin: 0.96, end: 1.0)),
+  );
+}
+
 bool _testGallery() {
+  const halfway = AlwaysStoppedAnimation<double>(0.5);
+  final home = _photoMotion(halfway, toHome: true);
+  assert(home.opacity.value > 0 && home.opacity.value < 1);
+  assert(home.scale.value == 1);
+  assert(_photoMotion(halfway, toHome: false).scale.value < 1);
+  assert(
+    _photoMotion(kAlwaysDismissedAnimation, toHome: true).opacity.value == 0,
+  );
   assert(_photoStep(0, -1, 1) == null && _photoStep(0, 1, 1) == null);
   assert(_photoStep(1, 1, 3) == 2 && _photoStep(2, 1, 3) == null);
   assert(_photoStep(1, -1, 3) == 0 && _photoStep(0, -1, 3) == null);
@@ -217,9 +243,16 @@ bool _testGallery() {
 }
 
 class _PhotoViewer extends StatefulWidget {
-  const _PhotoViewer({required this.paths, required this.initial});
+  const _PhotoViewer({
+    required this.paths,
+    required this.initial,
+    required this.gallery,
+    required this.onCover,
+  });
   final List<String> paths;
   final int initial;
+  final ModalRoute<void> gallery;
+  final Future<void> Function(String) onCover;
 
   @override
   State<_PhotoViewer> createState() => _PhotoViewerState();
@@ -227,15 +260,48 @@ class _PhotoViewer extends StatefulWidget {
 
 class _PhotoViewerState extends State<_PhotoViewer> {
   late int index = widget.initial;
+  bool saving = false;
+  String? failure;
+
+  Future<void> save(String path) async {
+    if (saving) return;
+    setState(() {
+      saving = true;
+      failure = null;
+    });
+    try {
+      await widget.onCover(path);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        saving = false;
+        failure = _message(error);
+      });
+      return;
+    }
+    if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
+    // Remove the grid and its scrim under the opaque viewer before fading it.
+    Navigator.of(context)
+      ..removeRoute(widget.gallery)
+      ..pop();
+  }
 
   @override
   Widget build(BuildContext context) {
     final path = widget.paths[index];
     final count = widget.paths.length;
-    void back() => Navigator.pop(context);
+    void back() {
+      if (!saving) Navigator.pop(context);
+    }
+
     VoidCallback? step(int delta) {
+      if (saving) return null;
       final next = _photoStep(index, delta, count);
-      return next == null ? null : () => setState(() => index = next);
+      if (next == null) return null;
+      return () => setState(() {
+        index = next;
+        failure = null;
+      });
     }
 
     final previous = step(-1);
@@ -245,6 +311,16 @@ class _PhotoViewerState extends State<_PhotoViewer> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Expanded(child: photo),
+        if (failure case final message?)
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              message,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+            ),
+          ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           child: Row(
@@ -253,7 +329,7 @@ class _PhotoViewerState extends State<_PhotoViewer> {
                 child: Align(
                   alignment: Alignment.centerLeft,
                   child: TextButton(
-                    onPressed: back,
+                    onPressed: saving ? null : back,
                     child: Text(tr('Back', '返回')),
                   ),
                 ),
@@ -284,11 +360,13 @@ class _PhotoViewerState extends State<_PhotoViewer> {
                 child: Align(
                   alignment: Alignment.centerRight,
                   child: FilledButton(
-                    key: ValueKey(ready),
-                    onPressed: ready
-                        ? () => Navigator.pop(context, path)
-                        : null,
-                    child: Text(tr('Set as Cover', '设为封面')),
+                    key: ValueKey(ready && !saving),
+                    onPressed: ready && !saving ? () => save(path) : null,
+                    child: Text(
+                      saving
+                          ? tr('Saving…', '正在保存…')
+                          : tr('Set as Cover', '设为封面'),
+                    ),
                   ),
                 ),
               ),
@@ -298,36 +376,43 @@ class _PhotoViewerState extends State<_PhotoViewer> {
       ],
     );
 
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false):
-            back,
-        const SingleActivator(LogicalKeyboardKey.arrowLeft): ?previous,
-        const SingleActivator(LogicalKeyboardKey.arrowRight): ?next,
-      },
-      child: Focus(
-        autofocus: true,
-        child: Surface(
-          color: const Color(0xff000000),
-          child: SafeArea(
-            child: Image.file(
-              File(path),
-              fit: BoxFit.contain,
-              semanticLabel: _photoName(path),
-              frameBuilder: (_, photo, number, _) => frame(
-                number == null
-                    ? Center(
-                        child: ActivityIndicator(
-                          size: 22,
-                          semanticLabel: tr('Loading screenshot', '正在读取截图'),
-                        ),
-                      )
-                    : photo,
-                number != null,
-              ),
-              errorBuilder: (_, _, _) => frame(
-                Center(child: Text(tr('Could not load screenshot', '无法读取截图'))),
-                false,
+    return PopScope<void>(
+      canPop: !saving,
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(
+            LogicalKeyboardKey.escape,
+            includeRepeats: false,
+          ): back,
+          const SingleActivator(LogicalKeyboardKey.arrowLeft): ?previous,
+          const SingleActivator(LogicalKeyboardKey.arrowRight): ?next,
+        },
+        child: Focus(
+          autofocus: true,
+          child: Surface(
+            color: const Color(0xff000000),
+            child: SafeArea(
+              child: Image.file(
+                File(path),
+                fit: BoxFit.contain,
+                semanticLabel: _photoName(path),
+                frameBuilder: (_, photo, number, _) => frame(
+                  number == null
+                      ? Center(
+                          child: ActivityIndicator(
+                            size: 22,
+                            semanticLabel: tr('Loading screenshot', '正在读取截图'),
+                          ),
+                        )
+                      : photo,
+                  number != null,
+                ),
+                errorBuilder: (_, _, _) => frame(
+                  Center(
+                    child: Text(tr('Could not load screenshot', '无法读取截图')),
+                  ),
+                  false,
+                ),
               ),
             ),
           ),

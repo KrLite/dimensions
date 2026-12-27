@@ -36,7 +36,7 @@ class _Library extends StatefulWidget {
   State<_Library> createState() => _LibraryState();
 }
 
-enum _Tab { settings, mods, logs, worlds }
+enum _Tab { settings, mods, logs, worlds, packs }
 
 class _LibraryState extends State<_Library> {
   final search = TextEditingController();
@@ -430,6 +430,7 @@ class _LibraryState extends State<_Library> {
           segments: [
             (_Tab.settings, tr('Settings', '设置')),
             if (row.fabric) (_Tab.mods, tr('Mods', '模组')),
+            (_Tab.packs, tr('Packs', '资源')),
             (_Tab.worlds, tr('Worlds', '存档')),
             (_Tab.logs, tr('Logs', '日志')),
           ],
@@ -447,6 +448,7 @@ class _LibraryState extends State<_Library> {
                 guard: widget.guard,
                 onSave: (name, memory) =>
                     update(row, name: name, memory: memory),
+                onCover: () => widget.onHome(row),
                 onPin: () => update(row, pin: !row.pinned),
                 onCopySettings: () => duplicate(row, entire: false),
                 onDuplicate: () => duplicate(row, entire: true),
@@ -479,6 +481,10 @@ class _LibraryState extends State<_Library> {
                   rows: widget.rows,
                   locked: widget.locked,
                 )
+              else
+                const SizedBox.shrink(),
+              if (tab == _Tab.packs)
+                _Packs(key: ValueKey(row.id), row: row, locked: widget.locked)
               else
                 const SizedBox.shrink(),
             ],
@@ -664,6 +670,7 @@ class _Editor extends StatefulWidget {
     required this.row,
     required this.locked,
     required this.onSave,
+    required this.onCover,
     required this.onPin,
     required this.onCopySettings,
     required this.onDuplicate,
@@ -675,7 +682,12 @@ class _Editor extends StatefulWidget {
   final Instance row;
   final bool locked;
   final void Function(String, int) onSave;
-  final VoidCallback onPin, onCopySettings, onDuplicate, onArchive, verify;
+  final VoidCallback onCover,
+      onPin,
+      onCopySettings,
+      onDuplicate,
+      onArchive,
+      verify;
   final Future<void> Function([String?]) refresh;
   final _Guard guard;
   @override
@@ -800,11 +812,16 @@ class _EditorState extends State<_Editor> {
                     );
                     return;
                   }
-                  final path = await showFloatingDialog<String>(
+                  await showFloatingDialog<void>(
                     context: context,
-                    child: _Gallery(row: row),
+                    child: _Gallery(
+                      row: row,
+                      onCover: (path) async {
+                        await applyCover(row, path);
+                        if (mounted) widget.onCover();
+                      },
+                    ),
                   );
-                  if (path != null && mounted) await applyCover(row, path);
                 }),
                 child: Text(
                   screenshots

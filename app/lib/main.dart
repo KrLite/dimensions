@@ -13,13 +13,14 @@ import 'package:prism_ui/prism_ui.dart';
 
 import 'home.dart';
 import 'mods.dart';
-import 'pack.dart';
+import 'pack.dart' as modpack;
 import 'src/rust/api.dart';
 import 'src/rust/frb_generated.dart';
 import 'strings.dart';
 
 part 'create.dart';
 part 'library.dart';
+part 'packs.dart';
 part 'worlds.dart';
 part 'logs.dart';
 part 'gallery.dart';
@@ -539,7 +540,7 @@ class _WorkspaceState extends State<Workspace> {
 
   void add({bool pack = false}) => guard(() async {
     final created = pack
-        ? await importPack(context, _preview)
+        ? await modpack.importPack(context, _preview)
         : await showFloatingDialog<Instance>(
             context: context,
             dismissible: false,

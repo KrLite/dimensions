@@ -15,11 +15,13 @@ pub mod mods;
 pub mod pack;
 pub mod panorama;
 pub mod preferences;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod process_stamp;
 pub mod requirements;
 pub mod reuse;
 pub mod runtime;
-pub mod worlds;
 mod swap;
+pub mod worlds;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target<'a> {

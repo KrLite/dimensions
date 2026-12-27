@@ -357,6 +357,23 @@ pub fn log_report(game: &Path) -> Result<(String, Option<usize>, Option<&'static
     ))
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod reconnect;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub use reconnect::sessions;
+
+pub struct LiveGame {
+    pub id: String,
+    pub pid: u32,
+    pub started: i64,
+    pub demo: bool,
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn sessions(_: &Path) -> Result<Vec<LiveGame>, String> {
+    Ok(Vec::new())
+}
+
 pub enum Launch<'a> {
     Verify,
     Demo,
@@ -450,6 +467,8 @@ pub fn run(
     #[cfg(not(unix))]
     let spawned = cmd.spawn();
     let mut child = spawned.map_err(|e| format!("Could not start Java: {e}"))?;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let _record = reconnect::register(root, id, child.id(), identity.is_none());
     let sent = identity.map(|profile| {
         child
             .stdin

@@ -1,0 +1,178 @@
+use super::{LiveGame, directory, games_root};
+use crate::{library, process_stamp};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, File, TryLockError},
+    io::{Read, Write},
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+};
+
+#[derive(Serialize, Deserialize)]
+struct Record {
+    pid: u32,
+    started: u64,
+    demo: bool,
+    device: u64,
+    inode: u64,
+}
+
+// The launcher's guard is dropped before the instance lock on normal exit.
+// On process termination, the record survives alongside the child's lock.
+pub(super) struct Registration(PathBuf);
+impl Drop for Registration {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+pub(super) fn register(root: &Path, id: &str, pid: u32, demo: bool) -> Option<Registration> {
+    let dir = directory(root, "sessions").ok()?;
+    let path = dir.join(format!("{id}.json"));
+    let log = games_root(root)
+        .ok()?
+        .join(id)
+        .join("launcher.log")
+        .symlink_metadata()
+        .ok()?;
+    let record = Record {
+        pid,
+        started: process_stamp::start(pid)?,
+        demo,
+        device: log.dev(),
+        inode: log.ino(),
+    };
+    let mut file = tempfile::NamedTempFile::new_in(dir).ok()?;
+    file.write_all(&serde_json::to_vec(&record).ok()?).ok()?;
+    file.persist(&path).ok()?;
+    Some(Registration(path))
+}
+
+fn read(path: &Path) -> Option<Record> {
+    let file = File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > 1024 {
+        return None;
+    }
+    serde_json::from_reader(file.take(1024)).ok()
+}
+
+fn inspect(root: &Path, game: &Path, id: &str, path: &Path) -> Option<LiveGame> {
+    if !game.symlink_metadata().ok()?.is_dir() {
+        return None;
+    }
+    let lock = File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(game.join("runtime.lock"))
+        .ok()?;
+    if !lock.metadata().ok()?.is_file() {
+        return None;
+    }
+    let ended = match lock.try_lock() {
+        Ok(()) => true,
+        Err(TryLockError::WouldBlock) => false,
+        Err(_) => return None,
+    };
+    let record = read(path);
+    if ended {
+        let _ = fs::remove_file(path);
+    }
+    let record = record?;
+    let log = game.join("launcher.log");
+    let meta = log.symlink_metadata().ok()?;
+    if !meta.is_file() || meta.dev() != record.device || meta.ino() != record.inode {
+        return None;
+    }
+    if ended {
+        if let Ok(text) = super::read_tail(game)
+            && text.contains("[Render thread/INFO]: Stopping!")
+        {
+            let _ = library::played(&root.join("instances"), id);
+        }
+        return None;
+    }
+    if !process_stamp::owns_log(record.pid, &log)
+        || process_stamp::start(record.pid) != Some(record.started)
+    {
+        return None;
+    }
+    Some(LiveGame {
+        id: id.to_owned(),
+        pid: record.pid,
+        started: record.started as i64,
+        demo: record.demo,
+    })
+}
+
+pub fn sessions(root: &Path) -> Result<Vec<LiveGame>, String> {
+    let dir = root.join("sessions");
+    if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Ok(Vec::new());
+    }
+    let games = games_root(root)?;
+    let mut result = Vec::new();
+    for entry in fs::read_dir(dir).map_err(super::message)? {
+        let path = entry.map_err(super::message)?.path();
+        let Some(id) = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_suffix(".json"))
+        else {
+            continue;
+        };
+        if id.len() == 36
+            && uuid::Uuid::try_parse(id).is_ok()
+            && let Some(game) = inspect(root, &games.join(id), id, &path)
+        {
+            result.push(game);
+        }
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::{Command, Stdio};
+    #[test]
+    fn detached_child_requires_unchanged_identity_log_and_lock() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let id = uuid::Uuid::now_v7().to_string();
+        let game = super::super::game_dir(root, &id).unwrap();
+        let lock = super::super::lock(&game).unwrap();
+        let log = game.join("launcher.log");
+        let output = File::create(&log).unwrap();
+        let mut cmd = Command::new("/bin/cat");
+        cmd.stdin(Stdio::piped())
+            .stdout(output.try_clone().unwrap())
+            .stderr(output);
+        let mut child = super::super::spawn_locked(&mut cmd, root, &lock).unwrap();
+        let registration = register(root, &id, child.id(), true).unwrap();
+        drop(lock);
+        let path = registration.0.clone();
+        let original = fs::read(&path).unwrap();
+        let mut changed = read(&path).unwrap();
+        changed.started += 1;
+        fs::write(&path, serde_json::to_vec(&changed).unwrap()).unwrap();
+        assert!(sessions(root).unwrap().is_empty());
+        fs::write(&path, b"invalid").unwrap();
+        assert!(sessions(root).unwrap().is_empty());
+        fs::write(&path, original).unwrap();
+        let found = sessions(root).unwrap();
+        assert_eq!(found[0].pid, child.id());
+        assert!(found[0].demo);
+        fs::rename(&log, game.join("old")).unwrap();
+        fs::write(&log, b"other").unwrap();
+        assert!(sessions(root).unwrap().is_empty());
+        assert!(path.exists());
+        child.wait().unwrap();
+        assert!(sessions(root).unwrap().is_empty());
+        assert!(!path.exists());
+    }
+}

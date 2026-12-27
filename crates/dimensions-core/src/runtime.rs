@@ -119,12 +119,17 @@ fn install(
     let release = manifest::release(&row.version)?;
     let (index, vanilla) = manifest::parse(&row.version, &read(manifest::version(&row.version)?)?)?;
     let assets = manifest::assets(&read(index)?)?;
-    let libraries = if !neo && row.loader.supported_fabric()? {
-        let mut all = fabric::libraries(&row.version)?;
-        all.extend(vanilla);
-        all
-    } else {
+    let libraries = if neo || row.loader == library::Loader::Vanilla {
         vanilla
+    } else {
+        let mut overlay = if quilt_client(row)? {
+            crate::quilt::libraries()
+        } else {
+            row.loader.supported_fabric()?;
+            fabric::libraries(&row.version)?
+        };
+        overlay.extend(vanilla);
+        overlay
     };
     report(Phase::Java, 0, 0, 0, 0);
     let config = preferences::load(cache.parent().ok_or("Invalid runtime directory")?)?;
@@ -166,6 +171,19 @@ fn install(
         libraries,
         index: release.index,
     })
+}
+
+fn quilt_client(row: &Instance) -> Result<bool, String> {
+    match &row.loader {
+        library::Loader::Quilt(v) if v == crate::quilt::VERSION && row.version == "26.3" => {
+            Ok(true)
+        }
+        library::Loader::Quilt(v) => Err(format!(
+            "Unsupported Quilt {v} for Minecraft {}",
+            row.version
+        )),
+        _ => Ok(false),
+    }
 }
 
 fn virtual_mac() -> bool {
@@ -238,6 +256,8 @@ fn command(
                 "jdk.naming.dns/com.sun.jndi.dns=java.naming",
             ]);
         "net.neoforged.fml.startup.Client"
+    } else if quilt_client(row)? {
+        crate::quilt::MAIN
     } else if row.loader.supported_fabric()? {
         cmd.args([
             "-XX:+UnlockDiagnosticVMOptions",
@@ -735,7 +755,7 @@ mod tests {
     }
 
     #[test]
-    fn neoforge_launches_the_pinned_client_with_or_without_authentication() {
+    fn pinned_loaders_select_their_own_entry_points() {
         let root = tempfile::tempdir().unwrap();
         let mut row = instance(root.path(), &create_instance(root.path())).unwrap();
         row.loader = library::Loader::NeoForge("26.3.0.119".into());
@@ -809,6 +829,11 @@ mod tests {
         assert!(launch(&row, None).is_err());
         row.version = "26.3".into();
         row.loader = library::Loader::NeoForge("26.3.0.118".into());
+        assert!(launch(&row, None).is_err());
+        row.loader = library::Loader::Quilt(crate::quilt::VERSION.into());
+        let command = launch(&row, None).unwrap();
+        assert!(command.get_args().any(|arg| arg == crate::quilt::MAIN));
+        row.version = "26.4.1".into();
         assert!(launch(&row, None).is_err());
     }
     #[test]

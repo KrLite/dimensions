@@ -262,6 +262,12 @@ fn validate(file: &Artifact, policy: Policy) -> Result<([u8; 20], Option<Mirror<
         "libraries.minecraft.net" => Some("/maven"),
         "resources.download.minecraft.net" => Some("/assets"),
         "maven.fabricmc.net" if matches!(policy, Policy::Game { .. }) => None,
+        "maven.quiltmc.org"
+            if matches!(policy, Policy::Game { .. })
+                && remote_path.starts_with("repository/release/") =>
+        {
+            None
+        }
         "maven.neoforged.net"
             if matches!(policy, Policy::Game { .. }) && remote_path.starts_with("releases/") =>
         {

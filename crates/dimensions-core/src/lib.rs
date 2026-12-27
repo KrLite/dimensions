@@ -24,6 +24,7 @@ pub mod preferences;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod process_stamp;
 pub mod projects;
+pub mod quilt;
 pub mod requirements;
 pub mod reuse;
 pub mod runtime;

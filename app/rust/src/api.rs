@@ -346,19 +346,21 @@ pub fn create_instance(
     preview: bool,
 ) -> Result<Instance, String> {
     let root = data(preview)?;
-    let neo_available = version == "26.3";
+    let game = version.as_str();
+    let loader = match loader.as_str() {
+        "Vanilla" => library::Loader::Vanilla,
+        "Fabric" => library::Loader::Fabric("0.20.1".into()),
+        "NeoForge" if game == "26.3" => {
+            library::Loader::NeoForge(dimensions_core::neo::VERSION.into())
+        }
+        "Quilt" if game == "26.3" => library::Loader::Quilt(dimensions_core::quilt::VERSION.into()),
+        _ => return Err("Unsupported loader".into()),
+    };
     library::create_with_memory(
         &root.join("instances"),
         name,
         version,
-        match loader.as_str() {
-            "Vanilla" => library::Loader::Vanilla,
-            "Fabric" => library::Loader::Fabric("0.20.1".into()),
-            "NeoForge" if neo_available => {
-                library::Loader::NeoForge(dimensions_core::neo::VERSION.into())
-            }
-            _ => return Err("Unsupported loader".into()),
-        },
+        loader,
         preferences::load(&root)?.memory_mb,
     )
     .map(|v| instance(&root, v))

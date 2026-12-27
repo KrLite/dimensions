@@ -89,7 +89,10 @@ class _NewInstanceState extends State<_NewInstance> {
               value: version,
               onChanged: (v) => setState(() {
                 version = v;
-                if (v != '26.3' && loader == 'NeoForge') loader = 'Vanilla';
+                if (v != '26.3' &&
+                    (loader == 'NeoForge' || loader == 'Quilt')) {
+                  loader = 'Vanilla';
+                }
               }),
             ),
             SegmentedControl<String>(
@@ -97,6 +100,7 @@ class _NewInstanceState extends State<_NewInstance> {
                 ('Vanilla', tr('Vanilla', '原版')),
                 ('Fabric', 'Fabric'),
                 if (version == '26.3') ('NeoForge', 'NeoForge'),
+                if (version == '26.3') ('Quilt', 'Quilt'),
               ],
               value: loader,
               onChanged: (v) => setState(() => loader = v),

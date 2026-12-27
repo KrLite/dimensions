@@ -1,3 +1,4 @@
+use crate::{library::Instance, neo_mod};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
@@ -6,6 +7,52 @@ use std::{
 };
 use tempfile::NamedTempFile;
 use zip::ZipArchive;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Target {
+    Fabric,
+    NeoForge,
+}
+
+impl Target {
+    pub fn for_instance(row: &Instance) -> Result<Self, String> {
+        if crate::neo::supported(row)? {
+            return Ok(Self::NeoForge);
+        }
+        if row.loader.supported_fabric()? {
+            return Ok(Self::Fabric);
+        }
+        Err("This instance uses Vanilla".into())
+    }
+
+    fn display(self, file: &File) -> io::Result<(String, String)> {
+        match self {
+            Self::Fabric => {
+                let item = inspect(file)?;
+                Ok((
+                    item.name
+                        .filter(|n| !n.trim().is_empty())
+                        .unwrap_or(item.id),
+                    item.version,
+                ))
+            }
+            Self::NeoForge => {
+                let entries = neo_mod::inspect(file)?;
+                let version = entries
+                    .first()
+                    .ok_or_else(|| io::Error::other("Empty NeoForge JAR"))?
+                    .version
+                    .clone();
+                let name = entries
+                    .iter()
+                    .map(|m| m.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Ok((name, version))
+            }
+        }
+    }
+}
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct Mod {
@@ -189,7 +236,7 @@ pub fn enabled_versions(
     Ok(versions)
 }
 
-pub fn list(game: &Path) -> Result<Vec<Mod>, String> {
+pub fn list(game: &Path, target: Target) -> Result<Vec<Mod>, String> {
     let dir = match directory(game, false) {
         Ok(dir) => dir,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
@@ -199,22 +246,11 @@ pub fn list(game: &Path) -> Result<Vec<Mod>, String> {
     visit(&dir, |filename, path| {
         regular(path)?;
         let file = File::open(path)?;
-        let Ok(Fabric {
-            id, name, version, ..
-        }) = inspect(&file)
-        else {
-            mods.push(Mod {
-                enabled: filename.ends_with(".jar"),
-                filename,
-                name: String::new(),
-                version: String::new(),
-            });
-            return Ok(());
-        };
+        let (name, version) = target.display(&file).unwrap_or_default();
         mods.push(Mod {
             enabled: filename.ends_with(".jar"),
             filename,
-            name: name.filter(|s| !s.trim().is_empty()).unwrap_or(id),
+            name,
             version,
         });
         Ok(())
@@ -249,11 +285,42 @@ fn check_duplicate(dir: &Path, jar: &str, id: &str, enabling: bool) -> io::Resul
     })
 }
 
-pub fn import(game: &Path, source: &Path) -> Result<(), String> {
-    install(game, source).map_err(|e| e.to_string())
+// Caller holds .mods.lock. Disabled files reserve IDs but cannot satisfy dependencies.
+pub(crate) fn validate_neo(
+    dir: &Path,
+    incoming: &[neo_mod::Entry],
+    skip: Option<&Path>,
+) -> io::Result<()> {
+    let mut enabled = incoming.to_vec();
+    visit(dir, |filename, path| {
+        if Some(path) == skip {
+            return Ok(());
+        }
+        regular(path)?;
+        let result = neo_mod::inspect(&File::open(path)?);
+        if filename.ends_with(".disabled") {
+            if let Ok(entries) = result
+                && entries
+                    .iter()
+                    .any(|e| incoming.iter().any(|item| item.id == e.id))
+            {
+                return Err(io::Error::other(format!(
+                    "Mod already installed: {filename}"
+                )));
+            }
+        } else {
+            enabled.extend(result.map_err(|e| io::Error::other(format!("{filename}: {e}")))?);
+        }
+        Ok(())
+    })?;
+    neo_mod::validate(&enabled)
 }
 
-fn install(game: &Path, source: &Path) -> io::Result<()> {
+pub fn import(game: &Path, source: &Path, target: Target) -> Result<(), String> {
+    install(game, source, target).map_err(|e| e.to_string())
+}
+
+fn install(game: &Path, source: &Path, target: Target) -> io::Result<()> {
     let filename = source
         .file_name()
         .and_then(|s| s.to_str())
@@ -266,29 +333,45 @@ fn install(game: &Path, source: &Path) -> io::Result<()> {
     let mut staged = NamedTempFile::new_in(&dir)?;
     io::copy(&mut input, staged.as_file_mut())?;
     // Validate exactly the bytes being published, not a second read of the source.
-    let fabric = inspect(staged.as_file())?;
     staged.as_file().sync_all()?;
     let _lock = lock(game)?;
-    check_duplicate(&dir, filename, &fabric.id, false)?;
+    match target {
+        Target::Fabric => check_duplicate(&dir, filename, &inspect(staged.as_file())?.id, false)?,
+        Target::NeoForge => {
+            if dir.join(format!("{filename}.disabled")).try_exists()? {
+                return Err(io::Error::other("Mod filename already installed"));
+            }
+            validate_neo(&dir, &neo_mod::inspect(staged.as_file())?, None)?;
+        }
+    }
     staged.persist_noclobber(dir.join(filename))?;
     Ok(())
 }
 
-pub fn toggle(game: &Path, filename: &str) -> Result<(), String> {
-    switch(game, filename).map_err(|e| e.to_string())
+pub fn toggle(game: &Path, filename: &str, loader: Target) -> Result<(), String> {
+    switch(game, filename, loader).map_err(|e| e.to_string())
 }
 
-fn switch(game: &Path, filename: &str) -> io::Result<()> {
+fn switch(game: &Path, filename: &str, loader: Target) -> io::Result<()> {
     let jar = jar_name(filename)?;
     let dir = directory(game, false)?;
     let _lock = lock(game)?;
     let source = dir.join(filename);
+    regular(&source)?;
     let target = if jar == filename {
-        regular(&source)?;
+        if loader == Target::NeoForge && neo_mod::inspect(&File::open(&source)?).is_ok() {
+            validate_neo(&dir, &[], Some(&source))?;
+        }
         dir.join(format!("{jar}.disabled"))
     } else {
-        let fabric = installed(&source)?;
-        check_duplicate(&dir, jar, &fabric.id, true)?;
+        match loader {
+            Target::Fabric => check_duplicate(&dir, jar, &installed(&source)?.id, true)?,
+            Target::NeoForge => validate_neo(
+                &dir,
+                &neo_mod::inspect(&File::open(&source)?)?,
+                Some(&source),
+            )?,
+        }
         dir.join(jar)
     };
     match target.symlink_metadata() {
@@ -318,25 +401,59 @@ mod tests {
     }
 
     #[test]
+    fn neo_checks_dependents_and_disabled_files_before_renaming() {
+        let root = tempfile::tempdir().unwrap();
+        let game = root.path().join("instance");
+        let dep = root.path().join("lib.jar");
+        let leaf = root.path().join("leaf.jar");
+        let meta = "META-INF/neoforge.mods.toml";
+        jar(&dep, &[(meta, "[[mods]]\nmodId='base_lib'\nversion='1.9'")]);
+        jar(
+            &leaf,
+            &[(
+                meta,
+                "[[mods]]\nmodId='leaf'\nversion='2'\n[[dependencies.leaf]]\nmodId='base_lib'\ntype='required'\nversionRange='[1,2)'",
+            )],
+        );
+        let neo = Target::NeoForge;
+        assert!(import(&game, &leaf, neo).unwrap_err().contains("base_lib"));
+        assert!(!game.join("mods/leaf.jar").exists());
+        import(&game, &dep, neo).unwrap();
+        import(&game, &leaf, neo).unwrap();
+        assert!(toggle(&game, "lib.jar", neo).is_err());
+        assert!(list(&game, neo).unwrap().iter().all(|m| m.enabled));
+        toggle(&game, "leaf.jar", neo).unwrap();
+        toggle(&game, "lib.jar", neo).unwrap();
+        assert!(toggle(&game, "leaf.jar.disabled", neo).is_err());
+        assert!(game.join("mods/leaf.jar.disabled").exists());
+        toggle(&game, "lib.jar.disabled", neo).unwrap();
+        toggle(&game, "leaf.jar.disabled", neo).unwrap();
+        let bad = game.join("mods/bad.jar");
+        jar(&bad, &[("fabric.mod.json", LEAF)]);
+        toggle(&game, "bad.jar", neo).unwrap();
+        assert!(toggle(&game, "bad.jar.disabled", neo).is_err());
+    }
+
+    #[test]
     fn imports_and_switches_only_the_selected_jar() {
         let root = tempfile::tempdir().unwrap();
         let game = root.path().join("games/instance");
-        assert!(list(&game).unwrap().is_empty());
+        assert!(list(&game, Target::Fabric).unwrap().is_empty());
         assert!(!game.exists());
         let source = root.path().join("one.jar");
         jar(&source, &[("fabric.mod.json", LEAF)]);
-        import(&game, &source).unwrap();
+        import(&game, &source, Target::Fabric).unwrap();
         let other = root.path().join("two.jar");
         jar(
             &other,
             &[("fabric.mod.json", r#"{"id":"wood","version":"2"}"#)],
         );
-        import(&game, &other).unwrap();
+        import(&game, &other, Target::Fabric).unwrap();
         let dir = game.join("mods");
         fs::write(dir.join("notes.txt"), "ignore").unwrap();
-        toggle(&game, "one.jar").unwrap();
+        toggle(&game, "one.jar", Target::Fabric).unwrap();
         assert_eq!(
-            list(&game).unwrap(),
+            list(&game, Target::Fabric).unwrap(),
             [
                 Mod {
                     filename: "one.jar.disabled".into(),
@@ -353,8 +470,13 @@ mod tests {
             ]
         );
         assert!(!dir.join("one.jar").exists());
-        toggle(&game, "one.jar.disabled").unwrap();
-        assert!(list(&game).unwrap().iter().all(|m| m.enabled));
+        toggle(&game, "one.jar.disabled", Target::Fabric).unwrap();
+        assert!(
+            list(&game, Target::Fabric)
+                .unwrap()
+                .iter()
+                .all(|m| m.enabled)
+        );
         assert_eq!(
             fs::read(dir.join("one.jar")).unwrap(),
             fs::read(source).unwrap()
@@ -371,25 +493,25 @@ mod tests {
         let game = root.path().join("game");
         let source = root.path().join("leaf.jar");
         jar(&source, &[("fabric.mod.json", LEAF)]);
-        import(&game, &source).unwrap();
+        import(&game, &source, Target::Fabric).unwrap();
         let before = fs::read(&source).unwrap();
         jar(
             &source,
             &[("fabric.mod.json", r#"{"id":"other","version":"2"}"#)],
         );
-        assert!(import(&game, &source).is_err());
-        toggle(&game, "leaf.jar").unwrap();
-        assert!(import(&game, &source).is_err());
+        assert!(import(&game, &source, Target::Fabric).is_err());
+        toggle(&game, "leaf.jar", Target::Fabric).unwrap();
+        assert!(import(&game, &source, Target::Fabric).is_err());
         let renamed = root.path().join("renamed.jar");
         jar(
             &renamed,
             &[("fabric.mod.json", r#"{"id":"leaf","version":"2"}"#)],
         );
-        assert!(import(&game, &renamed).is_err());
+        assert!(import(&game, &renamed, Target::Fabric).is_err());
         let active = game.join("mods/leaf.jar");
         fs::copy(&source, &active).unwrap();
-        assert!(toggle(&game, "leaf.jar.disabled").is_err());
-        assert!(toggle(&game, "leaf.jar").is_err());
+        assert!(toggle(&game, "leaf.jar.disabled", Target::Fabric).is_err());
+        assert!(toggle(&game, "leaf.jar", Target::Fabric).is_err());
         assert_eq!(
             fs::read(game.join("mods/leaf.jar.disabled")).unwrap(),
             before
@@ -403,11 +525,11 @@ mod tests {
         let game = root.path().join("game");
         let source = root.path().join("bad.jar");
         fs::write(&source, "not a ZIP").unwrap();
-        assert!(import(&game, &source).is_err());
+        assert!(import(&game, &source, Target::Fabric).is_err());
         jar(&source, &[("nested/fabric.mod.json", LEAF)]);
-        assert!(import(&game, &source).is_err());
+        assert!(import(&game, &source, Target::Fabric).is_err());
         jar(&source, &[("fabric.mod.json", LEAF), ("../escape", "")]);
-        assert!(import(&game, &source).is_err());
+        assert!(import(&game, &source, Target::Fabric).is_err());
         for data in [
             "{",
             r#"{"id":"leaf"}"#,
@@ -417,7 +539,7 @@ mod tests {
             &format!("{LEAF}{}", " ".repeat(1024 * 1024)),
         ] {
             jar(&source, &[("fabric.mod.json", data)]);
-            assert!(import(&game, &source).is_err());
+            assert!(import(&game, &source, Target::Fabric).is_err());
         }
         assert!(fs::read_dir(game.join("mods")).unwrap().next().is_none());
     }
@@ -433,7 +555,7 @@ mod tests {
         let dir = directory(game, true).unwrap();
         jar(&dir.join("not-the-id.jar"), &[("fabric.mod.json", LEAF)]);
         assert_eq!(enabled_versions(game, &issues).unwrap()["leaf"], "1.2");
-        toggle(game, "not-the-id.jar").unwrap();
+        toggle(game, "not-the-id.jar", Target::Fabric).unwrap();
         assert!(enabled_versions(game, &issues).unwrap().is_empty());
     }
 
@@ -443,15 +565,15 @@ mod tests {
         let game = root.path();
         let dir = directory(game, true).unwrap();
         fs::write(dir.join("bad.jar"), b"broken").unwrap();
-        let rows = list(game).unwrap();
+        let rows = list(game, Target::Fabric).unwrap();
         assert!(rows[0].enabled && rows[0].version.is_empty());
-        toggle(game, "bad.jar").unwrap();
-        assert!(toggle(game, "bad.jar.disabled").is_err());
+        toggle(game, "bad.jar", Target::Fabric).unwrap();
+        assert!(toggle(game, "bad.jar.disabled", Target::Fabric).is_err());
         let good = game.join("good.jar");
         jar(&good, &[("fabric.mod.json", LEAF)]);
-        import(game, &good).unwrap();
+        import(game, &good, Target::Fabric).unwrap();
         assert!(
-            list(game)
+            list(game, Target::Fabric)
                 .unwrap()
                 .iter()
                 .any(|item| item.enabled && item.name == "Leaf")
@@ -472,11 +594,11 @@ mod tests {
             "..\\outside.jar",
             outside.to_str().unwrap(),
         ] {
-            assert!(toggle(game, name).is_err());
+            assert!(toggle(game, name, Target::Fabric).is_err());
         }
         for name in [".hidden.jar", "test.jar.disabled.disabled", "other.txt"] {
             fs::copy(&outside, dir.join(name)).unwrap();
-            assert!(toggle(game, name).is_err());
+            assert!(toggle(game, name, Target::Fabric).is_err());
             assert!(dir.join(name).exists());
         }
         assert!(outside.exists());
@@ -493,24 +615,24 @@ mod tests {
         jar(&outside, &[("fabric.mod.json", LEAF)]);
         let link = root.path().join("link.jar");
         symlink(&outside, &link).unwrap();
-        assert!(import(&game, &link).is_err());
+        assert!(import(&game, &link, Target::Fabric).is_err());
         symlink(root.path(), &game).unwrap();
-        assert!(import(&game, &outside).is_err());
+        assert!(import(&game, &outside, Target::Fabric).is_err());
         assert!(!root.path().join("mods").exists());
         fs::remove_file(&game).unwrap();
         fs::create_dir(&game).unwrap();
         symlink(root.path(), &dir).unwrap();
-        assert!(list(&game).is_err());
-        assert!(import(&game, &outside).is_err());
-        assert!(toggle(&game, "outside.jar").is_err());
+        assert!(list(&game, Target::Fabric).is_err());
+        assert!(import(&game, &outside, Target::Fabric).is_err());
+        assert!(toggle(&game, "outside.jar", Target::Fabric).is_err());
         fs::remove_file(&dir).unwrap();
-        import(&game, &outside).unwrap();
+        import(&game, &outside, Target::Fabric).unwrap();
         symlink(&outside, dir.join("linked.jar")).unwrap();
-        assert!(list(&game).is_err());
-        assert!(toggle(&game, "linked.jar").is_err());
+        assert!(list(&game, Target::Fabric).is_err());
+        assert!(toggle(&game, "linked.jar", Target::Fabric).is_err());
         let target = dir.join("outside.jar.disabled");
         symlink(root.path().join("missing"), &target).unwrap();
-        assert!(toggle(&game, "outside.jar").is_err());
+        assert!(toggle(&game, "outside.jar", Target::Fabric).is_err());
         assert!(target.is_symlink());
         assert_eq!(
             fs::read(dir.join("outside.jar")).unwrap(),

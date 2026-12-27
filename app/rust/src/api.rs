@@ -797,16 +797,15 @@ pub struct GameMod {
     pub version: String,
     pub enabled: bool,
 }
-fn fabric_game(preview: bool, id: &str) -> Result<(PathBuf, String), String> {
+fn mod_game(preview: bool, id: &str) -> Result<(PathBuf, String, mods::Target), String> {
     let root = data(preview)?;
     let row = runtime::instance(&root, id)?;
-    if !row.loader.supported_fabric()? {
-        return Err("This instance uses Vanilla".into());
-    }
-    Ok((runtime::game_dir(&root, id)?, row.version))
+    let target = mods::Target::for_instance(&row)?;
+    Ok((runtime::game_dir(&root, id)?, row.version, target))
 }
 pub fn list_mods(id: String, preview: bool) -> Result<Vec<GameMod>, String> {
-    Ok(mods::list(&fabric_game(preview, &id)?.0)?
+    let (folder, _, target) = mod_game(preview, &id)?;
+    Ok(mods::list(&folder, target)?
         .into_iter()
         .map(|m| GameMod {
             filename: m.filename,
@@ -819,24 +818,31 @@ pub fn list_mods(id: String, preview: bool) -> Result<Vec<GameMod>, String> {
 pub fn import_mod(id: String, preview: bool, path: String) -> Result<(), String> {
     let _stable = storage(&data(preview)?, false)?;
     let _lock = runtime::instance_lock(&data(preview)?, &id)?;
-    mods::import(&fabric_game(preview, &id)?.0, Path::new(&path))
+    let (folder, _, target) = mod_game(preview, &id)?;
+    mods::import(&folder, Path::new(&path), target)
 }
 pub fn can_undo_mod(id: String, preview: bool) -> Result<bool, String> {
     let _stable = storage(&data(preview)?, false)?;
-    Ok(modrinth::can_undo(&fabric_game(preview, &id)?.0))
+    let (folder, _, target) = mod_game(preview, &id)?;
+    Ok(target == mods::Target::Fabric && modrinth::can_undo(&folder))
 }
 
 pub fn undo_mod(id: String, preview: bool) -> Result<(), String> {
     let root = data(preview)?;
     let _stable = storage(&root, false)?;
     let _lock = runtime::instance_lock(&root, &id)?;
-    modrinth::undo(&fabric_game(preview, &id)?.0)
+    let (folder, _, target) = mod_game(preview, &id)?;
+    if target != mods::Target::Fabric {
+        return Err("No Fabric replacement to undo".into());
+    }
+    modrinth::undo(&folder)
 }
 
 pub fn toggle_mod(id: String, preview: bool, filename: String) -> Result<(), String> {
     let _stable = storage(&data(preview)?, false)?;
     let _lock = runtime::instance_lock(&data(preview)?, &id)?;
-    mods::toggle(&fabric_game(preview, &id)?.0, &filename)
+    let (folder, _, target) = mod_game(preview, &id)?;
+    mods::toggle(&folder, &filename, target)
 }
 pub struct Project {
     pub id: String,
@@ -859,7 +865,8 @@ pub struct ModPlan {
     pub digest: String,
 }
 pub fn search_mods(id: String, preview: bool, query: String) -> Result<Vec<Project>, String> {
-    Ok(modrinth::search(&query, &fabric_game(preview, &id)?.1)?
+    let (_, mc, target) = mod_game(preview, &id)?;
+    Ok(modrinth::search(&query, &mc, target)?
         .into_iter()
         .map(|p| Project {
             id: p.id,
@@ -875,8 +882,8 @@ pub fn plan_mod(
     repair: Option<String>,
 ) -> Result<ModPlan, String> {
     let _stable = storage(&data(preview)?, false)?;
-    let (folder, mc) = fabric_game(preview, &id)?;
-    let plan = modrinth::plan(&folder, &project, &mc, repair.as_deref())?;
+    let (folder, mc, target) = mod_game(preview, &id)?;
+    let plan = modrinth::plan(&folder, &project, &mc, repair.as_deref(), target)?;
     Ok(ModPlan {
         replacing: plan.replacing,
         releases: plan
@@ -902,8 +909,8 @@ pub fn install_mod(
 ) -> Result<(), String> {
     let _stable = storage(&data(preview)?, false)?;
     let _lock = runtime::instance_lock(&data(preview)?, &id)?;
-    let (folder, mc) = fabric_game(preview, &id)?;
-    modrinth::install(&folder, &project, &mc, &digest, repair.as_deref())
+    let (folder, mc, target) = mod_game(preview, &id)?;
+    modrinth::install(&folder, &project, &mc, &digest, repair.as_deref(), target)
 }
 
 pub struct LocalPack {

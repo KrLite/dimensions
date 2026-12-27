@@ -46,6 +46,19 @@ bool is_direct_child(pid_t pid) {
   return std::strstr(status, parent) != nullptr;
 }
 
+bool same_launch(pid_t pid, gint64 started) {
+  if (started <= 0) return false;
+  char path[64];
+  g_snprintf(path, sizeof(path), "/proc/%d/stat", pid);
+  g_autofree gchar* stat = nullptr;
+  if (!g_file_get_contents(path, &stat, nullptr, nullptr)) return false;
+  // comm may itself contain spaces and parentheses. starttime is field 22.
+  const char* end = std::strrchr(stat, ')');
+  if (!end || end[1] != ' ') return false;
+  g_auto(GStrv) fields = g_strsplit(end + 2, " ", 21);
+  return g_strv_length(fields) >= 20 && g_ascii_strtoll(fields[19], nullptr, 10) == started;
+}
+
 bool matches_window(Display* display, Window window, Atom pid_atom, pid_t pid) {
   Atom type;
   int format;
@@ -79,7 +92,7 @@ bool supports_delete(Display* display, Window window) {
   return supported;
 }
 
-bool request_game_window(gint64 pid, bool close) {
+bool request_game_window(gint64 pid, bool close, gint64 started = 0) {
   GdkDisplay* display = gdk_display_get_default();
   if (!GDK_IS_X11_DISPLAY(display) || !is_game_pid(pid, getpid())) {
     return false;
@@ -116,7 +129,7 @@ bool request_game_window(gint64 pid, bool close) {
     const Window root =
         gdk_x11_window_get_xid(gdk_screen_get_root_window(screen));
     const long mask = SubstructureRedirectMask | SubstructureNotifyMask;
-    const bool sent = is_direct_child(pid) &&
+    const bool sent = (started ? same_launch(pid, started) : is_direct_child(pid)) &&
                       XSendEvent(xdisplay, root, False, mask, &event);
     success = gdk_x11_display_error_trap_pop(display) == Success && sent;
     break;
@@ -141,6 +154,13 @@ static void game_window_call(FlMethodChannel* channel, FlMethodCall* call,
   FlValue* args = fl_method_call_get_args(call);
   success = args && fl_value_get_type(args) == FL_VALUE_TYPE_INT &&
             request_game_window(fl_value_get_int(args), close);
+  if (args && fl_value_get_type(args) == FL_VALUE_TYPE_LIST && fl_value_get_length(args) == 2) {
+    FlValue* pid = fl_value_get_list_value(args, 0);
+    FlValue* stamp = fl_value_get_list_value(args, 1);
+    success = fl_value_get_type(pid) == FL_VALUE_TYPE_INT &&
+              fl_value_get_type(stamp) == FL_VALUE_TYPE_INT && fl_value_get_int(stamp) > 0 &&
+              request_game_window(fl_value_get_int(pid), close, fl_value_get_int(stamp));
+  }
 #endif
   g_autoptr(FlValue) result = fl_value_new_bool(success);
   fl_method_call_respond_success(call, result, nullptr);

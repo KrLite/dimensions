@@ -75,9 +75,18 @@ extension _SessionControls on _WorkspaceState {
     }
     await guard(() async {
       const channel = MethodChannel('dev.krlite.dimensions/game-window');
+      final recovered = session.recovered;
+      if (recovered != null) {
+        final active = await runningGames(preview: _preview);
+        if (!mounted ||
+            !tabs.ownsGame(session, pid) ||
+            !active.contains(recovered)) {
+          return;
+        }
+      }
       final accepted = await channel.invokeMethod<bool>(
         closeGame ? 'close' : 'focus',
-        pid,
+        recovered == null ? pid : [pid, recovered.started],
       );
       if (accepted != true && mounted && tabs.ownsGame(session, pid)) {
         throw tr(

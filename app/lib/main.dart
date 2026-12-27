@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 
@@ -74,7 +75,8 @@ enum _Stop { pause, cancel }
 class _Session implements _Destination {
   _Session(this.row, this.title, this.account, this.mirror, this.demo);
   final bool demo;
-  bool get verify => !demo && account == null;
+  RunningGame? recovered;
+  bool get verify => recovered == null && !demo && account == null;
 
   final Instance row;
   final String title;
@@ -163,6 +165,33 @@ class _SessionTabs {
     return true;
   }
 
+  String titleFor(Instance row) {
+    var title = row.name;
+    var number = 1;
+    while (sessions.values.any((s) => s.title == title)) {
+      title = '${++number} · ${row.name}';
+    }
+    return title;
+  }
+
+  void restore(List<Instance> rows, List<RunningGame> games) {
+    for (final row in rows) {
+      if (row.archived || sessions.containsKey(row.id)) continue;
+      final game = games.where((g) => g.id == row.id).firstOrNull;
+      if (game == null) continue;
+      sessions[row.id] = _Session(row, titleFor(row), null, false, game.demo)
+        ..recovered = game
+        ..progress = Progress(
+          stage: Stage.running,
+          verified: 0,
+          total: 0,
+          pid: game.pid,
+          speed: 0,
+          remaining: 0,
+        );
+    }
+  }
+
   _Session? open(
     Instance row,
     Profile? account,
@@ -181,11 +210,7 @@ class _SessionTabs {
       return null;
     }
     if (preparing) return null;
-    var title = existing?.title ?? row.name;
-    var number = 1;
-    while (sessions.values.any((s) => s != existing && s.title == title)) {
-      title = '${++number} · ${row.name}';
-    }
+    final title = existing?.title ?? titleFor(row);
     final session = _Session(
       row,
       title,
@@ -313,6 +338,27 @@ bool _testSessionTabs() {
   tabs.finish(repair, null);
   final trial = tabs.open(row('b'), player, false, demo: true)!;
   assert(!trial.verify && trial.demo && trial.account == null);
+  final reopened = _SessionTabs();
+  const games = [
+    RunningGame(id: 'a', pid: 41, started: 123, demo: false),
+    RunningGame(id: 'b', pid: 42, started: 345, demo: true),
+  ];
+  reopened.restore([row('a'), row('b')], games);
+  final first = reopened.sessions['a']!;
+  reopened.restore([row('a')], games);
+  assert(
+    reopened.sessions.length == 2 &&
+        reopened.ownsGame(first, 41) &&
+        !first.verify,
+  );
+  assert(
+    reopened.sessions['b']!.demo &&
+        reopened.sessions['b']!.title != first.title &&
+        reopened.focused == null,
+  );
+  assert(
+    reopened.open(row('a'), player, false) == null && reopened.focused == first,
+  );
   return true;
 }
 
@@ -335,6 +381,7 @@ class _WorkspaceState extends State<Workspace> {
   String? selected, error, note;
   bool loading = true, mirror = false, signingIn = false;
   late final AppLifecycleListener lifecycle;
+  Timer? gameWatch;
 
   @override
   void initState() {
@@ -376,6 +423,7 @@ class _WorkspaceState extends State<Workspace> {
 
   @override
   void dispose() {
+    gameWatch?.cancel();
     lifecycle.dispose();
     tabScroll.dispose();
     super.dispose();
@@ -395,6 +443,7 @@ class _WorkspaceState extends State<Workspace> {
 
   Future<void> load() => guard(() async {
     _preferences.value = await settingsGet(preview: _preview);
+    final games = await runningGames(preview: _preview);
     final instances = await listInstances(preview: _preview);
     final users = await accountsList(preview: _preview);
     final source = await mirrorEnabled(preview: _preview);
@@ -403,10 +452,41 @@ class _WorkspaceState extends State<Workspace> {
         rows = instances;
         profiles = users;
         mirror = source;
+        tabs.restore(rows, games);
         loading = false;
       });
+      scheduleWatch();
     }
   });
+
+  void scheduleWatch() {
+    if (!mounted || !tabs.sessions.values.any((s) => s.recovered != null)) {
+      return;
+    }
+    gameWatch = Timer(const Duration(seconds: 2), () async {
+      try {
+        final games = await runningGames(preview: _preview);
+        if (!mounted) return;
+        final ended = tabs.sessions.values
+            .where((s) => s.recovered != null && !games.contains(s.recovered))
+            .toList();
+        if (ended.isEmpty) return;
+        setState(() {
+          for (final s in ended) {
+            tabs.close(s);
+          }
+          tabs.restore(rows, games);
+        });
+        revealTab();
+        await refresh();
+      } catch (e) {
+        if (mounted) setState(() => error = _message(e));
+      } finally {
+        scheduleWatch();
+      }
+    });
+  }
+
   Future<void> refresh([String? id]) async {
     final instances = await listInstances(preview: _preview);
     if (mounted) {
@@ -726,6 +806,7 @@ class _WorkspaceState extends State<Workspace> {
                 key: ValueKey((session, session.failure)),
                 row: row,
                 locked: busy || session.running,
+                live: session.running,
                 onRepaired: repaired,
               ),
             ),

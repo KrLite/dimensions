@@ -1,19 +1,43 @@
 part of 'main.dart';
 
 class _LogTail {
-  _LogTail(SessionReport report)
-    : lines = report.text.isEmpty ? const [] : report.text.split('\n'),
-      issues = report.issues,
-      advice = report.advice {
+  _LogTail(this.report, {bool live = false})
+    : lines = report.text.isEmpty ? const [] : report.text.split('\n') {
     final index = report.culprit;
     culprit = index >= 0 && index < lines.length ? index : null;
+    if (!live) origin = error;
   }
 
+  final SessionReport report;
   final List<String> lines;
-  final String advice;
-  final List<DependencyIssue> issues;
+  String get advice => report.advice;
+  List<DependencyIssue> get issues => report.issues;
   late final int? culprit;
   late final int digits = lines.length.toString().length;
+  int issueIndex = 0;
+  int? origin;
+
+  DependencyIssue? get issue => issues.isEmpty ? null : issues[issueIndex];
+  int? get error => issue?.line ?? culprit;
+
+  void nextIssue() {
+    issueIndex = (issueIndex + 1) % issues.length;
+    origin = error;
+  }
+
+  _LogTail advance(SessionReport next, {required bool atBottom}) {
+    // The excerpt can lose lines at the front. Keep the exact snapshot being read.
+    if (!atBottom ||
+        (report.text == next.text &&
+            report.culprit == next.culprit &&
+            advice == next.advice &&
+            listEquals(issues, next.issues))) {
+      return this;
+    }
+    final updated = _LogTail(next, live: true);
+    if (issueIndex < updated.issues.length) updated.issueIndex = issueIndex;
+    return updated;
+  }
 
   String number(int index) => (index + 1).toString().padLeft(digits);
 
@@ -61,6 +85,30 @@ bool _testLogTail() {
   assert(
     clean.culprit == null && !clean.exportText().contains(tr('Error:', '错误：')),
   );
+  const failure = SessionReport(
+    text: 'running\nfailure',
+    culprit: 1,
+    advice: '',
+    issues: [],
+  );
+  assert(identical(clean.advance(failure, atBottom: false), clean));
+  final live = clean.advance(failure, atBottom: true);
+  assert(
+    live.lines.last == 'failure' && live.error == 1 && live.origin == null,
+  );
+  live.origin = live.error;
+  final unchanged = SessionReport(
+    text: failure.text,
+    culprit: 1,
+    advice: '',
+    issues: [],
+  );
+  assert(identical(live.advance(unchanged, atBottom: true), live));
+  final revised = live.advance(
+    SessionReport(text: failure.text, culprit: 0, advice: '', issues: []),
+    atBottom: true,
+  );
+  assert(revised.error == 0 && revised.origin == null && first.origin == 0);
   return true;
 }
 
@@ -70,10 +118,12 @@ class _Logs extends StatefulWidget {
     required this.row,
     required this.locked,
     required this.onRepaired,
+    this.live = false,
   });
 
   final Instance row;
   final bool locked;
+  final bool live;
   final ValueChanged<String> onRepaired;
 
   @override
@@ -82,34 +132,90 @@ class _Logs extends StatefulWidget {
 
 class _LogsState extends State<_Logs> {
   final scroll = ScrollController(keepScrollOffset: false);
-  late Future<_LogTail> log = readLog();
+  _LogTail? log;
+  Timer? timer;
+  int revision = 0;
+  bool reading = false, readFailed = false;
   bool saving = false, saveFailed = false;
-  int issueIndex = 0;
   bool reviewing = false;
+
+  bool get atBottom => !scroll.hasClients || scroll.position.extentAfter == 0;
 
   @override
   void initState() {
     super.initState();
     assert(_testLogTail());
+    refresh();
+  }
+
+  @override
+  void didUpdateWidget(_Logs oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.row.id != oldWidget.row.id || widget.live != oldWidget.live) {
+      refresh();
+    }
   }
 
   @override
   void dispose() {
+    timer?.cancel();
     scroll.dispose();
     super.dispose();
   }
 
-  Future<_LogTail> readLog() async =>
-      _LogTail(await sessionLog(preview: _preview, id: widget.row.id));
-
   void refresh() {
-    issueIndex = 0;
-    saveFailed = false;
-    log = readLog();
+    revision++;
+    timer?.cancel();
+    log = null;
+    readFailed = saveFailed = false;
+    if (!reading) readLog();
+  }
+
+  void schedulePoll() {
+    timer = Timer(const Duration(seconds: 1), () {
+      if (atBottom) {
+        readLog();
+      } else {
+        schedulePoll();
+      }
+    });
+  }
+
+  Future<void> readLog() async {
+    assert(!reading);
+    reading = true;
+    final current = revision;
+    final origin = log?.origin;
+    SessionReport? report;
+    try {
+      report = await sessionLog(preview: _preview, id: widget.row.id);
+    } catch (_) {
+      report = null;
+    }
+    reading = false;
+    if (!mounted) return;
+    // A refresh during a read supersedes its result but waits for it to finish.
+    if (current != revision) {
+      readLog();
+      return;
+    }
+    if (widget.live) schedulePoll();
+    if (report == null) {
+      if (!readFailed) setState(() => readFailed = true);
+      return;
+    }
+    final next =
+        log?.advance(report, atBottom: origin == log?.origin && atBottom) ??
+        _LogTail(report, live: widget.live);
+    if (next == log && !readFailed) return;
+    setState(() {
+      log = next;
+      readFailed = false;
+    });
   }
 
   Future<void> save(_LogTail tail) async {
-    final current = log;
+    final current = revision;
     setState(() {
       saving = true;
       saveFailed = false;
@@ -125,7 +231,7 @@ class _LogsState extends State<_Logs> {
         await File(location.path).writeAsString(tail.exportText());
       }
     } catch (_) {
-      if (mounted && current == log) saveFailed = true;
+      if (mounted && current == revision) saveFailed = true;
     } finally {
       if (mounted) setState(() => saving = false);
     }
@@ -159,7 +265,7 @@ class _LogsState extends State<_Logs> {
           ),
         ),
       );
-      if (result == true && mounted) {
+      if (result == true && mounted && widget.row.id == row.id) {
         setState(refresh);
         widget.onRepaired(row.id);
       }
@@ -195,12 +301,11 @@ class _LogsState extends State<_Logs> {
           ),
           if (count > 1)
             TextButton(
-              onPressed: () =>
-                  setState(() => issueIndex = (issueIndex + 1) % count),
+              onPressed: () => setState(tail.nextIssue),
               child: Text(
                 tr(
-                  'Next ${issueIndex + 1}/$count',
-                  '下一项 ${issueIndex + 1}/$count',
+                  'Next ${tail.issueIndex + 1}/$count',
+                  '下一项 ${tail.issueIndex + 1}/$count',
                 ),
               ),
             ),
@@ -219,10 +324,11 @@ class _LogsState extends State<_Logs> {
     );
   }
 
-  Widget contents(_LogTail tail, int? culprit) {
+  Widget contents(_LogTail tail) {
     final colors = context.colorScheme;
     final lines = tail.lines;
-    final pivot = culprit ?? lines.length;
+    final culprit = tail.error;
+    final pivot = tail.origin ?? lines.length;
     const center = ValueKey('log-origin');
     Widget row(int index) {
       final error = index == culprit;
@@ -261,7 +367,7 @@ class _LogsState extends State<_Logs> {
 
     // Offset zero stays at the error (or the end), even when long lines wrap.
     return SelectionArea(
-      key: ValueKey((tail, culprit)),
+      key: ValueKey((revision, tail.origin)),
       child: DefaultTextStyle.merge(
         style: const TextStyle(
           fontFamily: 'monospace',
@@ -271,7 +377,7 @@ class _LogsState extends State<_Logs> {
         child: CustomScrollView(
           controller: scroll,
           center: center,
-          anchor: culprit == null
+          anchor: tail.origin == null
               ? 1
               : clampDouble(pivot / lines.length, 0, .75),
           slivers: [
@@ -291,90 +397,86 @@ class _LogsState extends State<_Logs> {
   }
 
   @override
-  Widget build(BuildContext context) => FutureBuilder<_LogTail>(
-    future: log,
-    builder: (context, snapshot) {
-      if (snapshot.connectionState != ConnectionState.done) {
-        return Center(
-          child: ActivityIndicator(
-            size: 22,
-            semanticLabel: tr('Loading log', '正在读取日志'),
-          ),
-        );
-      }
-      final tail = snapshot.data;
-      final hasLines = tail != null && tail.lines.isNotEmpty;
-      final issue = tail != null && tail.issues.isNotEmpty
-          ? tail.issues[issueIndex]
-          : null;
-      final culprit = issue?.line ?? tail?.culprit;
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Wrap(
-            alignment: WrapAlignment.end,
-            children: [
-              if (culprit case final index?)
-                TextButton(
-                  onPressed: () => scroll.jumpTo(0),
-                  child: Text(
-                    tr(
-                      'Jump to error · ${index + 1}',
-                      '跳至错误 · 第 ${index + 1} 行',
-                    ),
-                  ),
-                ),
+  Widget build(BuildContext context) {
+    final tail = log;
+    if (tail == null && !readFailed) {
+      return Center(
+        child: ActivityIndicator(
+          size: 22,
+          semanticLabel: tr('Loading log', '正在读取日志'),
+        ),
+      );
+    }
+    final hasLines = tail != null && tail.lines.isNotEmpty;
+    final issue = tail?.issue;
+    String readError() => tr('Could not read the log.', '无法读取日志。');
+    Widget warning(String message) => Semantics(
+      liveRegion: true,
+      child: Text(message, style: TextStyle(color: context.colorScheme.error)),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          alignment: WrapAlignment.end,
+          children: [
+            if (tail case _LogTail(error: final index?))
               TextButton(
-                onPressed: () => setState(refresh),
-                child: Text(tr('Refresh', '刷新')),
-              ),
-              if (hasLines)
-                TextButton(
-                  key: ValueKey(saving),
-                  onPressed: saving ? null : () => save(tail),
-                  child: Text(tr('Export…', '导出…')),
+                onPressed: () {
+                  if (tail.origin == index) {
+                    scroll.jumpTo(0);
+                  } else {
+                    setState(() => tail.origin = index);
+                  }
+                },
+                child: Text(
+                  tr('Jump to error · ${index + 1}', '跳至错误 · 第 ${index + 1} 行'),
                 ),
-            ],
-          ),
-          if (saveFailed)
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                tr('Could not save the log.', '无法保存日志。'),
-                style: TextStyle(color: context.colorScheme.error),
+              ),
+            TextButton(
+              onPressed: () => setState(refresh),
+              child: Text(tr('Refresh', '刷新')),
+            ),
+            if (hasLines)
+              TextButton(
+                key: ValueKey(saving),
+                onPressed: saving ? null : () => save(tail),
+                child: Text(tr('Export…', '导出…')),
+              ),
+          ],
+        ),
+        if (readFailed && hasLines) warning(readError()),
+        if (saveFailed) warning(tr('Could not save the log.', '无法保存日志。')),
+        if (issue != null)
+          issueSummary(tail!, issue)
+        else if (tail != null && tail.advice.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 72),
+              child: SingleChildScrollView(
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(tail.advice, style: context.listSubtitleStyle),
+                ),
               ),
             ),
-          if (issue != null)
-            issueSummary(tail!, issue)
-          else if (tail != null && tail.advice.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 72),
-                child: SingleChildScrollView(
+          ),
+        Expanded(
+          child: hasLines
+              ? contents(tail)
+              : Center(
                   child: Semantics(
                     liveRegion: true,
-                    child: Text(tail.advice, style: context.listSubtitleStyle),
-                  ),
-                ),
-              ),
-            ),
-          Expanded(
-            child: hasLines
-                ? contents(tail, culprit)
-                : Center(
-                    child: Semantics(
-                      liveRegion: true,
-                      child: Text(
-                        snapshot.hasError
-                            ? tr('Could not read the log.', '无法读取日志。')
-                            : tr('No session log yet', '还没有运行日志'),
-                      ),
+                    child: Text(
+                      readFailed
+                          ? readError()
+                          : tr('No session log yet', '还没有运行日志'),
                     ),
                   ),
-          ),
-        ],
-      );
-    },
-  );
+                ),
+        ),
+      ],
+    );
+  }
 }

@@ -10,6 +10,15 @@ private func isDirectChild(_ pid: pid_t) -> Bool {
     && size == MemoryLayout<kinfo_proc>.stride && info.kp_eproc.e_ppid == getpid()
 }
 
+// Rust checks both log descriptors and the instance lock. Recheck the native
+// process creation time here to close the gap between the two calls.
+private func sameLaunch(_ pid: pid_t, _ started: Int64) -> Bool {
+  var info = proc_bsdinfo()
+  let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+  guard started > 0, proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return false }
+  return info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec == UInt64(started)
+}
+
 class MainFlutterWindow: NSWindow {
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -23,9 +32,10 @@ class MainFlutterWindow: NSWindow {
       name: "dev.krlite.dimensions/game-window",
       binaryMessenger: flutterViewController.engine.binaryMessenger)
     games.setMethodCallHandler { call, reply in
-      guard let pid = call.arguments as? Int32, pid > 0,
-        let game = NSRunningApplication(processIdentifier: pid),
-        isDirectChild(pid), !game.isTerminated
+      let recovered = call.arguments as? [Int64]
+      guard let pid = (call.arguments as? Int32) ?? recovered?.first.flatMap({ Int32(exactly: $0) }), pid > 0,
+        let game = NSRunningApplication(processIdentifier: pid), !game.isTerminated,
+        recovered.map({ $0.count == 2 && sameLaunch(pid, $0[1]) }) ?? isDirectChild(pid)
       else {
         reply(false)
         return

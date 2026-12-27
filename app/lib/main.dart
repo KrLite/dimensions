@@ -674,7 +674,8 @@ class _WorkspaceState extends State<Workspace> {
   }
 
   Widget sessionView(_Session session) {
-    final row = session.row;
+    final row =
+        rows.where((r) => r.id == session.row.id).firstOrNull ?? session.row;
     final event = session.progress;
     final stopping = session.stopping != null;
     final busy = tabs.preparing;

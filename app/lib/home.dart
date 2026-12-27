@@ -2,15 +2,15 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import 'cover_tint.dart';
+import 'panorama.dart';
 import 'src/rust/api.dart';
 import 'strings.dart';
-import 'panorama.dart';
-
-import 'package:flutter/foundation.dart' show kDebugMode;
 
 const _white = Color(0xffffffff);
 const _shadow = [
@@ -33,7 +33,10 @@ class InstanceArt extends StatelessWidget {
   const InstanceArt({super.key, required this.row});
   final Instance row;
   @override
-  Widget build(BuildContext context) => _Cover(id: row.id, path: row.coverPath);
+  // A replacement evicts FileImage but keeps its path. Bind the mounted
+  // thumbnail to the reloaded instance so it resolves the new image stream.
+  Widget build(BuildContext context) =>
+      _Cover(key: ObjectKey(row), id: row.id, path: row.coverPath);
 }
 
 class Home extends StatefulWidget {
@@ -78,57 +81,41 @@ class _HomeState extends State<Home> {
   }
 
   @override
-  Widget build(BuildContext context) => Stack(
-    fit: StackFit.expand,
-    children: [
-      _background(context),
-      const DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              Color(0x73040816),
-              Color(0x000b091c),
-              Color(0x000b091c),
-              Color(0x890b091c),
-              Color(0xe60b091c),
-            ],
-            stops: [0, .18, .34, .72, 1],
-          ),
-        ),
-      ),
-      LayoutBuilder(
-        builder: (context, constraints) {
-          final size = constraints.biggest;
-          final stacked = size.width < 660;
-          final solo = recent.isEmpty;
-          final bottom =
-              size.height *
-              (solo
-                  ? .14
-                  : stacked
-                  ? .05
-                  : .08);
-          final hero = _hero(center: solo || stacked, size: size);
-          final deck = solo
-              ? null
-              : _Deck(
-                  current: current,
-                  recent: recent,
-                  onSelect: widget.onSelect,
-                  onPreview: (row) {
-                    if (preview != row) setState(() => preview = row);
-                  },
-                  coverPath: coverPath,
-                  width: size.width * (stacked ? .88 : .49),
-                  height: ui.clampDouble(
-                    size.height * (stacked ? .23 : .29),
-                    120,
-                    240,
-                  ),
-                );
-          return Padding(
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final size = constraints.biggest;
+      final stacked = size.width < 660;
+      final solo = recent.isEmpty;
+      final bottom =
+          size.height *
+          (solo
+              ? .14
+              : stacked
+              ? .05
+              : .08);
+      final hero = _hero(center: solo || stacked, size: size);
+      final deck = solo
+          ? null
+          : _Deck(
+              current: current,
+              recent: recent,
+              onSelect: widget.onSelect,
+              onPreview: (row) {
+                if (preview != row) setState(() => preview = row);
+              },
+              coverPath: coverPath,
+              width: size.width * (stacked ? .88 : .49),
+              height: ui.clampDouble(
+                size.height * (stacked ? .23 : .29),
+                120,
+                240,
+              ),
+            );
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          _background(context, raised: (stacked && !solo) || size.height < 530),
+          Padding(
             padding: EdgeInsets.only(
               top: 64,
               left: size.width * .05,
@@ -161,34 +148,46 @@ class _HomeState extends State<Home> {
                 ),
               ),
             ),
-          );
-        },
-      ),
-    ],
+          ),
+        ],
+      );
+    },
   );
 
-  Widget _background(BuildContext context) {
+  Widget _background(BuildContext context, {required bool raised}) {
     final cover = _Cover(
       key: ValueKey(current.id),
       id: current.id,
       path: coverPath,
     );
-    // Fade over the previous opaque cover. Keep the panorama outside the switcher.
-    final still = context.disableAnimations
+    final image = cover.image;
+    final panorama = image == null && preview == null;
+    // Fade the tint with its cover, never over the next instance's artwork.
+    final scene = panorama
         ? cover
+        : CoverTint(
+            key: cover.key,
+            palette: image == null ? null : coverPalette(image),
+            raised: raised,
+            child: cover,
+          );
+    final still = context.disableAnimations
+        ? scene
         : PageTransitionSwitcher(
             duration: const Duration(milliseconds: 180),
             layoutBuilder: (entries) =>
                 Stack(fit: StackFit.expand, children: entries),
             transitionBuilder: (child, animation, _) =>
                 FadeTransition(opacity: animation, child: child),
-            child: cover,
+            child: scene,
           );
-    if (coverPath != null || preview != null) return still;
-    return Panorama(
-      version: current.version,
-      preview: kDebugMode && const bool.fromEnvironment('DIMENSIONS_PREVIEW'),
-      fallback: still,
+    if (!panorama) return still;
+    return CoverTint(
+      child: Panorama(
+        version: current.version,
+        preview: kDebugMode && const bool.fromEnvironment('DIMENSIONS_PREVIEW'),
+        fallback: still,
+      ),
     );
   }
 
@@ -585,20 +584,21 @@ class _DeckState extends State<_Deck> {
 }
 
 class _Cover extends StatelessWidget {
-  const _Cover({super.key, required this.id, required this.path});
+  _Cover({super.key, required this.id, required String? path})
+    : image = path == null ? null : FileImage(File(path));
 
   final String id;
-  final String? path;
+  final FileImage? image;
 
   @override
   Widget build(BuildContext context) {
-    final file = path;
+    final provider = image;
     final landscape = CustomPaint(painter: _Horizon(id));
     return RepaintBoundary(
-      child: file == null
+      child: provider == null
           ? landscape
-          : Image.file(
-              File(file),
+          : Image(
+              image: provider,
               fit: BoxFit.cover,
               excludeFromSemantics: true,
               frameBuilder: (context, child, frame, synchronous) =>

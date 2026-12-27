@@ -224,7 +224,7 @@ fn command(
     game: &Path,
     cache: &Path,
     temp: &Path,
-    profile: Option<&microsoft::Identity>,
+    profile: Option<(&str, &str)>,
     development: Option<&(String, String)>,
 ) -> Result<Command, String> {
     if !(1024..=32768).contains(&row.memory_mb) {
@@ -284,13 +284,13 @@ fn command(
     if cfg!(windows) {
         cmd.arg("--wait-for-launcher");
     }
-    if let Some(profile) = profile {
+    if let Some((name, id)) = profile {
         cmd.args([
             main,
             "--username",
-            &profile.name,
+            name,
             "--uuid",
-            &profile.id,
+            id,
             "--clientId",
             microsoft::CLIENT_ID,
             "--userType",
@@ -300,11 +300,10 @@ fn command(
         if !cfg!(windows) {
             cmd.stdin(Stdio::null());
         }
-        // Client labels distinguish local logs, not multiplayer identities.
         cmd.args([main, "--demo", "--username", "Player", "--accessToken", "0"]);
-        if let Some((_, server)) = development {
-            cmd.arg("--quickPlayMultiplayer").arg(server);
-        }
+    }
+    if let Some((_, server)) = development {
+        cmd.arg("--quickPlayMultiplayer").arg(server);
     }
     cmd.args([
         "--version",
@@ -452,13 +451,30 @@ pub enum Launch<'a> {
     Verify,
     Demo,
     Profile(&'a str),
+    Offline(&'a str),
 }
 
 fn validate_launch(mode: &Launch<'_>, development: bool) -> Result<(), String> {
-    if development && !matches!(mode, Launch::Demo) {
-        return Err("Development instances require demo mode.".into());
+    if development && !matches!(mode, Launch::Demo | Launch::Offline(_)) {
+        return Err("Development instances require offline or demo mode.".into());
     }
     Ok(())
+}
+
+// An ordinary world needs the owner's original UUID. Only isolated local
+// clients use the persistent identity of their temporary instance instead.
+fn local_player(
+    verified: accounts::Profile,
+    row: &Instance,
+    development: Option<&(String, String)>,
+) -> accounts::Profile {
+    match development {
+        Some((name, _)) => accounts::Profile {
+            name: name.clone(),
+            id: row.id.replace('-', ""),
+        },
+        None => verified,
+    }
 }
 
 fn record_played(root: &Path, id: &str, development: bool) -> Result<(), String> {
@@ -512,16 +528,29 @@ pub fn run(
     let development = migration::development(root, id);
     validate_launch(&mode, development.is_some())?;
     let cache = directory(root, "runtime")?;
-    let installed = install(&cache, &row, mirror, cancel, report)?;
+    let installed = download::cache_only(matches!(mode, Launch::Offline(_)), || {
+        install(&cache, &row, mirror, cancel, report)
+    })?;
     let identity = match mode {
         Launch::Verify => return Ok(()),
         Launch::Demo => None,
+        Launch::Offline(account) => {
+            let profile = local_player(
+                accounts::offline(root, account)?,
+                &row,
+                development.as_ref(),
+            );
+            // The Java wrapper requires a nonempty argument. Never pass a
+            // Microsoft credential to a client running in offline mode.
+            Some((profile, "0".to_owned()))
+        }
         Launch::Profile(account) => {
             report(Phase::Authorizing, 0, 0, 0, 0);
             if cancel.load(Ordering::Acquire) {
                 return Err("Cancelled".into());
             }
-            Some(accounts::authorize(root, account)?)
+            let microsoft::Identity { id, name, token } = accounts::authorize(root, account)?;
+            Some((accounts::Profile { id, name }, token))
         }
     };
     report(Phase::Starting, 0, 0, 0, 0);
@@ -549,7 +578,9 @@ pub fn run(
         &game,
         &cache,
         temp.path(),
-        identity.as_ref(),
+        identity
+            .as_ref()
+            .map(|(p, _)| (p.name.as_str(), p.id.as_str())),
         development.as_ref(),
     )?;
     cmd.stdout(log.try_clone().map_err(message)?).stderr(log);
@@ -569,13 +600,7 @@ pub fn run(
             return Err(format!("Could not transfer game locks: {error}"));
         }
     };
-    let sent = identity.map(|profile| {
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(profile.token.as_bytes())
-    });
+    let sent = identity.map(|(_, token)| child.stdin.take().unwrap().write_all(token.as_bytes()));
     if matches!(sent, Some(Err(_))) {
         let _ = child.wait();
         return Err("Could not deliver Minecraft credentials.".into());
@@ -707,7 +732,7 @@ mod tests {
                     game,
                     Path::new("cache"),
                     Path::new("temp"),
-                    Some(&identity),
+                    Some((&identity.name, &identity.id)),
                     None,
                 )
                 .unwrap();
@@ -773,7 +798,7 @@ mod tests {
                 root.path(),
                 &cache,
                 &temp,
-                profile,
+                profile.map(|p| (p.name.as_str(), p.id.as_str())),
                 None,
             )
         };
@@ -837,7 +862,51 @@ mod tests {
         assert!(launch(&row, None).is_err());
     }
     #[test]
-    fn development_requires_demo_and_joins_the_local_server() {
+    fn offline_preserves_world_owner_and_isolates_development_players() {
+        let root = tempfile::tempdir().unwrap();
+        let owner = accounts::Profile {
+            id: "1234567890abcdef1234567890abcdef".into(),
+            name: "Owner".into(),
+        };
+        validate_launch(&Launch::Offline(&owner.id), true).unwrap();
+        let mut ids = std::collections::HashSet::new();
+        for slot in 1..=2 {
+            let row = instance(root.path(), &create_instance(root.path())).unwrap();
+            let normal = local_player(owner.clone(), &row, None);
+            assert_eq!((&normal.name, &normal.id), (&owner.name, &owner.id));
+            let dev = (format!("Dev{slot}"), "localhost:25565".to_string());
+            let player = local_player(owner.clone(), &row, Some(&dev));
+            assert_ne!(player.id, owner.id);
+            assert!(ids.insert(player.id.clone()));
+            assert_eq!(player.id, local_player(owner.clone(), &row, Some(&dev)).id);
+            let cmd = command(
+                Installation {
+                    java: "java".into(),
+                    libraries: vec![],
+                    index: "34",
+                },
+                &row,
+                Path::new("game"),
+                Path::new("cache"),
+                Path::new("temp"),
+                Some((&player.name, &player.id)),
+                Some(&dev),
+            )
+            .unwrap();
+            let args: Vec<_> = cmd.get_args().map(|a| a.to_str().unwrap()).collect();
+            assert!(!args.contains(&"--demo"));
+            assert!(args.windows(2).any(|a| a == ["--username", &dev.0]));
+            assert!(
+                args.windows(2)
+                    .any(|a| a == ["--quickPlayMultiplayer", &dev.1])
+            );
+            assert!(!args.contains(&owner.name.as_str()));
+            assert!(!args.contains(&owner.id.as_str()));
+        }
+    }
+
+    #[test]
+    fn development_demo_joins_the_local_server() {
         assert!(validate_launch(&Launch::Profile("account"), true).is_err());
         assert!(validate_launch(&Launch::Verify, true).is_err());
         validate_launch(&Launch::Demo, true).unwrap();

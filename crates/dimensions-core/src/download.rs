@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     collections::HashMap,
     fs::{self, File},
     io::{self, ErrorKind, Read, Write},
@@ -18,6 +19,23 @@ use url::Url;
 
 const WORKERS: usize = 8;
 const MAX_REDIRECTS: usize = 5;
+
+thread_local! {
+    static CACHE_ONLY: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(crate) fn cache_only<T>(offline: bool, f: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            CACHE_ONLY.set(self.0);
+        }
+    }
+
+    let _restore = Restore(CACHE_ONLY.replace(offline));
+    f()
+}
 
 type Request<'a> = dyn Fn(&str) -> Result<Response<Body>, Error> + Sync + 'a;
 type Check<'a> = dyn Fn() -> io::Result<()> + 'a;
@@ -183,6 +201,17 @@ fn fetch_with(
         Ok(())
     })?;
     let (pending, cached, needed) = misses.into_inner().unwrap();
+    // All jobs borrow the same input slice, so address order is caller order.
+    if CACHE_ONLY.get()
+        && let Some(first) = pending
+            .iter()
+            .min_by_key(|job| std::ptr::from_ref(job.file))
+    {
+        return Err(format!(
+            "{} is missing or corrupt. Go online and verify the installation before playing offline.",
+            first.file.path.display()
+        ));
+    }
     progress(cached, files.len(), 0, needed);
 
     let verified = Mutex::new((cached, 0u64));
@@ -489,6 +518,55 @@ mod tests {
 
     const MIRRORED: Policy = Policy::Game { mirror: true };
     const ASSET: &str = "https://bmclapi2.bangbang93.com/assets/a9/object";
+
+    #[test]
+    fn cache_only_requires_verified_files_for_java_and_game_without_requests() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("hit"), b"abc").unwrap();
+        fs::write(root.join("corrupt"), b"bad").unwrap();
+        cache_only(true, || {
+            for policy in [Policy::Java, MIRRORED, Policy::Game { mirror: false }] {
+                let fetch = |files: &[Artifact]| {
+                    fetch_with(
+                        root,
+                        files,
+                        &AtomicBool::new(false),
+                        &|_, _, _, _| {},
+                        policy,
+                        &|url| panic!("unexpected request: {url}"),
+                    )
+                };
+                fetch(&[artifact("hit")]).unwrap();
+                for (first, second) in [("missing", "corrupt"), ("corrupt", "missing")] {
+                    let error =
+                        fetch(&[artifact("hit"), artifact(first), artifact(second)]).unwrap_err();
+                    assert!(error.starts_with(first), "{error}");
+                    assert!(error.contains("online") && error.contains("verify"));
+                }
+            }
+        });
+        assert_eq!(fs::read(root.join("corrupt")).unwrap(), b"bad");
+        assert!(!root.join("missing").exists());
+    }
+
+    #[test]
+    fn cache_only_is_thread_local_and_restores_nested_scopes_on_unwind() {
+        let dir = tempfile::tempdir().unwrap();
+        let fetch = |name| {
+            offline(dir.path(), &[artifact(name)], &|_| {
+                Ok(Response::new(Body::builder().data("abc")))
+            })
+        };
+        cache_only(true, || {
+            thread::scope(|s| s.spawn(|| fetch("other")).join().unwrap()).unwrap();
+            cache_only(false, || fetch("nested")).unwrap();
+            assert!(fetch("blocked").is_err());
+            assert!(std::panic::catch_unwind(|| cache_only(false, || panic!())).is_err());
+            assert!(fetch("still-blocked").is_err());
+        });
+        fetch("restored").unwrap();
+    }
 
     #[test]
     fn only_game_minecraft_sources_use_the_mirror() {

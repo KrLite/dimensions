@@ -284,6 +284,8 @@ const XBOX: &str = "Xbox Live";
 const XSTS: &str = "Xbox authorization";
 const MINECRAFT: &str = "Minecraft sign-in";
 const OWNERSHIP: &str = "Java Edition entitlement";
+pub(crate) const NO_ENTITLEMENT: &str =
+    "Minecraft: Java Edition wasn’t found for this account. Check the account or subscription.";
 const PROFILE: &str = "Player profile";
 
 fn agent() -> Agent {
@@ -569,7 +571,7 @@ pub fn verify(access: &str) -> Result<Identity, String> {
         get("https://api.minecraftservices.com/entitlements/mcstore"),
     )?;
     if !entitlements.java() {
-        return Err("Minecraft: Java Edition wasn’t found for this account. Check the account or subscription.".into());
+        return Err(NO_ENTITLEMENT.into());
     }
     let profile: Profile = fetch(
         PROFILE,

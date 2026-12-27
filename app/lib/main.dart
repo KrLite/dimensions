@@ -21,6 +21,8 @@ import 'strings.dart';
 
 part 'create.dart';
 part 'developer.dart';
+part 'projects.dart';
+part 'compare.dart';
 part 'library.dart';
 part 'packs.dart';
 part 'worlds.dart';
@@ -72,7 +74,13 @@ Future<void> main() async {
 
 sealed class _Destination {}
 
-enum _Page implements _Destination { home, library, downloads, settings }
+enum _Page implements _Destination {
+  home,
+  library,
+  projects,
+  downloads,
+  settings,
+}
 
 enum _Stop { pause, cancel }
 
@@ -627,6 +635,8 @@ class _WorkspaceState extends State<Workspace> {
   final completed = <String>[];
   final modRevision = <String, int>{};
   final libraryKey = GlobalKey<_LibraryState>();
+  final projectsKey = GlobalKey<_ProjectsState>();
+  bool comparing = false;
   void repaired(String id) =>
       setState(() => modRevision[id] = (modRevision[id] ?? 0) + 1);
   final tabScroll = ScrollController();
@@ -643,7 +653,9 @@ class _WorkspaceState extends State<Workspace> {
       onExitRequested: () async {
         final running = tabs.sessions.values.any((s) => s.running);
         final busy = tabs.preparing || creatingDevelopment || signingIn;
-        if (!running && !busy) return AppExitResponse.exit;
+        final gradle = projectsKey.currentState;
+        final building = gradle?.busy == true;
+        if (!running && !busy && !building) return AppExitResponse.exit;
         final leave = await showFloatingDialog<bool>(
           context: context,
           child: AlertDialog(
@@ -662,12 +674,22 @@ class _WorkspaceState extends State<Workspace> {
               [
                 if (busy)
                   tr('This interrupts the current operation.', '当前操作将中断。'),
+                if (building)
+                  tr('The Gradle task will stop.', '当前 Gradle 任务将停止。'),
                 if (running)
                   tr('Minecraft will keep running.', 'Minecraft 将继续运行。'),
               ].join('\n'),
             ),
           ),
         );
+        if (leave == true && building) {
+          try {
+            await gradle!.stop().timeout(const Duration(seconds: 10));
+          } catch (e) {
+            if (mounted) setState(() => error = _message(e));
+            return AppExitResponse.cancel;
+          }
+        }
         return leave == true ? AppExitResponse.exit : AppExitResponse.cancel;
       },
     );
@@ -1120,66 +1142,83 @@ class _WorkspaceState extends State<Workspace> {
                 ],
               ),
             ),
-          if (session.preparing || session.paused || session.queued) ...[
-            if (session.preparing || (event != null && event.total > 0))
-              LinearProgressIndicator(
-                value: event == null || event.total == 0
-                    ? null
-                    : event.verified / event.total,
+          if (clients.length > 1 && comparing)
+            Expanded(
+              child: _CompareLogs(
+                clients: clients,
+                onClose: () => setState(() => comparing = false),
               ),
-            if (event != null && event.total > 0)
-              Text(_transferSummary(session)),
-            if (session.canCancel || session.removable)
-              Wrap(
-                alignment: WrapAlignment.center,
-                spacing: 8,
-                children: [
-                  if (session.paused)
-                    restartButton(session, filled: true)
-                  else if (session.canPause)
+            )
+          else ...[
+            if (clients.length > 1)
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: () => setState(() => comparing = true),
+                  child: Text(tr('Compare Logs', '对照日志')),
+                ),
+              ),
+            if (session.preparing || session.paused || session.queued) ...[
+              if (session.preparing || (event != null && event.total > 0))
+                LinearProgressIndicator(
+                  value: event == null || event.total == 0
+                      ? null
+                      : event.verified / event.total,
+                ),
+              if (event != null && event.total > 0)
+                Text(_transferSummary(session)),
+              if (session.canCancel || session.removable)
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 8,
+                  children: [
+                    if (session.paused)
+                      restartButton(session, filled: true)
+                    else if (session.canPause)
+                      TextButton(
+                        key: ValueKey((_Stop.pause, stopping)),
+                        onPressed: stopping
+                            ? null
+                            : () => stop(session, _Stop.pause),
+                        child: Text(tr('Pause', '暂停')),
+                      ),
                     TextButton(
-                      key: ValueKey((_Stop.pause, stopping)),
+                      key: ValueKey((_Stop.cancel, stopping)),
                       onPressed: stopping
                           ? null
-                          : () => stop(session, _Stop.pause),
-                      child: Text(tr('Pause', '暂停')),
+                          : session.removable
+                          ? () => close(session)
+                          : () => stop(session, _Stop.cancel),
+                      child: Text(tr('Cancel', '取消')),
                     ),
+                  ],
+                ),
+            ],
+            if (session.failure case final failure?) ...[
+              Text(failure, maxLines: 5, overflow: TextOverflow.ellipsis),
+              Wrap(
+                spacing: 8,
+                children: [
+                  restartButton(session, filled: true),
                   TextButton(
-                    key: ValueKey((_Stop.cancel, stopping)),
-                    onPressed: stopping
-                        ? null
-                        : session.removable
-                        ? () => close(session)
-                        : () => stop(session, _Stop.cancel),
-                    child: Text(tr('Cancel', '取消')),
+                    onPressed: () => close(session),
+                    child: Text(tr('Close', '关闭')),
                   ),
                 ],
               ),
-          ],
-          if (session.failure case final failure?) ...[
-            Text(failure, maxLines: 5, overflow: TextOverflow.ellipsis),
-            Wrap(
-              spacing: 8,
-              children: [
-                restartButton(session, filled: true),
-                TextButton(
-                  onPressed: () => close(session),
-                  child: Text(tr('Close', '关闭')),
+            ],
+            if (session.running) gameControls(session),
+            if (session.progress?.stage == Stage.running)
+              Expanded(
+                child: _Logs(
+                  key: ValueKey((session, session.failure)),
+                  row: row,
+                  locked: busy || session.running,
+                  live: session.running,
+                  onRepaired: repaired,
                 ),
-              ],
-            ),
-          ],
-          if (session.running) gameControls(session),
-          if (session.progress?.stage == Stage.running)
-            Expanded(
-              child: _Logs(
-                key: ValueKey((session, session.failure)),
-                row: row,
-                locked: busy || session.running,
-                live: session.running,
-                onRepaired: repaired,
               ),
-            ),
+          ],
         ],
       ),
     );
@@ -1312,6 +1351,7 @@ class _WorkspaceState extends State<Workspace> {
     final segments = <(_Destination, String)>[
       (_Page.home, tr('Home', '主页')),
       (_Page.library, tr('Library', '实例库')),
+      (_Page.projects, tr('Projects', '项目')),
       (_Page.downloads, tr('Downloads', '下载')),
       (_Page.settings, tr('Settings', '设置')),
       for (final s in tabs.topSessions)
@@ -1389,6 +1429,16 @@ class _WorkspaceState extends State<Workspace> {
             ),
           ),
         ),
+        Positioned.fill(
+          top: 64,
+          child: ExcludeFocus(
+            excluding: page != _Page.projects,
+            child: Offstage(
+              offstage: page != _Page.projects,
+              child: _Projects(key: projectsKey),
+            ),
+          ),
+        ),
         if (page == _Page.settings) Positioned.fill(top: 64, child: settings()),
         if (page == _Page.downloads)
           Positioned.fill(top: 64, child: downloads()),
@@ -1410,7 +1460,7 @@ class _WorkspaceState extends State<Workspace> {
                   scrollDirection: Axis.horizontal,
                   child: SizedBox(
                     width: tabs.sessions.isEmpty
-                        ? 420
+                        ? 520
                         : 136.0 * segments.length,
                     child: SegmentedControl<_Destination>(
                       value: page,

@@ -11,6 +11,9 @@ use std::{
 pub struct World {
     pub folder: String,
     pub name: String,
+    pub mode: Option<i32>,
+    pub difficulty: Option<i32>,
+    pub played: Option<i64>,
     pub icon: Option<String>,
     pub modified: i64,
     pub backup: bool,
@@ -101,8 +104,12 @@ fn scan(root: &Path, backup: bool, worlds: &mut Vec<World>) -> io::Result<()> {
             Err(e) if e.kind() == ErrorKind::NotFound => None,
             Err(e) => return Err(e),
         };
+        let details = level_details(&level).unwrap_or_default();
         worlds.push(World {
-            name: level_name(&level).unwrap_or_else(|| folder.clone()),
+            name: details.name.unwrap_or_else(|| folder.clone()),
+            mode: details.mode,
+            difficulty: details.difficulty,
+            played: details.played,
             folder,
             icon,
             modified: meta
@@ -116,9 +123,17 @@ fn scan(root: &Path, backup: bool, worlds: &mut Vec<World>) -> io::Result<()> {
     Ok(())
 }
 
-// Java edition stores Data.LevelName in a gzip-compressed, big-endian NBT compound.
+#[derive(Default)]
+struct LevelDetails {
+    name: Option<String>,
+    mode: Option<i32>,
+    difficulty: Option<i32>,
+    played: Option<i64>,
+}
+
+// Java edition stores Data in a gzip-compressed, big-endian NBT compound.
 // A damaged or unusually large level.dat must not hide a save that can still be backed up.
-fn level_name(path: &Path) -> Option<String> {
+fn level_details(path: &Path) -> Option<LevelDetails> {
     const LIMIT: u64 = 16 * 1024 * 1024;
     let mut bytes = Vec::new();
     GzDecoder::new(File::open(path).ok()?.take(LIMIT))
@@ -130,20 +145,40 @@ fn level_name(path: &Path) -> Option<String> {
         return None;
     }
     string(&mut data)?;
-    for (expected, name) in [(10, b"Data".as_slice()), (8, b"LevelName".as_slice())] {
-        loop {
-            let tag = byte(&mut data)?;
-            if tag == 0 {
-                return None;
+    loop {
+        let tag = byte(&mut data)?;
+        if tag == 0 {
+            return None;
+        }
+        if string(&mut data)? == b"Data" && tag == 10 {
+            return parse_details(data);
+        }
+        skip(&mut data, tag, 0)?;
+    }
+}
+
+fn parse_details(mut data: &[u8]) -> Option<LevelDetails> {
+    let mut details = LevelDetails::default();
+    loop {
+        let tag = byte(&mut data)?;
+        if tag == 0 {
+            return Some(details);
+        }
+        match (tag, string(&mut data)?) {
+            (8, b"LevelName") => {
+                details.name = java_string(string(&mut data)?).filter(|s| !s.trim().is_empty());
             }
-            if string(&mut data)? == name && tag == expected {
-                break;
+            (3, b"GameType") => {
+                details.mode = Some(i32::from_be_bytes(data.split_off(..4)?.try_into().ok()?));
             }
-            skip(&mut data, tag, 0)?;
+            (1, b"Difficulty") => details.difficulty = Some(i32::from(byte(&mut data)? as i8)),
+            (4, b"LastPlayed") => {
+                let millis = i64::from_be_bytes(data.split_off(..8)?.try_into().ok()?);
+                details.played = Some(millis.div_euclid(1000));
+            }
+            _ => skip(&mut data, tag, 0)?,
         }
     }
-    let name = java_string(string(&mut data)?)?;
-    (!name.trim().is_empty()).then_some(name)
 }
 
 fn byte(data: &mut &[u8]) -> Option<u8> {
@@ -207,6 +242,9 @@ fn skip(data: &mut &[u8], tag: u8, depth: usize) -> Option<()> {
             let count = i32::from_be_bytes(data.split_off(..4)?.try_into().ok()?);
             let count = usize::try_from(count).ok()?;
             if tag == 9 {
+                if count > data.len() {
+                    return None;
+                }
                 for _ in 0..count {
                     skip(data, item, depth + 1)?;
                 }
@@ -553,7 +591,11 @@ mod tests {
         assert!(list(game).unwrap().is_empty());
         let world = save(game);
         fs::create_dir(game.join("saves/empty")).unwrap();
-        assert_eq!(list(game).unwrap()[0].name, "Valley");
+        let damaged = list(game).unwrap().pop().unwrap();
+        assert_eq!(damaged.name, "Valley");
+        assert_eq!(damaged.mode, None);
+        assert_eq!(damaged.difficulty, None);
+        assert_eq!(damaged.played, None);
         let mut level = GzEncoder::new(Vec::new(), Compression::fast());
         level
             .write_all(b"\x0a\0\0\x08\0\x09LevelName\0\x03bad\x0a\0\x04Data")
@@ -561,17 +603,48 @@ mod tests {
         level
             .write_all(b"\x09\0\x01x\x0a\0\0\0\x01\x0b\0\x01y\0\0\0\x01\0\0\0\x02\0")
             .unwrap();
+        level.write_all(b"\x03\0\x08GameType\0\0\0\x01").unwrap();
         level
-            .write_all(b"\x08\0\x09LevelName\0\x0bLake \xed\xa1\x80\xed\xb0\x80\0\0")
+            .write_all(b"\x08\0\x09LevelName\0\x0bLake \xed\xa1\x80\xed\xb0\x80")
             .unwrap();
+        level
+            .write_all(b"\x01\0\x0aDifficulty\x03\x04\0\x0aLastPlayed")
+            .unwrap();
+        level
+            .write_all(&1_700_000_000_987i64.to_be_bytes())
+            .unwrap();
+        level.write_all(b"\0\0").unwrap();
         fs::write(world.join("level.dat"), level.finish().unwrap()).unwrap();
         let icon = world.join("icon.png");
         fs::write(&icon, b"icon").unwrap();
         let worlds = list(game).unwrap();
         assert_eq!(worlds.len(), 1);
         assert_eq!(worlds[0].name, "Lake \u{20000}");
+        assert_eq!(worlds[0].mode, Some(1));
+        assert_eq!(worlds[0].difficulty, Some(3));
+        assert_eq!(worlds[0].played, Some(1_700_000_000));
         assert_eq!(worlds[0].icon.as_deref(), icon.to_str());
         assert!(worlds[0].modified > 0);
+    }
+
+    #[test]
+    fn ignores_nested_and_mistyped_details_without_losing_valid_fields() {
+        let details = parse_details(
+            b"\x0a\0\x01x\x01\0\x0aDifficulty\x02\0\
+              \x08\0\x0aLastPlayed\0\x01x\x08\0\x09LevelName\0\x01\xff\
+              \x03\0\x08GameType\0\0\0\0\0",
+        )
+        .unwrap();
+        assert_eq!(details.name, None);
+        assert_eq!(details.mode, Some(0));
+        assert_eq!(details.difficulty, None);
+        assert_eq!(details.played, None);
+    }
+
+    #[test]
+    fn rejects_truncated_details_and_impossible_list_lengths() {
+        assert!(parse_details(b"\x04\0\x0aLastPlayed\0\0\0\0").is_none());
+        assert!(parse_details(b"\x09\0\x01x\x01\x7f\xff\xff\xff\0").is_none());
     }
 
     #[test]

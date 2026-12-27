@@ -16,6 +16,8 @@ mod microsoft;
 pub mod migration;
 pub mod modrinth;
 pub mod mods;
+pub mod neo;
+mod neo_patch;
 pub mod pack;
 pub mod panorama;
 pub mod preferences;

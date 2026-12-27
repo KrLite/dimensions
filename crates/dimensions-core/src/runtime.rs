@@ -115,10 +115,11 @@ fn install(
         )?;
         fs::read(cache.join(file.path)).map_err(message)
     };
+    let neo = crate::neo::supported(row)?;
     let release = manifest::release(&row.version)?;
     let (index, vanilla) = manifest::parse(&row.version, &read(manifest::version(&row.version)?)?)?;
     let assets = manifest::assets(&read(index)?)?;
-    let libraries = if row.loader.supported_fabric()? {
+    let libraries = if !neo && row.loader.supported_fabric()? {
         let mut all = fabric::libraries(&row.version)?;
         all.extend(vanilla);
         all
@@ -141,7 +142,7 @@ fn install(
             report(Phase::Java, n, t, bytes, left)
         })?
     };
-    for (phase, files) in [(Phase::Libraries, &libraries), (Phase::Assets, &assets)] {
+    let fetch = |phase, files: &[download::Artifact]| {
         report(phase, 0, 0, 0, 0);
         download::fetch_game(
             cache,
@@ -149,11 +150,20 @@ fn install(
             cancel,
             &|n, t, bytes, left| report(phase, n, t, bytes, left),
             mirror,
-        )?;
-    }
+        )
+    };
+    fetch(Phase::Libraries, &libraries)?;
+    let libraries = if neo {
+        crate::neo::install(cache, &java, &libraries, cancel, &|n, t, bytes, left| {
+            report(Phase::Libraries, n, t, bytes, left)
+        })?
+    } else {
+        libraries.into_iter().map(|f| cache.join(f.path)).collect()
+    };
+    fetch(Phase::Assets, &assets)?;
     Ok(Installation {
         java,
-        libraries: libraries.into_iter().map(|f| cache.join(f.path)).collect(),
+        libraries,
         index: release.index,
     })
 }
@@ -215,7 +225,20 @@ fn command(
             "java.base/jdk.internal.misc=ALL-UNNAMED",
         ]);
     }
-    let main = if row.loader.supported_fabric()? {
+    let neo = crate::neo::supported(row)?;
+    let main = if neo {
+        let mut library_directory = std::ffi::OsString::from("-DlibraryDirectory=");
+        library_directory.push(cache.join("libraries"));
+        cmd.arg("-Djava.net.preferIPv6Addresses=system")
+            .arg(library_directory)
+            .args([
+                "--add-opens",
+                "java.base/java.lang.invoke=ALL-UNNAMED",
+                "--add-exports",
+                "jdk.naming.dns/com.sun.jndi.dns=java.naming",
+            ]);
+        "net.neoforged.fml.startup.Client"
+    } else if row.loader.supported_fabric()? {
         cmd.args([
             "-XX:+UnlockDiagnosticVMOptions",
             "-XX:-UseBASE64Intrinsics",
@@ -281,6 +304,16 @@ fn command(
         "--height",
         "540",
     ]);
+    if neo {
+        cmd.args([
+            "--fml.neoForgeVersion",
+            crate::neo::VERSION,
+            "--fml.mcVersion",
+            &row.version,
+            "--fml.neoFormVersion",
+            "1",
+        ]);
+    }
     Ok(cmd)
 }
 
@@ -699,6 +732,84 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn neoforge_launches_the_pinned_client_with_or_without_authentication() {
+        let root = tempfile::tempdir().unwrap();
+        let mut row = instance(root.path(), &create_instance(root.path())).unwrap();
+        row.loader = library::Loader::NeoForge("26.3.0.119".into());
+        let cache = root.path().join("runtime cache");
+        let temp = root.path().join("temp");
+        let client = cache.join("patched client.jar");
+        let launch = |row: &Instance, profile: Option<&microsoft::Identity>| {
+            command(
+                Installation {
+                    java: "java".into(),
+                    libraries: vec![client.clone()],
+                    index: "34",
+                },
+                row,
+                root.path(),
+                &cache,
+                &temp,
+                profile,
+                None,
+            )
+        };
+        let identity = microsoft::Identity {
+            id: "1234567890abcdef1234567890abcdef".into(),
+            name: "Player".into(),
+            token: "must-not-leak".into(),
+        };
+        for profile in [None, Some(&identity)] {
+            let cmd = launch(&row, profile).unwrap();
+            let args: Vec<_> = cmd.get_args().map(|s| s.to_str().unwrap()).collect();
+            let cp = args.iter().position(|&arg| arg == "-cp").unwrap();
+            let directory = format!("-DlibraryDirectory={}", cache.join("libraries").display());
+            assert!(args[..cp].windows(6).any(|a| a
+                == [
+                    "-Djava.net.preferIPv6Addresses=system",
+                    &directory,
+                    "--add-opens",
+                    "java.base/java.lang.invoke=ALL-UNNAMED",
+                    "--add-exports",
+                    "jdk.naming.dns/com.sun.jndi.dns=java.naming",
+                ]));
+            assert_eq!(
+                env::split_paths(args[cp + 1]).collect::<Vec<_>>(),
+                [temp.clone(), client.clone()]
+            );
+            let mut entry = args[cp + 2..].iter().copied();
+            if cfg!(windows) || profile.is_some() {
+                assert_eq!(entry.next(), Some("AuthenticatedLaunch"));
+            }
+            if cfg!(windows) {
+                assert_eq!(entry.next(), Some("--wait-for-launcher"));
+            }
+            assert_eq!(entry.next(), Some("net.neoforged.fml.startup.Client"));
+            if profile.is_none() {
+                assert_eq!(entry.next(), Some("--demo"));
+                assert!(args.windows(2).any(|a| a == ["--accessToken", "0"]));
+            } else {
+                assert!(!args.contains(&"--demo"));
+                assert!(!args.contains(&"--accessToken"));
+                assert!(!format!("{cmd:?}").contains(&identity.token));
+            }
+            assert!(args.ends_with(&[
+                "--fml.neoForgeVersion",
+                "26.3.0.119",
+                "--fml.mcVersion",
+                "26.3",
+                "--fml.neoFormVersion",
+                "1",
+            ]));
+        }
+        row.version = "26.4.1".into();
+        assert!(launch(&row, None).is_err());
+        row.version = "26.3".into();
+        row.loader = library::Loader::NeoForge("26.3.0.118".into());
+        assert!(launch(&row, None).is_err());
     }
     #[test]
     fn development_requires_demo_and_joins_the_local_server() {

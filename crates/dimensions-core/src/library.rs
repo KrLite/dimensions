@@ -31,7 +31,7 @@ impl Loader {
             return Ok(true);
         }
         Err(format!(
-            "Unsupported loader: {} {version}. Only Vanilla and Fabric {FABRIC_VERSION} are supported.",
+            "Unsupported loader for this operation: {} {version}.",
             self.name()
         ))
     }

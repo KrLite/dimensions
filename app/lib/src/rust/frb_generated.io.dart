@@ -79,6 +79,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Instance> dco_decode_list_instance(dynamic raw);
 
   @protected
+  List<LocalPack> dco_decode_list_local_pack(dynamic raw);
+
+  @protected
   List<ModRelease> dco_decode_list_mod_release(dynamic raw);
 
   @protected
@@ -98,6 +101,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<World> dco_decode_list_world(dynamic raw);
+
+  @protected
+  LocalPack dco_decode_local_pack(dynamic raw);
 
   @protected
   MigrationReview dco_decode_migration_review(dynamic raw);
@@ -223,6 +229,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Instance> sse_decode_list_instance(SseDeserializer deserializer);
 
   @protected
+  List<LocalPack> sse_decode_list_local_pack(SseDeserializer deserializer);
+
+  @protected
   List<ModRelease> sse_decode_list_mod_release(SseDeserializer deserializer);
 
   @protected
@@ -242,6 +251,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<World> sse_decode_list_world(SseDeserializer deserializer);
+
+  @protected
+  LocalPack sse_decode_local_pack(SseDeserializer deserializer);
 
   @protected
   MigrationReview sse_decode_migration_review(SseDeserializer deserializer);
@@ -382,6 +394,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_instance(List<Instance> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_local_pack(
+    List<LocalPack> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_mod_release(
     List<ModRelease> self,
     SseSerializer serializer,
@@ -413,6 +431,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_world(List<World> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_local_pack(LocalPack self, SseSerializer serializer);
 
   @protected
   void sse_encode_migration_review(

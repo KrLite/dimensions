@@ -1,6 +1,7 @@
 //! Home launch selection. History is supplied newest first.
 
 pub mod accounts;
+pub mod assets;
 mod diagnostics;
 mod download;
 mod fabric;

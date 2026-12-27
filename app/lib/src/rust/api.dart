@@ -252,6 +252,50 @@ Future<void> installMod({
   repair: repair,
 );
 
+Future<List<LocalPack>> listPacks({
+  required String id,
+  required bool preview,
+  required bool shaders,
+}) => RustLib.instance.api.crateApiListPacks(
+  id: id,
+  preview: preview,
+  shaders: shaders,
+);
+
+Future<void> importPack({
+  required String id,
+  required bool preview,
+  required bool shaders,
+  required String path,
+}) => RustLib.instance.api.crateApiImportPack(
+  id: id,
+  preview: preview,
+  shaders: shaders,
+  path: path,
+);
+
+Future<void> togglePack({
+  required String id,
+  required bool preview,
+  required bool shaders,
+  required String name,
+}) => RustLib.instance.api.crateApiTogglePack(
+  id: id,
+  preview: preview,
+  shaders: shaders,
+  name: name,
+);
+
+Future<void> openPacks({
+  required String id,
+  required bool preview,
+  required bool shaders,
+}) => RustLib.instance.api.crateApiOpenPacks(
+  id: id,
+  preview: preview,
+  shaders: shaders,
+);
+
 Future<PackReview> inspectPack({required String path}) =>
     RustLib.instance.api.crateApiInspectPack(path: path);
 
@@ -434,6 +478,41 @@ class Instance {
           memoryMb == other.memoryMb &&
           lastPlayed == other.lastPlayed &&
           coverPath == other.coverPath;
+}
+
+class LocalPack {
+  final String name;
+  final bool enabled;
+  final bool valid;
+  final bool folder;
+  final PlatformInt64 bytes;
+
+  const LocalPack({
+    required this.name,
+    required this.enabled,
+    required this.valid,
+    required this.folder,
+    required this.bytes,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^
+      enabled.hashCode ^
+      valid.hashCode ^
+      folder.hashCode ^
+      bytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LocalPack &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          enabled == other.enabled &&
+          valid == other.valid &&
+          folder == other.folder &&
+          bytes == other.bytes;
 }
 
 class MigrationReview {

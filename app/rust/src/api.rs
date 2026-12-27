@@ -41,6 +41,10 @@ fn storage(root: &Path, exclusive: bool) -> Result<fs::File, String> {
     };
     result
         .map_err(|_| "Game storage is in use. Finish active tasks before moving it.".to_string())?;
+    #[cfg(windows)]
+    if exclusive {
+        runtime::check_storage(root)?;
+    }
     Ok(file)
 }
 
@@ -754,6 +758,50 @@ pub fn install_mod(
     let _lock = runtime::instance_lock(&data(preview)?, &id)?;
     let (folder, mc) = fabric_game(preview, &id)?;
     modrinth::install(&folder, &project, &mc, &digest, repair.as_deref())
+}
+
+pub struct LocalPack {
+    pub name: String,
+    pub enabled: bool,
+    pub valid: bool,
+    pub folder: bool,
+    pub bytes: i64,
+}
+
+pub fn list_packs(id: String, preview: bool, shaders: bool) -> Result<Vec<LocalPack>, String> {
+    let _stable = storage(&data(preview)?, false)?;
+    Ok(
+        dimensions_core::assets::list(&game(preview, &id)?, shaders)?
+            .into_iter()
+            .map(|p| LocalPack {
+                name: p.name,
+                valid: p.valid,
+                enabled: p.enabled,
+                folder: p.folder,
+                bytes: p.bytes as i64,
+            })
+            .collect(),
+    )
+}
+
+pub fn import_pack(id: String, preview: bool, shaders: bool, path: String) -> Result<(), String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    let _lock = runtime::instance_lock(&root, &id)?;
+    dimensions_core::assets::import(&runtime::game_dir(&root, &id)?, shaders, Path::new(&path))
+}
+
+pub fn toggle_pack(id: String, preview: bool, shaders: bool, name: String) -> Result<(), String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    let _lock = runtime::instance_lock(&root, &id)?;
+    dimensions_core::assets::toggle(&runtime::game_dir(&root, &id)?, shaders, &name)
+}
+
+pub fn open_packs(id: String, preview: bool, shaders: bool) -> Result<(), String> {
+    let _stable = storage(&data(preview)?, false)?;
+    let dir = dimensions_core::assets::folder(&game(preview, &id)?, shaders)?;
+    open::that(dir).map_err(|e| e.to_string())
 }
 
 pub struct PackReview {

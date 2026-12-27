@@ -55,6 +55,9 @@ Future<Instance> copyInstance({
   name: name,
 );
 
+Future<List<RunningGame>> runningGames({required bool preview}) =>
+    RustLib.instance.api.crateApiRunningGames(preview: preview);
+
 Future<List<Instance>> listInstances({required bool preview}) =>
     RustLib.instance.api.crateApiListInstances(preview: preview);
 
@@ -686,6 +689,34 @@ class RequiredMod {
           runtimeType == other.runtimeType &&
           parent == other.parent &&
           child == other.child;
+}
+
+class RunningGame {
+  final String id;
+  final int pid;
+  final PlatformInt64 started;
+  final bool demo;
+
+  const RunningGame({
+    required this.id,
+    required this.pid,
+    required this.started,
+    required this.demo,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^ pid.hashCode ^ started.hashCode ^ demo.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RunningGame &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          pid == other.pid &&
+          started == other.started &&
+          demo == other.demo;
 }
 
 class SessionReport {

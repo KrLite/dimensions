@@ -185,6 +185,27 @@ fn instance(root: &Path, value: library::Instance) -> Instance {
             .then(|| cover.to_string_lossy().into_owned()),
     }
 }
+pub struct RunningGame {
+    pub id: String,
+    pub pid: u32,
+    pub started: i64,
+    pub demo: bool,
+}
+
+pub fn running_games(preview: bool) -> Result<Vec<RunningGame>, String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    Ok(runtime::sessions(&root)?
+        .into_iter()
+        .map(|game| RunningGame {
+            id: game.id,
+            pid: game.pid,
+            started: game.started,
+            demo: game.demo,
+        })
+        .collect())
+}
+
 pub fn list_instances(preview: bool) -> Result<Vec<Instance>, String> {
     let root = data(preview)?;
     Ok(library::list(&root.join("instances"))?

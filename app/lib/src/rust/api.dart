@@ -76,6 +76,9 @@ Future<Instance> copyInstance({
   name: name,
 );
 
+Future<bool> awaitingGameExit({required bool preview, required String id}) =>
+    RustLib.instance.api.crateApiAwaitingGameExit(preview: preview, id: id);
+
 Future<List<RunningGame>> runningGames({required bool preview}) =>
     RustLib.instance.api.crateApiRunningGames(preview: preview);
 

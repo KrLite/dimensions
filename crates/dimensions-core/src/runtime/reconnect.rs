@@ -138,6 +138,12 @@ fn inspect(root: &Path, game: &Path, id: &str, path: &Path) -> Option<LiveGame> 
     })
 }
 
+// A JVM may close stdout before releasing its inherited instance lock. The
+// registration is removed by inspect only once that lock is available.
+pub fn awaiting_exit(root: &Path, id: &str) -> bool {
+    uuid::Uuid::try_parse(id).is_ok() && root.join("sessions").join(format!("{id}.json")).exists()
+}
+
 pub fn sessions(root: &Path) -> Result<Vec<LiveGame>, String> {
     let dir = root.join("sessions");
     if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
@@ -199,9 +205,9 @@ mod tests {
         fs::rename(&log, game.join("old")).unwrap();
         fs::write(&log, b"other").unwrap();
         assert!(sessions(root).unwrap().is_empty());
-        assert!(path.exists());
+        assert!(awaiting_exit(root, &id));
         child.wait().unwrap();
         assert!(sessions(root).unwrap().is_empty());
-        assert!(!path.exists());
+        assert!(!awaiting_exit(root, &id));
     }
 }

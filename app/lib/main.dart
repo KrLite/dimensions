@@ -747,10 +747,19 @@ class _WorkspaceState extends State<Workspace> {
       try {
         final games = await runningGames(preview: _preview);
         if (!mounted) return;
-        final ended = tabs.sessions.values
+        final detached = tabs.sessions.values
             .where((s) => s.recovered != null && !games.contains(s.recovered))
             .toList();
-        if (ended.isEmpty) return;
+        final ended = <_Session>[];
+        for (final client in detached) {
+          if (client.development &&
+              !games.any((game) => game.id == client.row.id) &&
+              await awaitingGameExit(preview: _preview, id: client.row.id)) {
+            continue;
+          }
+          if (tabs.isCurrent(client)) ended.add(client);
+        }
+        if (!mounted || ended.isEmpty) return;
         setState(() {
           for (final s in ended) {
             tabs.disconnected(s, games);

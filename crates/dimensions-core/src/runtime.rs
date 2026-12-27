@@ -376,7 +376,12 @@ pub use windows::check_storage;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod reconnect;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-pub use reconnect::sessions;
+pub use reconnect::{awaiting_exit, sessions};
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+pub fn awaiting_exit(_: &Path, _: &str) -> bool {
+    false
+}
 
 pub struct LiveGame {
     pub id: String,

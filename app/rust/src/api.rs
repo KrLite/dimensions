@@ -250,6 +250,10 @@ pub struct RunningGame {
     pub demo: bool,
 }
 
+pub fn awaiting_game_exit(preview: bool, id: String) -> Result<bool, String> {
+    Ok(runtime::awaiting_exit(&data(preview)?, &id))
+}
+
 pub fn running_games(preview: bool) -> Result<Vec<RunningGame>, String> {
     let root = data(preview)?;
     let _stable = storage(&root, false)?;

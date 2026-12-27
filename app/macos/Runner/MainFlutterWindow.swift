@@ -20,13 +20,52 @@ private func sameLaunch(_ pid: pid_t, _ started: Int64) -> Bool {
 }
 
 class MainFlutterWindow: NSWindow {
+  // Flutter decides whether this click landed on empty chrome, not on a tab.
+  // AppKit needs the original mouse-down event even if a drag has already begun.
+  private var mouseDownEvent: NSEvent?
+
+  override func sendEvent(_ event: NSEvent) {
+    if event.type == .leftMouseDown { mouseDownEvent = event }
+    if event.type == .leftMouseUp { mouseDownEvent = nil }
+    super.sendEvent(event)
+  }
+
+  private func dragTitlebar() {
+    guard let event = mouseDownEvent, !styleMask.contains(.fullScreen) else { return }
+    mouseDownEvent = nil
+    if event.clickCount == 2 {
+      switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+      case "Minimize": performMiniaturize(nil)
+      case "None": break
+      case "Fill":
+        if let screen { setFrame(screen.visibleFrame, display: true, animate: true) }
+      default: performZoom(nil)
+      }
+    } else {
+      performDrag(with: event)
+    }
+  }
+
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     let windowFrame = self.frame
+    styleMask.insert(.fullSizeContentView)
+    titleVisibility = .hidden
+    titlebarAppearsTransparent = true
+    titlebarSeparatorStyle = .none
     self.contentViewController = flutterViewController
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+
+    let titlebar = FlutterMethodChannel(
+      name: "dev.krlite.dimensions/titlebar",
+      binaryMessenger: flutterViewController.engine.binaryMessenger)
+    titlebar.setMethodCallHandler { [weak self] call, reply in
+      guard call.method == "drag" else { return reply(FlutterMethodNotImplemented) }
+      self?.dragTitlebar()
+      reply(nil)
+    }
 
     let games = FlutterMethodChannel(
       name: "dev.krlite.dimensions/game-window",

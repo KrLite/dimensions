@@ -1640,10 +1640,29 @@ class _WorkspaceState extends State<Workspace> {
           Positioned.fill(top: 64, child: downloads()),
         if (page is _Session)
           Positioned.fill(top: 64, child: sessionView(page)),
+        if (Platform.isMacOS)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: 64,
+            child: Listener(
+              behavior: HitTestBehavior.opaque,
+              onPointerDown: (event) {
+                if (event.buttons == 1) {
+                  const channel = MethodChannel(
+                    'dev.krlite.dimensions/titlebar',
+                  );
+                  unawaited(channel.invokeMethod<void>('drag'));
+                }
+              },
+            ),
+          ),
         Positioned(
           top: 10,
-          left: 12,
-          right: 12,
+          // Keep the native traffic lights and a drag region clear even with many tabs.
+          left: Platform.isMacOS ? 92 : 12,
+          right: Platform.isMacOS ? 92 : 12,
           child: Center(
             child: ClipRRect(
               borderRadius: BorderRadius.circular(24),

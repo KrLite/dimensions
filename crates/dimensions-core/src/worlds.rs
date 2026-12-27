@@ -1,9 +1,10 @@
 use flate2::read::GzDecoder;
 use std::{
+    collections::BTreeMap,
     fs::{self, File, Metadata},
     io::{self, ErrorKind, Read},
-    path::Path,
-    time::UNIX_EPOCH,
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 #[derive(Debug)]
@@ -255,10 +256,6 @@ fn copy_world(
     directory(&parent)?;
     let world = parent.join(folder);
     directory(&world)?;
-    if !metadata(&world.join("level.dat"))?.is_file() {
-        return Err(io::Error::other("Missing world data"));
-    }
-    let _session = session(&world)?;
     directory(destination)?;
     if destination
         .canonicalize()?
@@ -267,41 +264,62 @@ fn copy_world(
         return Err(io::Error::other("Cannot copy a world into itself"));
     }
     let output = destination.join(root);
-    match fs::create_dir(&output) {
-        Err(e) if e.kind() == ErrorKind::AlreadyExists => directory(&output)?,
-        result => result?,
+    StagedWorld::new(&world, &output)?.publish(&output, folder)
+}
+
+const CHANGED: &str = "World changed while copying";
+
+#[derive(PartialEq, Eq)]
+struct Stamp {
+    directory: bool,
+    len: u64,
+    modified: SystemTime,
+    #[cfg(unix)]
+    identity: (u64, u64, i64, i64),
+    #[cfg(windows)]
+    created: SystemTime,
+}
+
+impl Stamp {
+    fn new(meta: Metadata) -> io::Result<Self> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        Ok(Self {
+            directory: meta.is_dir(),
+            len: meta.len(),
+            modified: meta.modified()?,
+            #[cfg(unix)]
+            identity: (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()),
+            #[cfg(windows)]
+            created: meta.created()?,
+        })
     }
-    // Keep level.dat one level below the temporary folder so even a crashed
-    // transfer is never recognized as a world by Minecraft or the launcher.
-    let stage = tempfile::tempdir_in(&output)?;
-    let staged = stage.path().join("world");
-    copy_tree(&world, &staged, 0)?;
-    let mut path = output.join(folder);
-    let mut index = 1;
-    loop {
-        match move_new(&staged, &path) {
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-                index += 1;
-                let suffix = format!(" ({index})");
-                let base = &folder[..folder.floor_char_boundary(255 - suffix.len())];
-                path.set_file_name(format!("{base}{suffix}"));
-            }
-            result => return result,
+
+    fn check(&self, meta: Metadata) -> io::Result<()> {
+        if *self != Self::new(meta)? {
+            return Err(io::Error::other(CHANGED));
         }
+        Ok(())
     }
 }
 
-// session.lock remains after a normal exit. Hold the lock, not just an existence
-// check, until publication. Do not create a file in a save that lacks one.
-fn session(world: &Path) -> io::Result<Option<File>> {
-    let path = world.join("session.lock");
-    match metadata(&path) {
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-        Ok(meta) if meta.is_file() => (),
-        Ok(_) => return Err(io::Error::other("Invalid world session lock")),
-        Err(e) => return Err(e),
+fn session_stamp(path: &Path) -> io::Result<Option<Stamp>> {
+    match metadata(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Ok(meta) if meta.is_file() => Stamp::new(meta).map(Some),
+        Ok(_) => Err(io::Error::other("Invalid world session lock")),
+        Err(e) => Err(e),
     }
+}
+
+// A stale session.lock is normal. Never create one or reopen it for verification:
+// closing another descriptor for the same file would release POSIX record locks.
+fn session(path: &Path) -> io::Result<Option<(File, Stamp)>> {
+    let Some(stamp) = session_stamp(path)? else {
+        return Ok(None);
+    };
     let file = File::options().read(true).write(true).open(path)?;
+    stamp.check(file.metadata()?)?;
     let busy = || io::Error::other("Close the world before copying it");
     file.try_lock().map_err(|_| busy())?;
     #[cfg(unix)]
@@ -321,35 +339,125 @@ fn session(world: &Path) -> io::Result<Option<File>> {
             return Err(busy());
         }
     }
-    Ok(Some(file))
+    Ok(Some((file, stamp)))
 }
 
-fn copy_tree(from: &Path, to: &Path, depth: usize) -> io::Result<()> {
+fn walk(
+    path: PathBuf,
+    depth: usize,
+    visit: &mut impl FnMut(PathBuf, Stamp) -> io::Result<()>,
+) -> io::Result<()> {
     if depth > 64 {
         return Err(io::Error::other("World folder nesting exceeds 64 levels"));
     }
-    let before = metadata(from)?;
-    if before.is_dir() {
-        fs::create_dir(to)?;
-        for entry in fs::read_dir(from)? {
-            let entry = entry?;
-            let name = entry.file_name();
-            if depth == 0 && name == "session.lock" {
+    let stamp = Stamp::new(metadata(&path)?)?;
+    if stamp.directory {
+        for entry in fs::read_dir(&path)? {
+            walk(entry?.path(), depth + 1, visit)?;
+        }
+        stamp.check(metadata(&path)?)?;
+    }
+    visit(path, stamp)
+}
+
+struct StagedWorld<'a> {
+    source: &'a Path,
+    session: Option<(File, Stamp)>,
+    entries: BTreeMap<PathBuf, Stamp>,
+    stage: tempfile::TempDir,
+}
+
+impl<'a> StagedWorld<'a> {
+    fn new(source: &'a Path, output: &Path) -> io::Result<Self> {
+        let level = source.join("level.dat");
+        let data = Stamp::new(metadata(&level)?)?;
+        if data.directory {
+            return Err(io::Error::other("Missing world data"));
+        }
+        let lock = source.join("session.lock");
+        let session = session(&lock)?;
+        match fs::create_dir(output) {
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => directory(output)?,
+            result => result?,
+        }
+        // Capture all entries before reading any file. Path order puts parents first.
+        let mut entries = BTreeMap::new();
+        walk(source.to_owned(), 0, &mut |path, stamp| {
+            entries.insert(path, stamp);
+            Ok(())
+        })?;
+        if entries.get(&level) != Some(&data)
+            || entries.get(&lock) != session.as_ref().map(|(_, stamp)| stamp)
+        {
+            return Err(io::Error::other(CHANGED));
+        }
+        // A crashed transfer must not look like a world to Minecraft or the launcher.
+        let stage = tempfile::tempdir_in(output)?;
+        let staged = stage.path().join("world");
+        for (path, stamp) in &entries {
+            if path == &lock {
                 continue;
             }
-            copy_tree(&entry.path(), &to.join(name), depth + 1)?;
+            stamp.check(metadata(path)?)?;
+            let to = staged.join(path.strip_prefix(source).map_err(io::Error::other)?);
+            if stamp.directory {
+                fs::create_dir(to)?;
+            } else {
+                let file = File::open(path)?;
+                stamp.check(file.metadata()?)?;
+                let mut input = file.take(stamp.len.saturating_add(1));
+                if io::copy(&mut input, &mut File::create_new(to)?)? != stamp.len {
+                    return Err(io::Error::other(CHANGED));
+                }
+            }
         }
-    } else {
-        let mut input = File::open(from)?.take(before.len().saturating_add(1));
-        if io::copy(&mut input, &mut File::create_new(to)?)? != before.len() {
-            return Err(io::Error::other("World changed while copying"));
+        Ok(Self {
+            source,
+            session,
+            entries,
+            stage,
+        })
+    }
+
+    fn verify(&self) -> io::Result<()> {
+        let mut seen = 0;
+        walk(self.source.to_owned(), 0, &mut |path, stamp| {
+            if self.entries.get(&path) != Some(&stamp) {
+                return Err(io::Error::other(CHANGED));
+            }
+            seen += 1;
+            Ok(())
+        })?;
+        if seen != self.entries.len()
+            || session_stamp(&self.source.join("session.lock"))?.as_ref()
+                != self.session.as_ref().map(|(_, stamp)| stamp)
+        {
+            return Err(io::Error::other(CHANGED));
+        }
+        Ok(())
+    }
+
+    fn publish(self, output: &Path, folder: &str) -> io::Result<()> {
+        let staged = self.stage.path().join("world");
+        let mut path = output.join(folder);
+        let mut index = 1;
+        loop {
+            if let Err(e) = path.symlink_metadata() {
+                if e.kind() != ErrorKind::NotFound {
+                    return Err(e);
+                }
+                self.verify()?;
+                match move_new(&staged, &path) {
+                    Err(e) if e.kind() == ErrorKind::AlreadyExists => (),
+                    result => return result,
+                }
+            }
+            index += 1;
+            let suffix = format!(" ({index})");
+            let base = &folder[..folder.floor_char_boundary(255 - suffix.len())];
+            path.set_file_name(format!("{base}{suffix}"));
         }
     }
-    let after = metadata(from)?;
-    if before.modified()? != after.modified()? || before.len() != after.len() {
-        return Err(io::Error::other("World changed while copying"));
-    }
-    Ok(())
 }
 
 // A normal rename can overwrite even an intervening empty directory.
@@ -428,7 +536,7 @@ fn move_new(_: &Path, _: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
     use flate2::{Compression, write::GzEncoder};
-    use std::{io::Write, path::PathBuf};
+    use std::io::Write;
 
     fn save(game: &Path) -> PathBuf {
         let world = game.join("saves/Valley");
@@ -497,6 +605,58 @@ mod tests {
             fs::read(other.path().join("saves/Valley").join(region)).unwrap(),
             b"changed"
         );
+    }
+
+    fn rejects_mutation(mutate: impl FnOnce(&Path)) {
+        let game = tempfile::tempdir().unwrap();
+        let world = save(game.path());
+        let output = game.path().join("backups");
+        let staged = StagedWorld::new(&world, &output).unwrap();
+        mutate(&world);
+        let err = staged.publish(&output, "Valley").unwrap_err();
+        assert_eq!(err.to_string(), CHANGED);
+        assert_eq!(fs::read_dir(output).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn rejects_changes_to_already_copied_files_and_directories() {
+        rejects_mutation(|world| {
+            let path = world.join("region/r.0.0.mca");
+            fs::write(&path, b"modified").unwrap();
+            File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(UNIX_EPOCH)
+                .unwrap();
+        });
+        rejects_mutation(|world| fs::remove_file(world.join("level.dat")).unwrap());
+        rejects_mutation(|world| fs::create_dir(world.join("region/extra")).unwrap());
+    }
+
+    #[test]
+    fn rejects_a_new_session_without_creating_a_lock_in_the_source() {
+        rejects_mutation(|world| {
+            File::create_new(world.join("session.lock")).unwrap();
+        });
+    }
+
+    #[test]
+    fn refuses_to_publish_under_a_replaced_session_lock() {
+        let game = tempfile::tempdir().unwrap();
+        let world = save(game.path());
+        let output = game.path().join("backups");
+        let lock = world.join("session.lock");
+        fs::write(&lock, b"stale").unwrap();
+        let staged = StagedWorld::new(&world, &output).unwrap();
+        // POSIX record locks alone cannot be probed from the owning process.
+        #[cfg(any(target_os = "linux", windows))]
+        assert!(File::open(&lock).unwrap().try_lock().is_err());
+        fs::rename(&lock, game.path().join("old.lock")).unwrap();
+        fs::write(&lock, b"active").unwrap();
+        let err = staged.publish(&output, "Valley").unwrap_err();
+        assert_eq!(err.to_string(), CHANGED);
+        assert_eq!(fs::read_dir(output).unwrap().count(), 0);
     }
 
     #[test]

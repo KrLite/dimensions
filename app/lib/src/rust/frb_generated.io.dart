@@ -58,6 +58,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GameMod dco_decode_game_mod(dynamic raw);
 
   @protected
+  GradleProject dco_decode_gradle_project(dynamic raw);
+
+  @protected
+  GradleStatus dco_decode_gradle_status(dynamic raw);
+
+  @protected
   int dco_decode_i_32(dynamic raw);
 
   @protected
@@ -204,6 +210,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   GameMod sse_decode_game_mod(SseDeserializer deserializer);
+
+  @protected
+  GradleProject sse_decode_gradle_project(SseDeserializer deserializer);
+
+  @protected
+  GradleStatus sse_decode_gradle_status(SseDeserializer deserializer);
 
   @protected
   int sse_decode_i_32(SseDeserializer deserializer);
@@ -368,6 +380,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_game_mod(GameMod self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_gradle_project(GradleProject self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_gradle_status(GradleStatus self, SseSerializer serializer);
 
   @protected
   void sse_encode_i_32(int self, SseSerializer serializer);

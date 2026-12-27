@@ -48,6 +48,60 @@ fn storage(root: &Path, exclusive: bool) -> Result<fs::File, String> {
     Ok(file)
 }
 
+pub struct GradleProject {
+    pub root: String,
+    pub name: String,
+    pub environments: Vec<String>,
+    pub wrapper: String,
+}
+
+pub fn inspect_project(path: String) -> Result<GradleProject, String> {
+    let project = dimensions_core::gradle_project::inspect(Path::new(&path))?;
+    let wrapper = dimensions_core::gradle::wrapper_id(&project.root)?;
+    Ok(GradleProject {
+        root: project.root.to_string_lossy().into_owned(),
+        name: project.name,
+        environments: project.environments,
+        wrapper,
+    })
+}
+
+pub fn start_gradle(
+    root: String,
+    task: String,
+    java_home: String,
+    wrapper: String,
+) -> Result<String, String> {
+    dimensions_core::gradle::start(Path::new(&root), &task, Path::new(&java_home), &wrapper)
+}
+
+pub struct GradleStatus {
+    pub finished: bool,
+    pub success: bool,
+    pub cancelled: bool,
+    pub output: String,
+    pub tasks: Vec<String>,
+    pub culprit: i32,
+    pub advice: String,
+}
+
+pub fn gradle_status(id: String) -> Result<GradleStatus, String> {
+    let job = dimensions_core::gradle::status(&id)?;
+    Ok(GradleStatus {
+        finished: job.finished,
+        success: job.success,
+        cancelled: job.cancelled,
+        output: job.output,
+        tasks: job.tasks,
+        culprit: job.culprit,
+        advice: job.advice,
+    })
+}
+
+pub fn cancel_gradle(id: String) -> Result<(), String> {
+    dimensions_core::gradle::cancel(&id)
+}
+
 pub struct AppSettings {
     pub language: String,
     pub appearance: String,

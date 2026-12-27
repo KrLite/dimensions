@@ -10,6 +10,27 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 // These functions are ignored because they are not marked as `pub`: `data`, `fabric_game`, `game`, `instance`, `instances_by_kind`, `profiles`, `run`, `sample`, `storage`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Meter`
 
+Future<GradleProject> inspectProject({required String path}) =>
+    RustLib.instance.api.crateApiInspectProject(path: path);
+
+Future<String> startGradle({
+  required String root,
+  required String task,
+  required String javaHome,
+  required String wrapper,
+}) => RustLib.instance.api.crateApiStartGradle(
+  root: root,
+  task: task,
+  javaHome: javaHome,
+  wrapper: wrapper,
+);
+
+Future<GradleStatus> gradleStatus({required String id}) =>
+    RustLib.instance.api.crateApiGradleStatus(id: id);
+
+Future<void> cancelGradle({required String id}) =>
+    RustLib.instance.api.crateApiCancelGradle(id: id);
+
 Future<AppSettings> settingsGet({required bool preview}) =>
     RustLib.instance.api.crateApiSettingsGet(preview: preview);
 
@@ -450,6 +471,77 @@ class GameMod {
           name == other.name &&
           version == other.version &&
           enabled == other.enabled;
+}
+
+class GradleProject {
+  final String root;
+  final String name;
+  final List<String> environments;
+  final String wrapper;
+
+  const GradleProject({
+    required this.root,
+    required this.name,
+    required this.environments,
+    required this.wrapper,
+  });
+
+  @override
+  int get hashCode =>
+      root.hashCode ^ name.hashCode ^ environments.hashCode ^ wrapper.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GradleProject &&
+          runtimeType == other.runtimeType &&
+          root == other.root &&
+          name == other.name &&
+          environments == other.environments &&
+          wrapper == other.wrapper;
+}
+
+class GradleStatus {
+  final bool finished;
+  final bool success;
+  final bool cancelled;
+  final String output;
+  final List<String> tasks;
+  final int culprit;
+  final String advice;
+
+  const GradleStatus({
+    required this.finished,
+    required this.success,
+    required this.cancelled,
+    required this.output,
+    required this.tasks,
+    required this.culprit,
+    required this.advice,
+  });
+
+  @override
+  int get hashCode =>
+      finished.hashCode ^
+      success.hashCode ^
+      cancelled.hashCode ^
+      output.hashCode ^
+      tasks.hashCode ^
+      culprit.hashCode ^
+      advice.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GradleStatus &&
+          runtimeType == other.runtimeType &&
+          finished == other.finished &&
+          success == other.success &&
+          cancelled == other.cancelled &&
+          output == other.output &&
+          tasks == other.tasks &&
+          culprit == other.culprit &&
+          advice == other.advice;
 }
 
 class Instance {

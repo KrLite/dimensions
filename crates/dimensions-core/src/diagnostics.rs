@@ -5,6 +5,8 @@ enum Failure {
     Java,
     Reservation,
     Memory,
+    ShutdownWatchdog,
+    ShutdownDescription,
     Graphics,
     Mods,
 }
@@ -30,6 +32,11 @@ fn failure(log: &str) -> Option<Failure> {
         Some(Failure::Reservation)
     } else if has(&["OutOfMemoryError", "Out of memory!", "Java heap space"]) {
         Some(Failure::Memory)
+    } else if log.contains("java.lang.Error: Watchdog (Client shutdown from window close callback)")
+    {
+        Some(Failure::ShutdownWatchdog)
+    } else if log.contains("Description: Client shutdown from window close callback") {
+        Some(Failure::ShutdownDescription)
     } else if has(&[
         "GLFW error",
         "Failed to initialize GLFW",
@@ -51,7 +58,7 @@ fn failure(log: &str) -> Option<Failure> {
     }
 }
 
-/// Only diagnose launch failures. A Realms 401 can occur during normal play.
+/// Diagnose known failures. A Realms 401 can occur during normal play.
 pub fn diagnose(log: &str) -> Option<&'static str> {
     Some(match failure(log)? {
         Failure::Disk => "Not enough disk space. Free up space on the game drive and try again.",
@@ -63,6 +70,9 @@ pub fn diagnose(log: &str) -> Option<&'static str> {
         }
         Failure::Memory => {
             "Minecraft ran out of memory. Raise the instance memory limit or disable heavy mods."
+        }
+        Failure::ShutdownWatchdog | Failure::ShutdownDescription => {
+            "Minecraft stalled during shutdown. Use Save and Quit to Title Screen, wait for the title screen, then choose Quit Game instead of closing the window."
         }
         Failure::Graphics => {
             "OpenGL startup failed. Update your graphics driver or use a compatible GPU."
@@ -211,6 +221,25 @@ mod tests {
         assert_eq!(diagnose(""), None);
         assert_eq!(diagnose("Realms service error (401)"), None);
         assert_eq!(diagnose("[INFO] Backend library: LWJGL"), None);
+    }
+
+    #[test]
+    fn shutdown_watchdog_takes_precedence_over_realms_and_crash_description() {
+        let description = "Description: Client shutdown from window close callback";
+        let watchdog = "java.lang.Error: Watchdog (Client shutdown from window close callback)";
+        let log = format!(
+            "RealmsServiceException: Realms service error (401)\nSaving world\n{description}\n\n{watchdog}"
+        );
+        let advice = diagnose(&log).unwrap();
+        assert!(advice.contains("shutdown"));
+        assert!(advice.contains("Quit Game"));
+        assert_eq!(locate(&log), Some(4));
+        assert_eq!(diagnose(description), Some(advice));
+        assert_eq!(diagnose(watchdog), Some(advice));
+        assert_eq!(
+            diagnose("java.lang.Error: Watchdog (Server tick loop)"),
+            None
+        );
     }
 
     #[test]

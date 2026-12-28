@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show AppExitResponse, ImageFilter;
+import 'dart:ui' as ui show Image, instantiateImageCodec;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
@@ -21,6 +22,7 @@ import 'src/rust/api.dart';
 import 'src/rust/frb_generated.dart';
 import 'strings.dart';
 
+part 'accounts.dart';
 part 'create.dart';
 part 'developer.dart';
 part 'projects.dart';
@@ -112,7 +114,11 @@ class _WorkspaceState extends State<Workspace> {
   late final tabs = _SessionTabs(start: run, discard: discard);
   _Tool? drawer;
 
-  void showTool(_Tool? tool) => setState(() => drawer = tool);
+  void showTool(_Tool? tool) {
+    RawTooltip.dismissAllToolTips();
+    setState(() => drawer = tool);
+  }
+
   final completed = <String>[];
   final modRevision = <String, int>{};
   final libraryKey = GlobalKey<_LibraryState>();
@@ -324,6 +330,8 @@ class _WorkspaceState extends State<Workspace> {
     setState(() => signingIn = true);
     try {
       profiles = await signIn(preview: _preview);
+    } on AnyhowException catch (failure) {
+      if (failure.message != 'Sign-in cancelled.') rethrow;
     } finally {
       if (mounted) setState(() => signingIn = false);
     }
@@ -377,7 +385,7 @@ class _WorkspaceState extends State<Workspace> {
       mirror,
       mode: mode,
       server: server,
-      onMissingAccount: () => drawer = _Tool.settings,
+      onMissingAccount: () => drawer = _Tool.accounts,
     );
     setState(() => error = note = null);
   }
@@ -781,122 +789,17 @@ class _WorkspaceState extends State<Workspace> {
     if (mounted) setState(() => profiles = next);
   });
 
-  Widget settings() {
-    final working = tabs.preparing;
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 560),
-          child: Column(
-            spacing: 12,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                tr('Accounts', '账户'),
-                style: const TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              for (final p in profiles)
-                Card(
-                  inert: true,
-                  child: ListRow(
-                    title: Text(p.name),
-                    subtitle: Text(
-                      '${p.selected ? tr('Active account: ', '当前账户：') : ''}${p.local ? tr('Offline', '离线') : 'Microsoft'}',
-                    ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (!p.selected)
-                          TextButton(
-                            key: ValueKey(('select', working || signingIn)),
-                            onPressed: working || signingIn
-                                ? null
-                                : () => choose(p, false),
-                            child: Text(tr('Use', '使用')),
-                          ),
-                        TextButton(
-                          key: ValueKey(('remove', working || signingIn)),
-                          onPressed: working || signingIn
-                              ? null
-                              : () => choose(p, true),
-                          child: Text(
-                            p.local
-                                ? tr('Remove', '移除')
-                                : tr('Sign out', '退出登录'),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              if (signingIn)
-                ListRow(
-                  leading: const ActivityIndicator(size: 20),
-                  title: Text(tr('Continue in your browser', '请在浏览器中继续')),
-                  trailing: TextButton(
-                    onPressed: cancelLogin,
-                    child: Text(tr('Cancel', '取消')),
-                  ),
-                )
-              else
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    FilledButton(
-                      key: ValueKey(('login', working)),
-                      onPressed: working ? null : login,
-                      child: Text(
-                        tr('Sign in with Microsoft', '使用 Microsoft 账户登录'),
-                      ),
-                    ),
-                    TextButton(
-                      key: ValueKey(('offline', working)),
-                      onPressed: working ? null : addOfflinePlayer,
-                      child: Text(tr('Add offline account', '添加离线账户')),
-                    ),
-                  ],
-                ),
-              if (_preferences.value case final config?)
-                _PreferencesPanel(
-                  config: config,
-                  guard: guard,
-                  locked: tabs.sessions.isNotEmpty,
-                ),
-              const SizedBox(height: 8),
-              Text(
-                tr('Game downloads', '游戏下载'),
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              SegmentedControl<bool>(
-                segments: const [(false, 'Mojang'), (true, 'BMCLAPI → Mojang')],
-                value: mirror,
-                onChanged: (value) => guard(() async {
-                  await setMirror(preview: _preview, enabled: value);
-                  if (mounted) setState(() => mirror = value);
-                }),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                tr('Developer Tools', '开发工具'),
-                style: context.listTitleStyle,
-              ),
-              TextButton(
-                onPressed: () => go(_Page.projects),
-                child: Text(tr('Open Gradle tasks…', '打开 Gradle 任务…')),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  Widget settings() => _PreferencesPanel(
+    config: _preferences.value!,
+    guard: guard,
+    locked: tabs.sessions.isNotEmpty,
+    mirror: mirror,
+    onMirror: (value) => guard(() async {
+      await setMirror(preview: _preview, enabled: value);
+      if (mounted) setState(() => mirror = value);
+    }),
+    onGradle: () => go(_Page.projects),
+  );
 
   void choose(Profile p, bool remove) => guard(() async {
     final next = await chooseProfile(
@@ -940,83 +843,77 @@ class _WorkspaceState extends State<Workspace> {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    _WorkspacePage(
-                      active: page == _Page.home,
-                      child: loading
-                          ? Center(
-                              child: error == null
-                                  ? const ActivityIndicator.page()
-                                  : TextButton(
-                                      onPressed: load,
-                                      child: Text(tr('Retry', '重试')),
-                                    ),
-                            )
-                          : current == null
-                          ? Center(
-                              child: SizedBox(
-                                width: 260,
-                                child: _AddActions(
-                                  add: add,
-                                  importFolder: () =>
-                                      libraryKey.currentState?.importInstance(),
+                    _WorkspaceDeck(
+                      current: page is _Page ? page : null,
+                      pages: [
+                        loading
+                            ? Center(
+                                child: error == null
+                                    ? const ActivityIndicator.page()
+                                    : TextButton(
+                                        onPressed: load,
+                                        child: Text(tr('Retry', '重试')),
+                                      ),
+                              )
+                            : current == null
+                            ? Center(
+                                child: SizedBox(
+                                  width: 260,
+                                  child: _AddActions(
+                                    add: add,
+                                    importFolder: () => libraryKey.currentState
+                                        ?.importInstance(),
+                                  ),
                                 ),
+                              )
+                            : Home(
+                                current: current,
+                                recent: recent,
+                                coverPath: current.coverPath,
+                                onEdit: () {
+                                  libraryKey.currentState?.showDetail();
+                                  select(current, _Page.library);
+                                },
+                                onSelect: (r) => select(r, _Page.home),
+                                playLabel:
+                                    session?.stageText ??
+                                    (user == null
+                                        ? tr('Sign in', '登录')
+                                        : tr('Play', '启动')),
+                                onPlay: preparing && session == null
+                                    ? null
+                                    : () => play(current),
                               ),
-                            )
-                          : Home(
-                              current: current,
-                              recent: recent,
-                              coverPath: current.coverPath,
-                              onEdit: () {
-                                libraryKey.currentState?.showDetail();
-                                select(current, _Page.library);
-                              },
-                              onSelect: (r) => select(r, _Page.home),
-                              playLabel:
-                                  session?.stageText ??
-                                  (user == null
-                                      ? tr('Sign in', '登录')
-                                      : tr('Play', '启动')),
-                              onPlay: preparing && session == null
-                                  ? null
-                                  : () => play(current),
-                            ),
-                    ),
-                    Positioned.fill(
-                      key: const ValueKey('library'),
-                      top: 64,
-                      child: _WorkspacePage(
-                        active: page == _Page.library,
-                        child: _Library(
-                          key: libraryKey,
-                          rows: rows,
-                          signedIn: user != null,
-                          current: current,
-                          modRevision: modRevision[current?.id] ?? 0,
-                          visible: page == _Page.library,
-                          onRepaired: repaired,
-                          locked:
-                              preparing ||
-                              session?.running == true ||
-                              session?.paused == true,
-                          onSelect: (r) => select(r, _Page.library),
-                          onHome: (r) => select(r, _Page.home),
-                          onChange: refresh,
-                          onPlay: play,
-                          onDevelop: develop,
-                          onAdd: add,
-                          guard: guard,
+                        Padding(
+                          padding: const EdgeInsets.only(top: 64),
+                          child: _Library(
+                            key: libraryKey,
+                            rows: rows,
+                            signedIn: user != null,
+                            current: current,
+                            modRevision: modRevision[current?.id] ?? 0,
+                            visible: page == _Page.library,
+                            onRepaired: repaired,
+                            locked:
+                                preparing ||
+                                session?.running == true ||
+                                session?.paused == true,
+                            onSelect: (r) => select(r, _Page.library),
+                            onHome: (r) => select(r, _Page.home),
+                            onChange: refresh,
+                            onPlay: play,
+                            onDevelop: develop,
+                            onAdd: add,
+                            guard: guard,
+                          ),
                         ),
-                      ),
+                        if (openedGradle)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 64),
+                            child: _Projects(key: projectsKey),
+                          ),
+                      ],
                     ),
-                    if (openedGradle)
-                      Positioned.fill(
-                        key: const ValueKey('gradle'),
-                        top: 64,
-                        child: _WorkspacePage(
-                          active: page == _Page.projects,
-                          child: _Projects(key: projectsKey),
-                        ),
-                      ),
                     if (page is _Session)
                       Positioned.fill(top: 64, child: sessionView(page)),
                     if (Platform.isMacOS)
@@ -1043,6 +940,7 @@ class _WorkspaceState extends State<Workspace> {
                         tabs: tabs,
                         go: go,
                         showTool: showTool,
+                        covered: drawer != null,
                         overArtwork: page == _Page.home && current != null,
                       ),
                     ),
@@ -1052,7 +950,20 @@ class _WorkspaceState extends State<Workspace> {
             ),
           ),
           child: switch (drawer) {
-            _Tool.settings => settings(),
+            _Tool.accounts => _AccountsPanel(
+              profiles: profiles,
+              working: tabs.preparing,
+              signingIn: signingIn,
+              login: login,
+              cancel: cancelLogin,
+              offline: addOfflinePlayer,
+              choose: choose,
+              guard: guard,
+            ),
+            _Tool.settings =>
+              _preferences.value == null
+                  ? const Center(child: ActivityIndicator.page())
+                  : settings(),
             _Tool.downloads => downloads(),
             null => null,
           },
@@ -1071,11 +982,14 @@ class _WorkspaceState extends State<Workspace> {
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
                 ),
-                trailing: TextButton(
+                trailing: _DismissButton(
+                  label: tr('Close', '关闭'),
+                  color: error != null
+                      ? context.colorScheme.onErrorContainer
+                      : context.colorScheme.onSurface,
                   onPressed: () => setState(() {
                     error = note = null;
                   }),
-                  child: Text(tr('Close', '关闭')),
                 ),
               ),
             ),
@@ -1112,7 +1026,10 @@ class _WorkspaceState extends State<Workspace> {
       },
       child: Focus(
         autofocus: true,
-        child: Surface(color: context.colorScheme.surface, child: content),
+        child: Surface(
+          color: SurfaceLevel.page.colorOf(context.colorScheme),
+          child: content,
+        ),
       ),
     );
   }

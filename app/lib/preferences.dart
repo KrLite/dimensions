@@ -28,7 +28,7 @@ class _MemorySlider extends StatelessWidget {
           max: 32768,
           divisions: 62,
           value: value,
-          shape: _MemoryTrack(context.colorScheme),
+          label: '${value.round()} MB',
           onChanged: onChanged,
           onChangeEnd: onEnd,
         ),
@@ -37,76 +37,18 @@ class _MemorySlider extends StatelessWidget {
   );
 }
 
-// Preserve 512 MB keyboard and drag increments without squeezing 63 dots
-// into a desktop row. Both stops sit inside the rounded caps.
-class _MemoryTrack extends SliderShape {
-  const _MemoryTrack(this.colors);
-  final ColorScheme colors;
-  @override
-  double get height => 36;
-  @override
-  double get thumbInset => 9;
-  @override
-  void paint(
-    Canvas canvas,
-    Size size, {
-    required double value,
-    required double activation,
-    required bool enabled,
-    required int? divisions,
-    required TextDirection textDirection,
-  }) {
-    if (size.width <= 2 * thumbInset) return;
-    final rtl = textDirection == TextDirection.rtl;
-    final y = size.height / 2;
-    final x =
-        thumbInset + (size.width - 2 * thumbInset) * (rtl ? 1 - value : value);
-    final paint = Paint();
-    final track = RRect.fromRectAndRadius(
-      Rect.fromLTWH(0, y - 6, size.width, 12),
-      const Radius.circular(6),
-    );
-    canvas.drawRRect(track, paint..color = colors.secondaryContainer);
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        Rect.fromLTRB(rtl ? x : 0, y - 6, rtl ? size.width : x, y + 6),
-        const Radius.circular(6),
-      ),
-      paint..color = colors.primary,
-    );
-    for (final right in [false, true]) {
-      final stop = right ? size.width - thumbInset : thumbInset;
-      if ((stop - x).abs() > 7) {
-        canvas.drawCircle(
-          Offset(stop, y),
-          2,
-          paint
-            ..color = (right == rtl
-                ? colors.onPrimary
-                : colors.onSecondaryContainer),
-        );
-      }
-    }
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        Rect.fromCenter(
-          center: Offset(x, y),
-          width: 5 - activation,
-          height: 26,
-        ),
-        const Radius.circular(3),
-      ),
-      paint..color = colors.primary,
-    );
-  }
-}
-
 class _PreferencesPanel extends StatefulWidget {
   const _PreferencesPanel({
     required this.config,
     required this.guard,
     required this.locked,
+    required this.mirror,
+    required this.onMirror,
+    required this.onGradle,
   });
+  final bool mirror;
+  final ValueChanged<bool> onMirror;
+  final VoidCallback onGradle;
   final AppSettings config;
   final _Guard guard;
   final bool locked;
@@ -195,46 +137,33 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
       );
     }
 
-    return ListRow(
-      title: Text(title),
-      subtitle: Text(
-        value.isEmpty
-            ? (java == null ? tr('Default', '默认目录') : tr('Automatic', '自动'))
-            : value,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-      ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (value.isNotEmpty)
-            TextButton(
-              key: ValueKey(('reset', locked)),
-              onPressed: locked ? null : () => change(''),
-              child: Text(tr('Reset', '重置')),
-            ),
-          TextButton(
-            key: ValueKey(('choose', locked)),
-            onPressed: locked
-                ? null
-                : () => widget.guard(() async {
-                    final path = await getDirectoryPath(
-                      confirmButtonText: tr('Choose', '选择'),
-                    );
-                    if (!mounted || path == null) return;
-                    final folder = _preview
-                        ? 'Dimensions Preview Games'
-                        : 'Dimensions Games';
-                    await change(
-                      java == null
-                          ? '$path${Platform.pathSeparator}$folder'
-                          : path,
-                    );
-                  }),
-            child: Text(tr('Choose…', '选择…')),
-          ),
-        ],
-      ),
+    Future<void> pick() => widget.guard(() async {
+      final path = await getDirectoryPath(
+        confirmButtonText: tr('Choose', '选择'),
+      );
+      if (!mounted || path == null) return;
+      final folder = _preview ? 'Dimensions Preview Games' : 'Dimensions Games';
+      await change(
+        java == null ? '$path${Platform.pathSeparator}$folder' : path,
+      );
+    });
+    final automatic = java == null
+        ? tr('Default folder', '默认目录')
+        : tr('Automatic', '自动');
+    return _SettingMenu<String>(
+      glyph: java == null ? _folder : _coffee,
+      title: title,
+      subtitle: value.isEmpty ? automatic : value,
+      enabled: !locked,
+      selected: value.isEmpty ? 'default' : 'custom',
+      choices: {'default': automatic, 'custom': tr('Choose folder…', '选取文件夹…')},
+      onChanged: (key) {
+        if (key == 'custom') {
+          pick();
+        } else if (value.isNotEmpty) {
+          change('');
+        }
+      },
     );
   }
 
@@ -245,43 +174,415 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
     final system = tr('System', '跟随系统');
     return AbsorbPointer(
       absorbing: saving,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 10,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
         children: [
-          Text(
-            tr('Language', '语言'),
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-          ),
-          SegmentedControl<String>(
-            value: config.language,
-            segments: [('system', system), ('zh', '简体中文'), ('en', 'English')],
-            onChanged: (value) => save(language: value),
-          ),
-          Text(
-            tr('Appearance', '外观'),
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-          ),
-          SegmentedControl<String>(
-            value: config.appearance,
-            segments: [
-              ('system', system),
-              ('light', tr('Light', '浅色')),
-              ('dark', tr('Dark', '深色')),
+          _SettingsGroup(
+            title: tr('Appearance', '外观'),
+            children: [
+              _Appearance(
+                value: config.appearance,
+                select: (v) => save(appearance: v),
+              ),
+              _SettingMenu<String>(
+                glyph: _globe,
+                title: tr('Language', '语言'),
+                choices: {'system': system, 'zh': '简体中文', 'en': 'English'},
+                selected: config.language,
+                onChanged: (v) => save(language: v),
+              ),
             ],
-            onChanged: (value) => save(appearance: value),
           ),
-          _MemorySlider(
-            title: tr('Memory for new instances', '新实例默认内存'),
-            value: memory,
-            onChanged: (value) => setState(() => editing = value),
-            onEnd: (value) => save(memory: value.round()),
+          _SettingsGroup(
+            title: tr('Runtime', '游戏运行'),
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                child: _MemorySlider(
+                  title: tr('Memory for new instances', '新实例默认内存'),
+                  value: memory,
+                  onChanged: (v) => setState(() => editing = v),
+                  onEnd: (v) => save(memory: v.round()),
+                ),
+              ),
+              location(tr('Game files', '游戏目录'), config.games),
+              location('Java 21', config.java21, java: 21),
+              location('Java 25', config.java25, java: 25),
+            ],
           ),
-          location('Java 21', config.java21, java: 21),
-          location('Java 25', config.java25, java: 25),
-          location(tr('Game files', '游戏目录'), config.games),
+          _SettingsGroup(
+            title: tr('Game downloads', '游戏下载'),
+            children: [
+              _SettingMenu<bool>(
+                glyph: _download,
+                title: tr('Download source', '下载源'),
+                choices: {
+                  true: tr(
+                    'BMCLAPI with Mojang fallback',
+                    '优先 BMCLAPI，失败时使用 Mojang',
+                  ),
+                  false: 'Mojang',
+                },
+                selected: widget.mirror,
+                onChanged: widget.onMirror,
+              ),
+              _NetworkOptions(guard: widget.guard),
+            ],
+          ),
+          _SettingsGroup(
+            title: tr('Developer tools', '开发工具'),
+            children: [
+              Card(
+                onPressed: widget.onGradle,
+                child: ListRow(
+                  leading: const GlyphIcon(_terminal),
+                  title: Text(tr('Gradle tasks', 'Gradle 任务')),
+                  trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                ),
+              ),
+            ],
+          ),
         ],
       ),
     );
   }
+}
+
+const _globe = Glyph([
+  GlyphCircle(12, 12, 9, role: GlyphRole.line),
+  GlyphPath(
+    'M3 12 H21 M12 3 C6 6 6 18 12 21 C18 18 18 6 12 3',
+    role: GlyphRole.line,
+  ),
+]);
+const _folder = Glyph([
+  GlyphPath(
+    'M3 6 Q3 4 5 4 H9 L12 7 H19 Q21 7 21 9 V18 Q21 20 19 20 H5 Q3 20 3 18 Z M3 10 H21',
+    role: GlyphRole.line,
+  ),
+]);
+const _coffee = Glyph([
+  GlyphPath(
+    'M4 9 H17 V14 Q17 19 12 19 H9 Q4 19 4 14 Z M17 10 H19 Q23 12 19 15 H17 M8 6 V3 M13 6 V3',
+    role: GlyphRole.line,
+  ),
+]);
+const _terminal = Glyph([
+  GlyphPath('M4 6 L10 12 L4 18 M12 18 H20', role: GlyphRole.line),
+]);
+
+class _SettingsGroup extends StatelessWidget {
+  const _SettingsGroup({required this.title, required this.children});
+  final String title;
+  final List<Widget> children;
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 16),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        InfoHeader(
+          info: Info(label: title),
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+        ),
+        Surface(
+          color: SurfaceLevel.card.colorOf(context.colorScheme),
+          shape: AppShape.lg,
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: children,
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _SettingMenu<T> extends StatelessWidget {
+  const _SettingMenu({
+    required this.title,
+    required this.glyph,
+    required this.selected,
+    required this.choices,
+    required this.onChanged,
+    this.subtitle,
+    this.enabled = true,
+  });
+  final String title;
+  final Glyph glyph;
+  final String? subtitle;
+  final T selected;
+  final Map<T, String> choices;
+  final ValueChanged<T> onChanged;
+  final bool enabled;
+  @override
+  Widget build(BuildContext context) => PopupAnchor(
+    targetBuilder: (open) => PressSurface(
+      shape: AppShape.none,
+      fill: const Color(0x00000000),
+      onPressed: enabled ? open : null,
+      child: ListRow(
+        leading: GlyphIcon(glyph, size: 20),
+        minHeight: 58,
+        title: Text(title),
+        subtitle: Text(
+          subtitle ?? choices[selected]!,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        trailing: const GlyphIcon(Glyphs.chevronDown, size: 16),
+      ),
+    ),
+    popupBuilder: (_) => PopupMenu(
+      items: [
+        for (final item in choices.entries)
+          PopupMenuItem(
+            label: item.value,
+            checked: item.key == selected,
+            onPressed: () => onChanged(item.key),
+          ),
+      ],
+    ),
+  );
+}
+
+class _RightHalf extends CustomClipper<Rect> {
+  const _RightHalf();
+  @override
+  Rect getClip(Size size) =>
+      Rect.fromLTWH(size.width / 2, 0, size.width / 2, size.height);
+  @override
+  bool shouldReclip(_RightHalf oldClipper) => false;
+}
+
+class _NetworkOptions extends StatefulWidget {
+  const _NetworkOptions({required this.guard});
+  final _Guard guard;
+  @override
+  State<_NetworkOptions> createState() => _NetworkOptionsState();
+}
+
+class _NetworkOptionsState extends State<_NetworkOptions> {
+  late Future<DownloadSettings> current = downloadSettings(preview: _preview);
+  bool saving = false;
+  Future<void> update(
+    DownloadSettings config, {
+    String? proxy,
+    bool? offline,
+  }) async {
+    if (saving) return;
+    final next = DownloadSettings(
+      proxy: proxy ?? config.proxy,
+      offline: offline ?? config.offline,
+    );
+    if (next == config) return;
+    setState(() => saving = true);
+    try {
+      await widget.guard(() async {
+        await saveDownloadSettings(preview: _preview, value: next);
+        if (mounted) setState(() => current = Future.value(next));
+      });
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
+  Future<void> custom(DownloadSettings config, String value) async {
+    final input = TextEditingController(text: value);
+    final result = await showFloatingDialog<String>(
+      context: context,
+      child: AlertDialog(
+        title: tr('HTTP or HTTPS proxy', 'HTTP 或 HTTPS 代理'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(tr('Cancel', '取消')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, input.text.trim()),
+            child: Text(tr('Save', '保存')),
+          ),
+        ],
+        child: TextField(
+          controller: input,
+          autofocus: true,
+          decoration: const InputDecoration(hintText: 'http://127.0.0.1:8080'),
+        ),
+      ),
+    );
+    input.dispose();
+    if (mounted && result != null) await update(config, proxy: result);
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<DownloadSettings>(
+    future: current,
+    builder: (context, snapshot) {
+      if (snapshot.hasError) {
+        return ListRow(
+          title: Text(_message(snapshot.error!)),
+          trailing: TextButton(
+            onPressed: () =>
+                setState(() => current = downloadSettings(preview: _preview)),
+            child: Text(tr('Retry', '重试')),
+          ),
+        );
+      }
+      final config = snapshot.data;
+      if (config == null) {
+        return const SizedBox(
+          height: 112,
+          child: Center(child: ActivityIndicator.page()),
+        );
+      }
+      final proxy = config.proxy;
+      final kind = proxy.isEmpty || proxy == 'system'
+          ? 'system'
+          : proxy == 'direct'
+          ? 'direct'
+          : 'custom';
+      return AbsorbPointer(
+        absorbing: saving,
+        child: Column(
+          children: [
+            _SettingMenu<String>(
+              glyph: _globe,
+              title: tr('Download proxy', '下载代理'),
+              selected: kind,
+              choices: {
+                'system': tr('System', '跟随系统'),
+                'direct': tr('Direct', '直连'),
+                'custom': tr('Custom…', '自定义…'),
+              },
+              subtitle: kind == 'custom' ? proxy : null,
+              onChanged: (v) {
+                if (v == 'custom') {
+                  custom(config, kind == 'custom' ? proxy : '');
+                } else {
+                  update(config, proxy: v);
+                }
+              },
+            ),
+            ListRow(
+              minHeight: 54,
+              leading: const GlyphIcon(_folder, size: 20),
+              title: Text(tr('Use cached files only', '仅使用已缓存的文件')),
+              trailing: Switch(
+                value: config.offline,
+                onChanged: (v) => update(config, offline: v),
+              ),
+            ),
+          ],
+        ),
+      );
+    },
+  );
+}
+
+class _Appearance extends StatelessWidget {
+  const _Appearance({required this.value, required this.select});
+  final String value;
+  final ValueChanged<String> select;
+  static final light = _theme(Brightness.light).colorScheme;
+  static final dark = _theme(Brightness.dark).colorScheme;
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.all(12),
+      child: Row(
+        spacing: 8,
+        children: [
+          for (final (key, label) in [
+            ('system', tr('System', '跟随系统')),
+            ('light', tr('Light', '浅色')),
+            ('dark', tr('Dark', '深色')),
+          ])
+            Expanded(
+              child: PressSurface(
+                shape: AppShape.all(13),
+                selected: value == key,
+                onPressed: () => select(key),
+                fill: value == key
+                    ? colors.primaryContainer
+                    : colors.surfaceContainerLow,
+                padding: const EdgeInsets.all(7),
+                child: Column(
+                  spacing: 6,
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: SizedBox(
+                        height: 55,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            _mini(key == 'dark' ? dark : light),
+                            if (key == 'system')
+                              ClipRect(
+                                clipper: const _RightHalf(),
+                                child: _mini(dark),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Text(
+                      label,
+                      style: AppTextStyle.footnote
+                          .of(context, emphasized: key == value)
+                          .copyWith(
+                            color: key == value
+                                ? colors.onPrimaryContainer
+                                : colors.onSurface,
+                          ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _mini(ColorScheme colors) => ColoredBox(
+    color: SurfaceLevel.page.colorOf(colors),
+    child: Padding(
+      padding: const EdgeInsets.all(7),
+      child: Column(
+        spacing: 4,
+        children: [
+          Center(
+            child: Container(
+              width: 26,
+              height: 6,
+              decoration: ShapeDecoration(
+                shape: AppShape.full,
+                color: colors.primary,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Row(
+              spacing: 4,
+              children: [
+                for (final flex in [2, 3])
+                  Expanded(
+                    flex: flex,
+                    child: Container(
+                      decoration: ShapeDecoration(
+                        shape: AppShape.all(4),
+                        color: SurfaceLevel.card.colorOf(colors),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 }

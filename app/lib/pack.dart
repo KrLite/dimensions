@@ -142,7 +142,11 @@ class _PackBrowserState extends State<_PackBrowser> {
     if (activity != null) return;
     load(
       tr('Searching Modrinth', '正在搜索 Modrinth'),
-      () => searchPacks(query: query.text.trim(), offset: projects.length),
+      () => searchPacks(
+        query: query.text.trim(),
+        offset: projects.length,
+        preview: widget.preview,
+      ),
       (page) {
         projects.addAll(page);
         more = page.length == 30; // Modrinth catalog page size.
@@ -154,7 +158,7 @@ class _PackBrowserState extends State<_PackBrowser> {
     project = item;
     load(
       tr('Loading versions', '正在加载版本'),
-      () => packReleases(project: item.id),
+      () => packReleases(project: item.id, preview: widget.preview),
       (items) => releases = items,
     );
   }

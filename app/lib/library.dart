@@ -861,7 +861,7 @@ class _EditorState extends State<_Editor> {
         (name.text.trim() != row.name || memory != row.memoryMb);
     Widget group(List<Widget> rows) => DecoratedBox(
       decoration: BoxDecoration(
-        color: context.colorScheme.surfaceContainerLow,
+        color: SurfaceLevel.card.colorOf(context.colorScheme),
         borderRadius: BorderRadius.circular(16),
       ),
       child: Column(

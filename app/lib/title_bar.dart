@@ -30,10 +30,12 @@ const _settings = Glyph([
 ]);
 
 enum _Tool {
+  accounts,
   downloads,
   settings;
 
   String get label => switch (this) {
+    accounts => tr('Accounts', '账户'),
     downloads => tr('Downloads', '下载'),
     settings => tr('Settings', '设置'),
   };
@@ -51,6 +53,14 @@ class _DrawerBackdrop extends StatefulWidget {
 
 class _DrawerBackdropState extends State<_DrawerBackdrop> {
   late final snapshot = SnapshotController(allowSnapshotting: widget.covered);
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    Localizations.localeOf(context);
+    Theme.brightnessOf(context);
+    if (widget.covered) snapshot.clear();
+  }
+
   @override
   void didUpdateWidget(_DrawerBackdrop oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -158,7 +168,7 @@ class _ToolDrawer extends StatelessWidget {
                     builder: (context) => Column(
                       children: [
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(24, 12, 16, 4),
+                          padding: const EdgeInsets.fromLTRB(20, 12, 14, 8),
                           child: Row(
                             children: [
                               Expanded(
@@ -170,16 +180,12 @@ class _ToolDrawer extends StatelessWidget {
                                   ),
                                 ),
                               ),
-                              IconButton(
-                                onPressed: close,
-                                tooltip: dismiss,
-                                icon: const GlyphIcon(Glyphs.close),
-                              ),
+                              _DismissButton(onPressed: close, label: dismiss),
                             ],
                           ),
                         ),
                         Expanded(
-                          child: KeyedSubtree(
+                          child: _DrawerScrollEdge(
                             key: ValueKey(current),
                             child: child!,
                           ),
@@ -194,28 +200,120 @@ class _ToolDrawer extends StatelessWidget {
   }
 }
 
-class _WorkspacePage extends StatelessWidget {
-  const _WorkspacePage({required this.active, required this.child});
-  final bool active;
-  final Widget child;
-
+class _DismissButton extends StatelessWidget {
+  const _DismissButton({
+    required this.label,
+    required this.onPressed,
+    this.color,
+  });
+  final String label;
+  final VoidCallback onPressed;
+  final Color? color;
   @override
-  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
-    // Translate the retained layer instead of fading an offscreen full-window copy.
-    tween: Tween(end: active ? 1 : 0),
-    duration: active
-        ? context.motionDuration(const Duration(milliseconds: 140))
-        : Duration.zero,
-    curve: Curves.easeOutCubic,
-    builder: (context, amount, child) => Visibility(
-      visible: active,
-      maintainState: true,
-      child: Transform.translate(
-        offset: Offset(0, 5 * (1 - amount)),
-        child: child,
+  Widget build(BuildContext context) => Tooltip(
+    message: label,
+    child: Semantics(
+      label: label,
+      child: PressSurface(
+        onPressed: onPressed,
+        shape: AppShape.full,
+        fill: const Color(0x00000000),
+        child: SizedBox.square(
+          dimension: 34,
+          child: Center(
+            child: GlyphIcon(
+              Glyphs.close,
+              size: 18,
+              color: color ?? context.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
       ),
     ),
-    child: RepaintBoundary(child: child),
+  );
+}
+
+class _DrawerScrollEdge extends StatefulWidget {
+  const _DrawerScrollEdge({super.key, required this.child});
+  final Widget child;
+  @override
+  State<_DrawerScrollEdge> createState() => _DrawerScrollEdgeState();
+}
+
+class _DrawerScrollEdgeState extends State<_DrawerScrollEdge> {
+  bool raised = false;
+  bool update(ScrollMetrics metrics, int depth) {
+    final next = metrics.extentBefore > 0;
+    if (depth == 0 && metrics.axis == Axis.vertical && next != raised) {
+      setState(() => raised = next);
+    }
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      NotificationListener<ScrollMetricsNotification>(
+        onNotification: (n) => update(n.metrics, n.depth),
+        child: NotificationListener<ScrollNotification>(
+          onNotification: (n) => update(n.metrics, n.depth),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              widget.child,
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: IgnorePointer(
+                  child: AnimatedContainer(
+                    duration: context.motionDuration(
+                      const Duration(milliseconds: 120),
+                    ),
+                    height: 1 / MediaQuery.devicePixelRatioOf(context),
+                    color: context.colorScheme.onSurface.withValues(
+                      alpha: raised ? 0.24 : 0,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+}
+
+// Both pages share a single position, including when a click reverses a slide.
+class _WorkspaceDeck extends StatelessWidget {
+  const _WorkspaceDeck({required this.current, required this.pages});
+  final _Page? current;
+  final List<Widget> pages;
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+    tween: Tween(end: (current?.index ?? 0).toDouble()),
+    duration: current == null
+        ? Duration.zero
+        : context.motionDuration(const Duration(milliseconds: 235)),
+    curve: Curves.easeOutCubic,
+    builder: (context, position, _) => Stack(
+      fit: StackFit.expand,
+      children: [
+        for (final (index, page) in pages.indexed)
+          Visibility(
+            visible: current != null && (index - position).abs() < 1,
+            maintainState: true,
+            child: ExcludeFocus(
+              excluding: current?.index != index,
+              child: IgnorePointer(
+                ignoring: current?.index != index,
+                child: FractionalTranslation(
+                  translation: Offset(index - position, 0),
+                  child: RepaintBoundary(child: page),
+                ),
+              ),
+            ),
+          ),
+      ],
+    ),
   );
 }
 
@@ -225,7 +323,9 @@ class _TitleBar extends StatelessWidget {
     required this.go,
     required this.showTool,
     required this.overArtwork,
+    required this.covered,
   });
+  final bool covered;
   final bool overArtwork;
   static final _frost = ImageFilter.blur(sigmaX: 10, sigmaY: 10);
   final ValueChanged<_Tool> showTool;
@@ -258,7 +358,9 @@ class _TitleBar extends StatelessWidget {
         children: [
           Positioned.fill(
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 166),
+              padding: MediaQuery.sizeOf(context).width < 720
+                  ? const EdgeInsets.only(left: 100, right: 204)
+                  : const EdgeInsets.symmetric(horizontal: 204),
               child: Center(
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
@@ -331,10 +433,12 @@ class _TitleBar extends StatelessWidget {
                       children: [
                         for (final tool in _Tool.values)
                           IconButton(
-                            tooltip: tool.label,
-                            icon: GlyphIcon(
-                              tool == _Tool.downloads ? _download : _settings,
-                            ),
+                            tooltip: covered ? null : tool.label,
+                            icon: GlyphIcon(switch (tool) {
+                              _Tool.accounts => _person,
+                              _Tool.downloads => _download,
+                              _Tool.settings => _settings,
+                            }),
                             onPressed: () => showTool(tool),
                           ),
                       ],

@@ -120,6 +120,15 @@ fn read_file(root: &Path) -> io::Result<Preferences> {
     Ok(value)
 }
 
+// Discovery must not publish a pending relocation or create a game directory.
+pub(super) fn games_path_read_only(root: &Path) -> io::Result<PathBuf> {
+    let games = read_file(root)?.directory(root);
+    if root.starts_with(&games) {
+        return Err(io::Error::other("Invalid games directory"));
+    }
+    Ok(games)
+}
+
 fn read(root: &Path) -> io::Result<(Preferences, Option<PathBuf>)> {
     // Resolve any interrupted move before treating a missing default as a new library.
     let value = relocation::recover(root)?;

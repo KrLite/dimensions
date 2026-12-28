@@ -52,7 +52,7 @@ fn directory(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn valid_folder(folder: &str) -> bool {
+pub(crate) fn valid_folder(folder: &str) -> bool {
     #[cfg(windows)]
     {
         let stem = folder.split('.').next().unwrap().trim_end();
@@ -185,6 +185,10 @@ struct LevelDetails {
     played: Option<i64>,
 }
 
+pub(crate) fn level_name(path: &Path) -> Option<String> {
+    level_details(path)?.name
+}
+
 // Java edition stores Data in a gzip-compressed, big-endian NBT compound.
 // A damaged or unusually large level.dat must not hide a save that can still be backed up.
 fn level_details(path: &Path) -> Option<LevelDetails> {
@@ -235,17 +239,17 @@ fn parse_details(mut data: &[u8]) -> Option<LevelDetails> {
     }
 }
 
-fn byte(data: &mut &[u8]) -> Option<u8> {
+pub(super) fn byte(data: &mut &[u8]) -> Option<u8> {
     data.split_off_first().copied()
 }
 
-fn string<'a>(data: &mut &'a [u8]) -> Option<&'a [u8]> {
+pub(super) fn string<'a>(data: &mut &'a [u8]) -> Option<&'a [u8]> {
     let len = u16::from_be_bytes(data.split_off(..2)?.try_into().ok()?);
     data.split_off(..usize::from(len))
 }
 
 // Java's modified UTF-8 encodes supplementary characters as two surrogate triples.
-fn java_string(mut bytes: &[u8]) -> Option<String> {
+pub(super) fn java_string(mut bytes: &[u8]) -> Option<String> {
     let mut result = String::with_capacity(bytes.len());
     loop {
         let error = match std::str::from_utf8(bytes) {
@@ -281,7 +285,7 @@ fn java_string(mut bytes: &[u8]) -> Option<String> {
     }
 }
 
-fn skip(data: &mut &[u8], tag: u8, depth: usize) -> Option<()> {
+pub(super) fn skip(data: &mut &[u8], tag: u8, depth: usize) -> Option<()> {
     if depth > 64 {
         return None;
     }

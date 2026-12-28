@@ -32,7 +32,9 @@ pub mod quilt;
 pub mod requirements;
 pub mod reuse;
 pub mod runtime;
+pub mod server_book;
 mod swap;
+pub mod world_index;
 pub mod worlds;
 
 pub fn loader_versions(

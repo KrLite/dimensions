@@ -494,6 +494,10 @@ impl<'a> Launch<'a> {
 
 mod join;
 
+pub(super) fn valid_server_address(address: &str) -> bool {
+    join::valid(address)
+}
+
 fn validate_launch(
     mode: &Launch<'_>,
     development: bool,

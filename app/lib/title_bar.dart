@@ -41,52 +41,6 @@ enum _Tool {
   };
 }
 
-// A retained widget layer alone still rasterizes its backdrop filters on each
-// frame of the slide. Only capture the scene while the modal barrier covers it.
-class _DrawerBackdrop extends StatefulWidget {
-  const _DrawerBackdrop({required this.covered, required this.child});
-  final bool covered;
-  final Widget child;
-  @override
-  State<_DrawerBackdrop> createState() => _DrawerBackdropState();
-}
-
-class _DrawerBackdropState extends State<_DrawerBackdrop> {
-  late final snapshot = SnapshotController(allowSnapshotting: widget.covered);
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    Localizations.localeOf(context);
-    Theme.brightnessOf(context);
-    if (widget.covered) snapshot.clear();
-  }
-
-  @override
-  void didUpdateWidget(_DrawerBackdrop oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    snapshot.allowSnapshotting = widget.covered;
-  }
-
-  @override
-  void dispose() {
-    snapshot.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => ExcludeFocus(
-    excluding: widget.covered,
-    child: TickerMode(
-      enabled: !widget.covered,
-      child: SnapshotWidget(
-        controller: snapshot,
-        autoresize: true,
-        child: widget.child,
-      ),
-    ),
-  );
-}
-
 class _ToolDrawer extends StatelessWidget {
   const _ToolDrawer({
     required this.tool,
@@ -103,8 +57,8 @@ class _ToolDrawer extends StatelessWidget {
   Widget build(BuildContext context) {
     final current = tool;
     final dismiss = tr('Close', '关闭');
+    final fade = Motion.fadesOnly(context);
     return AnimatedSwitcher(
-      // Keep the underlying scene still until the last outgoing panel is gone.
       layoutBuilder: (current, outgoing) {
         final covered =
             current != null ||
@@ -113,18 +67,18 @@ class _ToolDrawer extends StatelessWidget {
         return Stack(
           fit: StackFit.expand,
           children: [
-            _DrawerBackdrop(covered: covered, child: background),
+            ExcludeFocus(excluding: covered, child: background),
             ...outgoing,
             ?current,
           ],
         );
       },
-      duration: context.disableAnimations
-          ? Duration.zero
-          : const Duration(milliseconds: 220),
-      reverseDuration: context.disableAnimations
-          ? Duration.zero
-          : const Duration(milliseconds: 150),
+      duration: fade
+          ? const Duration(milliseconds: 100)
+          : context.motionDuration(const Duration(milliseconds: 220)),
+      reverseDuration: fade
+          ? const Duration(milliseconds: 90)
+          : context.motionDuration(const Duration(milliseconds: 150)),
       switchInCurve: Curves.easeOutCubic,
       switchOutCurve: Curves.easeInCubic,
       transitionBuilder: (panel, animation) => Stack(
@@ -140,13 +94,15 @@ class _ToolDrawer extends StatelessWidget {
           ),
           Align(
             alignment: Alignment.centerRight,
-            child: SlideTransition(
-              position: Tween(
-                begin: const Offset(1, 0),
-                end: Offset.zero,
-              ).animate(animation),
-              child: RepaintBoundary(child: panel),
-            ),
+            child: fade
+                ? FadeTransition(opacity: animation, child: panel)
+                : SlideTransition(
+                    position: Tween(
+                      begin: const Offset(1, 0),
+                      end: Offset.zero,
+                    ).animate(animation),
+                    child: RepaintBoundary(child: panel),
+                  ),
           ),
         ],
       ),
@@ -187,7 +143,14 @@ class _ToolDrawer extends StatelessWidget {
                         Expanded(
                           child: _DrawerScrollEdge(
                             key: ValueKey(current),
-                            child: child!,
+                            child: LiquidGlassScope(
+                              enabled: current == _Tool.settings,
+                              quality: LiquidGlassQuality.standard,
+                              child: LiquidGlassHost(
+                                enabled: current == _Tool.settings,
+                                child: child!,
+                              ),
+                            ),
                           ),
                         ),
                       ],
@@ -323,9 +286,7 @@ class _TitleBar extends StatelessWidget {
     required this.go,
     required this.showTool,
     required this.overArtwork,
-    required this.covered,
   });
-  final bool covered;
   final bool overArtwork;
   static final _frost = ImageFilter.blur(sigmaX: 10, sigmaY: 10);
   final ValueChanged<_Tool> showTool;
@@ -366,51 +327,50 @@ class _TitleBar extends StatelessWidget {
                   fit: BoxFit.scaleDown,
                   child: Theme(
                     data: navigation,
-                    child: Stack(
-                      alignment: Alignment.center,
+                    child: ConnectedButtonGroup(
                       children: [
-                        if (overArtwork)
-                          Positioned.fill(
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(19),
-                              child: BackdropFilter(
-                                filter: _frost,
-                                child: const SizedBox.expand(),
-                              ),
-                            ),
-                          ),
-                        ConnectedButtonGroup(
-                          children: [
-                            for (final (page, label) in pages)
-                              ConnectedButton(
-                                selected: tabs.page == page,
-                                first: page == pages.first.$1,
-                                last: page == pages.last.$1,
-                                outer: 19,
-                                inner: 6,
-                                background:
-                                    navigation.colorScheme.secondaryContainer,
-                                semanticLabel: label,
-                                onTap: () => go(page),
-                                builder: (color) => Container(
-                                  height: 38,
-                                  constraints: const BoxConstraints(
-                                    minWidth: 80,
-                                  ),
-                                  alignment: Alignment.center,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 19,
-                                  ),
-                                  child: Text(
-                                    label,
-                                    style: AppTextStyle.subheadline
-                                        .of(context, emphasized: true)
-                                        .copyWith(color: color),
-                                  ),
+                        for (final (page, label) in pages)
+                          ConnectedButton(
+                            selected: tabs.page == page,
+                            first: page == pages.first.$1,
+                            last: page == pages.last.$1,
+                            outer: 19,
+                            inner: 6,
+                            background: overArtwork
+                                ? const Color(0x00000000)
+                                : navigation.colorScheme.secondaryContainer,
+                            semanticLabel: label,
+                            onTap: () => go(page),
+                            builder: (color) {
+                              final content = Container(
+                                height: 38,
+                                constraints: const BoxConstraints(minWidth: 80),
+                                alignment: Alignment.center,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 19,
                                 ),
-                              ),
-                          ],
-                        ),
+                                child: Text(
+                                  label,
+                                  style: AppTextStyle.subheadline
+                                      .of(context, emphasized: true)
+                                      .copyWith(color: color),
+                                ),
+                              );
+                              // Filter inside the raised button's animated clip, after
+                              // the adjacent button and its text have been painted.
+                              if (!overArtwork || tabs.page == page) {
+                                return content;
+                              }
+                              return BackdropFilter(
+                                filter: _frost,
+                                child: ColoredBox(
+                                  color:
+                                      navigation.colorScheme.secondaryContainer,
+                                  child: content,
+                                ),
+                              );
+                            },
+                          ),
                       ],
                     ),
                   ),
@@ -433,7 +393,7 @@ class _TitleBar extends StatelessWidget {
                       children: [
                         for (final tool in _Tool.values)
                           IconButton(
-                            tooltip: covered ? null : tool.label,
+                            tooltip: tool.label,
                             icon: GlyphIcon(switch (tool) {
                               _Tool.accounts => _person,
                               _Tool.downloads => _download,
@@ -463,7 +423,7 @@ class _LiveSessions extends StatefulWidget {
 }
 
 class _LiveSessionsState extends State<_LiveSessions> {
-  // PopupAnchor paints in a separate route. Keep it current while launches progress.
+  // The menu is a separate route. Keep it current while launches progress.
   final revision = ValueNotifier(0);
   @override
   void didUpdateWidget(_LiveSessions oldWidget) {
@@ -491,60 +451,58 @@ class _LiveSessionsState extends State<_LiveSessions> {
         : active
         ? colors.primary
         : colors.onSurface;
-    return PopupAnchor(
-      bare: true,
-      placement: PopupPlacement.overAnchorEnd,
-      targetBuilder: (open) => Tooltip(
-        message: label,
-        child: Semantics(
-          label: label,
-          child: TonalButtonGroup(
-            size: TonalButtonSize.section,
-            children: [
-              if (count == 0)
-                IconButton(onPressed: open, icon: const GlyphIcon(_activity))
-              else
-                TextButton(
-                  onPressed: open,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    spacing: 4,
-                    children: [
-                      GlyphIcon(_activity, size: 20, color: ink),
-                      Text(
-                        count > 99 ? '99+' : '$count',
-                        style: AppTextStyle.footnote
-                            .of(context, emphasized: true)
-                            .copyWith(color: ink),
-                      ),
-                    ],
-                  ),
+    void open() => _openMenu(context, label, _menu);
+    return Tooltip(
+      message: label,
+      child: Semantics(
+        label: label,
+        child: TonalButtonGroup(
+          size: TonalButtonSize.section,
+          children: [
+            if (count == 0)
+              IconButton(onPressed: open, icon: const GlyphIcon(_activity))
+            else
+              TextButton(
+                onPressed: open,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 4,
+                  children: [
+                    GlyphIcon(_activity, size: 20, color: ink),
+                    Text(
+                      count > 99 ? '99+' : '$count',
+                      style: AppTextStyle.footnote
+                          .of(context, emphasized: true)
+                          .copyWith(color: ink),
+                    ),
+                  ],
                 ),
-            ],
-          ),
+              ),
+          ],
         ),
-      ),
-      popupBuilder: (context) => ValueListenableBuilder(
-        valueListenable: revision,
-        builder: (context, _, _) {
-          final sessions = widget.tabs.sessions.values;
-          return PopupMenu(
-            items: [
-              if (sessions.isEmpty)
-                PopupMenuItem(label: tr('No active sessions', '暂无活动会话')),
-              for (final s in sessions)
-                PopupMenuItem(
-                  label: s.title,
-                  subtitle: s.clientStatus,
-                  checked: widget.tabs.focused == s,
-                  onPressed: () {
-                    if (mounted && widget.tabs.isCurrent(s)) widget.go(s);
-                  },
-                ),
-            ],
-          );
-        },
       ),
     );
   }
+
+  Widget _menu(BuildContext context) => ValueListenableBuilder(
+    valueListenable: revision,
+    builder: (context, _, _) {
+      final sessions = widget.tabs.sessions.values;
+      return PopupMenu(
+        items: [
+          if (sessions.isEmpty)
+            PopupMenuItem(label: tr('No active sessions', '暂无活动会话')),
+          for (final s in sessions)
+            PopupMenuItem(
+              label: s.title,
+              subtitle: s.clientStatus,
+              checked: widget.tabs.focused == s,
+              onPressed: () {
+                if (mounted && widget.tabs.isCurrent(s)) widget.go(s);
+              },
+            ),
+        ],
+      );
+    },
+  );
 }

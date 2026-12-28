@@ -31,10 +31,8 @@ class _AccountsPanel extends StatelessWidget {
         MediaQuery.textScalerOf(context).scale(40).clamp(40.0, 100.0) + 38;
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
-      child: AnimatedSize(
-        alignment: Alignment.topCenter,
-        duration: context.motionDuration(const Duration(milliseconds: 210)),
-        curve: Curves.easeOutCubic,
+      child: MotionSize(
+        duration: const Duration(milliseconds: 210),
         child: Column(
           spacing: 8,
           children: [

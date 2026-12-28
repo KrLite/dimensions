@@ -19,6 +19,7 @@ import 'identity.dart';
 import 'instance.dart';
 import 'local_server.dart';
 import 'mods.dart';
+import 'motion.dart';
 import 'pack.dart' as modpack;
 import 'src/resource_library.dart';
 import 'src/rust/api.dart';
@@ -72,11 +73,23 @@ Future<void> main() async {
             PrismStrings(),
             GlobalWidgetsLocalizations.delegate,
           ],
-          builder: (context, child) => ViewScope(
-            size: MediaQuery.sizeOf(context),
-            isMobile: false,
-            child: child!,
-          ),
+          builder: (context, child) {
+            final media = MediaQuery.of(context);
+            final motion = media.disableAnimations
+                ? 'off'
+                : config?.motion ?? 'full';
+            return MediaQuery(
+              data: media.copyWith(disableAnimations: motion != 'full'),
+              child: Motion(
+                reduced: motion == 'reduced',
+                child: ViewScope(
+                  size: media.size,
+                  isMobile: false,
+                  child: child!,
+                ),
+              ),
+            );
+          },
           home: Workspace(),
         );
       },
@@ -1007,7 +1020,6 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                         tabs: tabs,
                         go: go,
                         showTool: showTool,
-                        covered: drawer != null,
                         overArtwork: page == _Page.home && current != null,
                       ),
                     ),

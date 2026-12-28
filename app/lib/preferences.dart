@@ -19,6 +19,49 @@ class _MemorySlider extends StatefulWidget {
 class _MemorySliderState extends State<_MemorySlider> {
   final label = OverlayPortalController();
   static const min = 1024.0, max = 32768.0;
+  late final input = TextEditingController(
+    text: widget.value.round().toString(),
+  );
+  final focus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    focus.addListener(_edit);
+  }
+
+  void _edit() {
+    if (focus.hasFocus) {
+      input.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: input.text.length,
+      );
+      return;
+    }
+    final value = int.tryParse(input.text);
+    if (value == null || value < min || value > max || value == widget.value) {
+      input.text = widget.value.round().toString();
+      return;
+    }
+    input.text = value.toString();
+    widget.onChanged(value.toDouble());
+    widget.onEnd?.call(value.toDouble());
+  }
+
+  @override
+  void didUpdateWidget(_MemorySlider oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.value != widget.value) {
+      input.text = widget.value.round().toString();
+    }
+  }
+
+  @override
+  void dispose() {
+    focus.dispose();
+    input.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -28,7 +71,32 @@ class _MemorySliderState extends State<_MemorySlider> {
         Row(
           children: [
             Expanded(child: Text(widget.title, style: context.listTitleStyle)),
-            Text(text, style: context.listSubtitleStyle),
+            Tooltip(
+              message: '1024–32768 MB',
+              child: SizedBox(
+                width: 78,
+                child: Semantics(
+                  label: '${widget.title} (MB)',
+                  child: TextField(
+                    controller: input,
+                    focusNode: focus,
+                    textAlign: TextAlign.end,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    onTapOutside: (_) => focus.unfocus(),
+                    onSubmitted: (_) => focus.unfocus(),
+                    decoration: const InputDecoration(
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 5,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text('MB', style: context.listSubtitleStyle),
           ],
         ),
         // Prism paints its inline label outside the track. Keep the group
@@ -151,8 +219,8 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
     String? darkAppIcon,
     bool? useDarkAppIcon,
     int? memory,
-    String? java21,
-    String? java25,
+    String? motion,
+    List<JavaRuntimeSetting>? javaRuntimes,
     String? games,
   }) async {
     if (saving) return;
@@ -165,8 +233,8 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
       darkAppIcon: darkAppIcon ?? config.darkAppIcon,
       useDarkAppIcon: useDarkAppIcon ?? config.useDarkAppIcon,
       memoryMb: memory ?? config.memoryMb,
-      java21: java21 ?? config.java21,
-      java25: java25 ?? config.java25,
+      motion: motion ?? config.motion,
+      javaRuntimes: javaRuntimes ?? config.javaRuntimes,
       games: games ?? config.games,
     );
     try {
@@ -214,45 +282,57 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
     if (ok == true && mounted) await save(games: destination);
   }
 
-  Widget location(String title, String value, {int? java, bool last = false}) {
-    final locked = java == null && widget.locked;
-    Future<void> change(String path) async {
-      if (java == null) {
-        await move(path);
-        return;
-      }
-      await save(
-        java21: java == 21 ? path : null,
-        java25: java == 25 ? path : null,
+  bool showJava = false;
+
+  Future<void> setJava(int major, String path) async {
+    final entries = [
+      for (final runtime in widget.config.javaRuntimes)
+        if (runtime.major != major) runtime,
+      JavaRuntimeSetting(major: major, path: path),
+    ]..sort((a, b) => a.major.compareTo(b.major));
+    await save(javaRuntimes: entries);
+  }
+
+  Future<void> pickJava([int? expected]) => widget.guard(() async {
+    final path = await getDirectoryPath(
+      confirmButtonText: tr('Choose JDK', '选择 JDK'),
+    );
+    if (path == null || !mounted) return;
+    final major = await javaRuntimeMajor(path: path);
+    if (!mounted) return;
+    if (expected != null && major != expected) {
+      throw tr(
+        'Choose Java $expected. This folder contains Java $major.',
+        '请选择 Java $expected。此目录包含 Java $major。',
       );
     }
+    await setJava(major, path);
+  });
 
-    Future<void> pick() => widget.guard(() async {
+  Widget location(String title, String value, {int? java}) {
+    Future<void> pickFolder() => widget.guard(() async {
       final path = await getDirectoryPath(
         confirmButtonText: tr('Choose', '选择'),
       );
       if (!mounted || path == null) return;
       final folder = _preview ? 'Dimensions Preview Games' : 'Dimensions Games';
-      await change(
-        java == null ? '$path${Platform.pathSeparator}$folder' : path,
-      );
+      await move('$path${Platform.pathSeparator}$folder');
     });
     final automatic = java == null
         ? tr('Default folder', '默认目录')
         : tr('Automatic', '自动');
     return _SettingMenu<String>(
-      last: last,
       glyph: java == null ? _folder : _coffee,
       title: title,
       subtitle: value.isEmpty ? automatic : value,
-      enabled: !locked,
+      enabled: java != null || !widget.locked,
       selected: value.isEmpty ? 'default' : 'custom',
       choices: {'default': automatic, 'custom': tr('Choose folder…', '选取文件夹…')},
       onChanged: (key) {
         if (key == 'custom') {
-          pick();
+          java == null ? pickFolder() : pickJava(java);
         } else if (value.isNotEmpty) {
-          change('');
+          java == null ? move('') : setJava(java, '');
         }
       },
     );
@@ -280,12 +360,8 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
                 value: config.appIcon,
                 select: (v) => save(appIcon: v),
               ),
-              AnimatedSize(
-                duration: context.motionDuration(
-                  const Duration(milliseconds: 210),
-                ),
-                curve: Curves.easeOutCubic,
-                alignment: Alignment.topCenter,
+              MotionSize(
+                duration: const Duration(milliseconds: 210),
                 child: config.appearance == 'system'
                     ? _AppIconPicker(
                         title: tr('Dark mode app icon', '深色模式应用图标'),
@@ -298,11 +374,22 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
               ),
               _SettingMenu<String>(
                 glyph: _globe,
-                last: true,
+                separateFirst: true,
                 title: tr('Language', '语言'),
                 choices: {'system': system, 'zh': '简体中文', 'en': 'English'},
                 selected: config.language,
                 onChanged: (v) => save(language: v),
+              ),
+              _SettingMenu<String>(
+                glyph: _activity,
+                title: tr('Motion', '动画效果'),
+                choices: {
+                  'full': tr('Full', '完整'),
+                  'reduced': tr('Reduced', '减弱'),
+                  'off': tr('Off', '关闭'),
+                },
+                selected: config.motion,
+                onChanged: (v) => save(motion: v),
               ),
             ],
           ),
@@ -319,8 +406,45 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
                 ),
               ),
               location(tr('Game files', '游戏目录'), config.games),
-              location('Java 21', config.java21, java: 21),
-              location('Java 25', config.java25, java: 25, last: true),
+              PressSurface(
+                shape: AppShape.none,
+                fill: const Color(0x00000000),
+                onPressed: () => setState(() => showJava = !showJava),
+                child: ListRow(
+                  leading: const GlyphIcon(_coffee, size: 20),
+                  title: Text(tr('Java runtimes', 'Java 运行时')),
+                  trailing: AnimatedRotation(
+                    turns: showJava ? .25 : 0,
+                    duration: context.motionDuration(
+                      const Duration(milliseconds: 180),
+                    ),
+                    child: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                  ),
+                ),
+              ),
+              MotionSize(
+                duration: const Duration(milliseconds: 200),
+                child: !showJava
+                    ? const SizedBox.shrink()
+                    : Column(
+                        children: [
+                          for (final runtime in config.javaRuntimes)
+                            location(
+                              'Java ${runtime.major}',
+                              runtime.path,
+                              java: runtime.major,
+                            ),
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4, bottom: 12),
+                            child: TextButton.icon(
+                              onPressed: () => pickJava(),
+                              icon: const GlyphIcon(_plus, size: 18),
+                              label: Text(tr('Add Java…', '添加 Java…')),
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
             ],
           ),
           _SettingsGroup(
@@ -328,15 +452,8 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
             children: [
               _SettingMenu<bool>(
                 glyph: _download,
-                first: true,
-                title: tr('Download source', '下载源'),
-                choices: {
-                  true: tr(
-                    'BMCLAPI with Mojang fallback',
-                    '优先 BMCLAPI，失败时使用 Mojang',
-                  ),
-                  false: 'Mojang',
-                },
+                title: tr('Preferred source', '优先下载源'),
+                choices: const {true: 'BMCLAPI', false: 'Mojang'},
                 selected: widget.mirror,
                 onChanged: widget.onMirror,
               ),
@@ -413,6 +530,37 @@ class _SettingsGroup extends StatelessWidget {
   );
 }
 
+// No source snapshot: keep the control live, and dispatch selections before
+// the menu finishes closing rather than restoring a stale image of the row.
+void _openMenu(BuildContext anchor, String label, WidgetBuilder builder) {
+  final box = anchor.findRenderObject()! as RenderBox;
+  final bounds = box.localToGlobal(Offset.zero) & box.size;
+  Navigator.of(anchor).push(
+    _MenuRoute(
+      builder: builder,
+      anchorOf: () => bounds,
+      barrierLabel: label,
+      instant: anchor.disableAnimations,
+    ),
+  );
+}
+
+class _MenuRoute extends AnchoredPopupRoute<void> {
+  _MenuRoute({
+    required super.builder,
+    required super.anchorOf,
+    required super.barrierLabel,
+    required this.instant,
+  });
+  final bool instant;
+  @override
+  Duration get transitionDuration =>
+      instant ? Duration.zero : super.transitionDuration;
+  @override
+  Duration get reverseTransitionDuration =>
+      instant ? Duration.zero : super.reverseTransitionDuration;
+}
+
 class _SettingMenu<T> extends StatelessWidget {
   const _SettingMenu({
     required this.title,
@@ -422,51 +570,69 @@ class _SettingMenu<T> extends StatelessWidget {
     required this.onChanged,
     this.subtitle,
     this.enabled = true,
-    this.first = false,
-    this.last = false,
+    this.separateFirst = false,
   });
   final String title;
   final Glyph glyph;
   final String? subtitle;
   final T selected;
   final Map<T, String> choices;
-  final bool first, last;
+  final bool separateFirst;
   final ValueChanged<T> onChanged;
   final bool enabled;
   @override
-  Widget build(BuildContext context) => PopupAnchor(
-    // PopupAnchor snapshots the target outside the group's clip.
-    bare: true,
-    targetBuilder: (open) => PressSurface(
-      shape: AppShape.vertical(
-        top: first ? AppCorner.lg : 0,
-        bottom: last ? AppCorner.lg : 0,
-      ),
-      fill: const Color(0x00000000),
-      onPressed: enabled ? open : null,
-      child: ListRow(
-        leading: GlyphIcon(glyph, size: 20),
-        minHeight: 58,
-        title: Text(title),
-        subtitle: Text(
-          subtitle ?? choices[selected]!,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
-        trailing: const GlyphIcon(Glyphs.chevronDown, size: 16),
-      ),
-    ),
-    popupBuilder: (_) => PopupMenu(
-      items: [
-        for (final item in choices.entries)
-          PopupMenuItem(
-            label: item.value,
-            checked: item.key == selected,
-            onPressed: () => onChanged(item.key),
+  Widget build(BuildContext context) {
+    final value = subtitle ?? choices[selected]!;
+    return ListRow(
+      leading: GlyphIcon(glyph, size: 20),
+      minHeight: 52,
+      title: Text(title),
+      trailing: Builder(
+        builder: (anchor) => Semantics(
+          label: title,
+          child: PressSurface(
+            shape: AppShape.md,
+            fill: context.colorScheme.surfaceContainerHigh,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            onPressed: !enabled
+                ? null
+                : () => _openMenu(
+                    anchor,
+                    title,
+                    (_) => PopupMenu(
+                      items: [
+                        for (final (index, item) in choices.entries.indexed)
+                          PopupMenuItem(
+                            section: separateFirst && index == 1
+                                ? const PopupMenuSection()
+                                : null,
+                            label: item.value,
+                            checked: item.key == selected,
+                            onPressed: () => onChanged(item.key),
+                          ),
+                      ],
+                    ),
+                  ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 6,
+              children: [
+                Flexible(
+                  child: Text(
+                    value,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.listSubtitleStyle,
+                  ),
+                ),
+                const GlyphIcon(Glyphs.chevronDown, size: 14),
+              ],
+            ),
           ),
-      ],
-    ),
-  );
+        ),
+      ),
+    );
+  }
 }
 
 class _RightHalf extends CustomClipper<Rect> {
@@ -487,6 +653,7 @@ class _NetworkOptions extends StatefulWidget {
 
 class _NetworkOptionsState extends State<_NetworkOptions> {
   late Future<DownloadSettings> current = downloadSettings(preview: _preview);
+  DownloadSettings? saved;
   bool saving = false;
   Future<void> update(
     DownloadSettings config, {
@@ -503,7 +670,7 @@ class _NetworkOptionsState extends State<_NetworkOptions> {
     try {
       await widget.guard(() async {
         await saveDownloadSettings(preview: _preview, value: next);
-        if (mounted) setState(() => current = Future.value(next));
+        if (mounted) setState(() => saved = next);
       });
     } finally {
       if (mounted) setState(() => saving = false);
@@ -545,13 +712,14 @@ class _NetworkOptionsState extends State<_NetworkOptions> {
         return ListRow(
           title: Text(_message(snapshot.error!)),
           trailing: TextButton(
-            onPressed: () =>
-                setState(() => current = downloadSettings(preview: _preview)),
+            onPressed: () => setState(() {
+              current = downloadSettings(preview: _preview);
+            }),
             child: Text(tr('Retry', '重试')),
           ),
         );
       }
-      final config = snapshot.data;
+      final config = saved ?? snapshot.data;
       if (config == null) {
         return const SizedBox(
           height: 112,

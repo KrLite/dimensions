@@ -100,8 +100,24 @@ pub fn install_batch(
 
 // A Fabric ID is not a Modrinth project ID. The selected project is only a
 // candidate until the root JAR itself passes the loader's requirements.
-pub fn repair_key(log: &str, id: &str) -> String {
-    format!("{id}:{:x}", Sha256::digest(log.as_bytes()))
+pub struct RepairKeys<'a> {
+    log: &'a str,
+    digest: Option<String>,
+}
+
+impl<'a> RepairKeys<'a> {
+    pub fn new(log: &'a str) -> Self {
+        Self { log, digest: None }
+    }
+
+    pub fn key(&mut self, id: &str) -> String {
+        let digest = self.digest.get_or_insert_with(|| repair_digest(self.log));
+        format!("{id}:{digest}")
+    }
+}
+
+fn repair_digest(log: &str) -> String {
+    format!("{:x}", Sha256::digest(log.as_bytes()))
 }
 
 fn constraints(
@@ -115,9 +131,9 @@ fn constraints(
     if target != &Target::Fabric {
         return Err(CHANGED.into());
     }
-    let (id, _) = key.split_once(':').ok_or(CHANGED)?;
-    let (log, _, _) = crate::runtime::log_report(game)?;
-    if repair_key(&log, id) != key {
+    let (id, digest) = key.split_once(':').ok_or(CHANGED)?;
+    let log = crate::runtime::log_report(game)?.text;
+    if repair_digest(&log) != digest {
         return Err(CHANGED.into());
     }
     let mut issues = requirements::parse(&log);
@@ -1471,12 +1487,21 @@ mod tests {
     const MISSING: &str = "Mod 'Alpine' (alpine) 1.0 requires version 2.0.0 or later of 'Snow' (snow), which is missing!";
 
     #[test]
+    fn repair_keys_bind_each_mod_to_the_same_report() {
+        let mut keys = RepairKeys::new("abc");
+        let digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert_eq!(keys.key("snow"), format!("snow:{digest}"));
+        assert_eq!(keys.key("rain"), format!("rain:{digest}"));
+        assert_ne!(keys.key("snow"), RepairKeys::new("abc\n").key("snow"));
+    }
+
+    #[test]
     fn repair_uses_matching_root_and_preserves_pinned_children() {
         let tmp = tempfile::tempdir().unwrap();
         let game = tmp.path();
         let log = game.join("launcher.log");
         fs::write(&log, MISSING).unwrap();
-        let key = repair_key(MISSING, "snow");
+        let key = RepairKeys::new(MISSING).key("snow");
         let root = jar("snow", "2.1.0+mc1.21.11");
         let lib = jar("library", "1.0.0");
         let mut routes = pair(&root, &lib);
@@ -1535,7 +1560,7 @@ mod tests {
         fs::create_dir(&dir).unwrap();
         let log = "Mod 'Rain' (rain) 1 requires version 2 of mod 'Snow' (snow), but only the wrong version is present: 1!";
         fs::write(game.join("launcher.log"), log).unwrap();
-        let key = repair_key(log, "snow");
+        let key = RepairKeys::new(log).key("snow");
         let old = jar("snow", "1");
         let path = dir.join("original.jar");
         fs::write(&path, &old).unwrap();
@@ -1587,7 +1612,7 @@ mod tests {
             let tmp = tempfile::tempdir().unwrap();
             let game = tmp.path();
             fs::write(game.join("launcher.log"), MISSING).unwrap();
-            let key = repair_key(MISSING, "snow");
+            let key = RepairKeys::new(MISSING).key("snow");
             let child = jar("snow", "2.0.0");
             let mut routes = pair(&root, &child);
             routes["/v2/project/Root/version"][0]["version_number"] = json!("2.0.0");
@@ -1717,7 +1742,7 @@ mod tests {
             );
         }
         fs::write(game.join("launcher.log"), MISSING).unwrap();
-        let key = repair_key(MISSING, "snow");
+        let key = RepairKeys::new(MISSING).key("snow");
         assert_eq!(
             plan_with(&request, game, ROOT, NEO_MC, Some(&key), target()).unwrap_err(),
             CHANGED

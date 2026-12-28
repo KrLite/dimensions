@@ -1,6 +1,6 @@
 // In diagnostic priority order, from specific causes to loader summaries.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Failure {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Failure {
     Disk,
     Java,
     Reservation,
@@ -79,39 +79,62 @@ fn failure(line: &str) -> Option<Failure> {
 
 /// Diagnose known failures. A Realms 401 can occur during normal play.
 pub fn diagnose(log: &str) -> Option<&'static str> {
-    Some(match select(log)?.0 {
-        Failure::Disk => "Not enough disk space. Free up space on the game drive and try again.",
-        Failure::Java => {
-            "Incompatible Java version. Use the Java version required by Minecraft and its mods."
-        }
-        Failure::Reservation => {
-            "Java could not reserve memory. Lower the instance memory limit and close other apps."
-        }
-        Failure::Memory => {
-            "Minecraft ran out of memory. Raise the instance memory limit or disable heavy mods."
-        }
-        Failure::ShutdownWatchdog | Failure::ShutdownDescription => {
-            "Minecraft stalled during shutdown. Use Save and Quit to Title Screen, wait for the title screen, then choose Quit Game instead of closing the window."
-        }
-        Failure::Graphics => {
-            "OpenGL startup failed. Update your graphics driver or use a compatible GPU."
-        }
-        Failure::Mixin => {
-            "A mod could not apply a mixin. Check that the named mod supports this Minecraft version and your other mods."
-        }
-        Failure::Mods => {
-            "Mod conflict. Install the required dependencies or remove incompatible mods."
-        }
-        Failure::ModLoad | Failure::ModSummary => {
-            "A mod failed to load. Update or disable the mod named in the error."
-        }
-        Failure::Other => return None,
-    })
+    analyze(log).1.advice()
 }
 
-/// Zero-based line of the most specific failure, even without canned advice.
-pub fn locate(log: &str) -> Option<usize> {
-    Some(select(log)?.1)
+impl Failure {
+    pub(crate) fn code(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Disk => "disk_full",
+            Self::Java => "java_incompatible",
+            Self::Reservation => "memory_reservation",
+            Self::Memory => "out_of_memory",
+            Self::ShutdownWatchdog | Self::ShutdownDescription => "shutdown_stall",
+            Self::Graphics => "graphics",
+            Self::Mixin => "mixin",
+            Self::Mods => "mod_conflict",
+            Self::ModLoad | Self::ModSummary => "mod_load",
+            Self::Other => return None,
+        })
+    }
+
+    pub(crate) fn advice(self) -> Option<&'static str> {
+        Some(match self {
+            Failure::Disk => {
+                "Not enough disk space. Free up space on the game drive and try again."
+            }
+            Failure::Java => {
+                "Incompatible Java version. Use the Java version required by Minecraft and its mods."
+            }
+            Failure::Reservation => {
+                "Java could not reserve memory. Lower the instance memory limit and close other apps."
+            }
+            Failure::Memory => {
+                "Minecraft ran out of memory. Raise the instance memory limit or disable heavy mods."
+            }
+            Failure::ShutdownWatchdog | Failure::ShutdownDescription => {
+                "Minecraft stalled during shutdown. Use Save and Quit to Title Screen, wait for the title screen, then choose Quit Game instead of closing the window."
+            }
+            Failure::Graphics => {
+                "OpenGL startup failed. Update your graphics driver or use a compatible GPU."
+            }
+            Failure::Mixin => {
+                "A mod could not apply a mixin. Check that the named mod supports this Minecraft version and your other mods."
+            }
+            Failure::Mods => {
+                "Mod conflict. Install the required dependencies or remove incompatible mods."
+            }
+            Failure::ModLoad | Failure::ModSummary => {
+                "A mod failed to load. Update or disable the mod named in the error."
+            }
+            Failure::Other => return None,
+        })
+    }
+}
+
+#[cfg(test)]
+fn locate(log: &str) -> Option<usize> {
+    analyze(log).0
 }
 
 fn hook_trace(line: &str, first: bool) -> bool {
@@ -128,7 +151,8 @@ fn hook_trace(line: &str, first: bool) -> bool {
         || line.starts_with("... ")
 }
 
-fn select(log: &str) -> Option<(Failure, usize)> {
+/// Select the culprit line and failure together, before redaction.
+pub(crate) fn analyze(log: &str) -> (Option<usize>, Failure) {
     let mut hook_header = None;
     let mut best = None;
     let mut requirement = None;
@@ -171,9 +195,9 @@ fn select(log: &str) -> Option<(Failure, usize)> {
         }
     }
     match best {
-        Some((Failure::Mods, index)) => Some((Failure::Mods, requirement.unwrap_or(index))),
-        Some(_) => best,
-        None => Some((Failure::Other, requirement.or(cause).or(exception)?)),
+        Some((Failure::Mods, index)) => (Some(requirement.unwrap_or(index)), Failure::Mods),
+        Some((kind, index)) => (Some(index), kind),
+        None => (requirement.or(cause).or(exception), Failure::Other),
     }
 }
 
@@ -280,6 +304,7 @@ mod tests {
     #[test]
     fn ignores_incidental_messages() {
         assert_eq!(diagnose(""), None);
+        assert_eq!(analyze(""), (None, Failure::Other));
         assert_eq!(diagnose("Realms service error (401)"), None);
         assert_eq!(diagnose("[INFO] Backend library: LWJGL"), None);
     }
@@ -387,8 +412,14 @@ mod tests {
                    Caused by: java.lang.OutOfMemoryError\r\n\
                    Caused by: java.io.IOException: No space left on device\r\n\
                    UnsupportedClassVersionError";
-        assert!(diagnose(log).unwrap().starts_with("Not enough disk space"));
-        assert_eq!(locate(log), Some(4));
+        let (line, failure) = analyze(log);
+        assert_eq!((line, failure), (Some(4), Failure::Disk));
+        assert!(
+            failure
+                .advice()
+                .unwrap()
+                .starts_with("Not enough disk space")
+        );
         assert_eq!(locate("GLFW error\nIncompatible mods"), Some(0));
         assert_eq!(locate("Realms service error (401)\n[INFO] LWJGL"), None);
         assert_eq!(locate(""), None);

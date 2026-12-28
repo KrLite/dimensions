@@ -22,22 +22,29 @@ struct Record {
     lease: usize,
 }
 
-// The launcher's guard is dropped before the instance lock on normal exit.
-// On process termination, the record survives alongside the child's lock.
-pub(super) struct Registration(PathBuf);
+pub(super) struct Registration {
+    path: PathBuf,
+    identity: (u64, u64),
+    // Keep the file ID from being recycled if another registration replaces it.
+    _file: File,
+}
+
 impl Drop for Registration {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        // The instance lock serializes this check and unlink with publication.
+        if file_id(&self.path) == Some(self.identity) {
+            let _ = fs::remove_file(&self.path);
+        }
     }
 }
 
 #[cfg(unix)]
-fn log_id(path: &Path) -> Option<(u64, u64)> {
+fn file_id(path: &Path) -> Option<(u64, u64)> {
     let meta = path.symlink_metadata().ok()?;
     meta.is_file().then(|| (meta.dev(), meta.ino()))
 }
 #[cfg(windows)]
-use super::windows::log_id;
+use super::windows::log_id as file_id;
 
 pub(super) fn register(
     root: &Path,
@@ -48,7 +55,7 @@ pub(super) fn register(
 ) -> Option<Registration> {
     let dir = directory(root, "sessions").ok()?;
     let path = dir.join(format!("{id}.json"));
-    let (device, inode) = log_id(&games_root(root).ok()?.join(id).join("launcher.log"))?;
+    let (device, inode) = file_id(&games_root(root).ok()?.join(id).join("launcher.log"))?;
     let record = Record {
         pid,
         #[cfg(unix)]
@@ -63,8 +70,13 @@ pub(super) fn register(
     };
     let mut file = tempfile::NamedTempFile::new_in(dir).ok()?;
     file.write_all(&serde_json::to_vec(&record).ok()?).ok()?;
-    file.persist(&path).ok()?;
-    Some(Registration(path))
+    let identity = file_id(file.path())?;
+    let file = file.persist(&path).ok()?;
+    Some(Registration {
+        path,
+        identity,
+        _file: file,
+    })
 }
 
 fn open(path: &Path) -> Option<File> {
@@ -109,7 +121,7 @@ fn inspect(root: &Path, game: &Path, id: &str, path: &Path) -> Option<LiveGame> 
     }
     let record = record?;
     let log = game.join("launcher.log");
-    if log_id(&log)? != (record.device, record.inode) {
+    if file_id(&log)? != (record.device, record.inode) {
         return None;
     }
     if ended {
@@ -181,7 +193,78 @@ pub fn sessions(root: &Path) -> Result<Vec<LiveGame>, String> {
 #[cfg(all(unix, test))]
 mod tests {
     use super::*;
-    use std::process::{Command, Stdio};
+    use std::process::{Child, Command, Stdio};
+
+    fn launch(root: &Path, game: &Path, lock: &File) -> Child {
+        let log = tempfile::NamedTempFile::new_in(game)
+            .unwrap()
+            .persist(game.join("launcher.log"))
+            .unwrap();
+        let mut cmd = Command::new("/bin/cat");
+        cmd.stdin(Stdio::piped())
+            .stdout(log.try_clone().unwrap())
+            .stderr(log);
+        super::super::spawn_locked(&mut cmd, root, lock).unwrap()
+    }
+
+    #[test]
+    fn normal_exit_retires_before_reconnect_and_immediate_relaunch() {
+        if !super::super::in_lock_test_child() {
+            return;
+        }
+        use super::super::{Session, game_dir, instance, instance_lock, quick_play};
+        use crate::library::{self, Loader, PlayedTarget};
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let id = library::create(
+            &root.join("instances"),
+            "Game".into(),
+            "1.20.1".into(),
+            Loader::Vanilla,
+        )
+        .unwrap()
+        .id;
+        let game = game_dir(root, &id).unwrap();
+        let lock = instance_lock(root, &id).unwrap();
+        let mut child = launch(root, &game, &lock);
+        let stale = register(root, &id, child.id(), false).unwrap();
+        let session = Session {
+            _registration: Some(register(root, &id, child.id(), false).unwrap()),
+            _instance: lock,
+        };
+        assert_eq!(sessions(root).unwrap()[0].pid, child.id());
+        let clean_exit = concat!(
+            "[Render thread/INFO]: Created: minecraft:textures/atlas/gui.png-atlas\n",
+            "[Render thread/INFO]: Stopping!\n"
+        );
+        let stdin = child.stdin.as_mut().unwrap();
+        stdin.write_all(clean_exit.as_bytes()).unwrap();
+        assert!(child.wait().unwrap().success());
+        assert!(sessions(root).unwrap().is_empty());
+        assert!(awaiting_exit(root, &id));
+        assert!(instance_lock(root, &id).is_err());
+        assert_eq!(instance(root, &id).unwrap().last_played, 0);
+
+        let target = || PlayedTarget::Server {
+            id: "server".into(),
+            address: "localhost".into(),
+        };
+        quick_play::settle(root, &id, Some(target()), session).unwrap();
+        assert!(!awaiting_exit(root, &id));
+        assert!(sessions(root).unwrap().is_empty());
+        assert_eq!(instance(root, &id).unwrap().last_target, Some(target()));
+
+        let lock = instance_lock(root, &id).unwrap();
+        let mut child = launch(root, &game, &lock);
+        let next = register(root, &id, child.id(), false).unwrap();
+        drop(stale);
+        assert_eq!(sessions(root).unwrap()[0].pid, child.id());
+        assert!(child.wait().unwrap().success());
+        drop(next);
+        assert!(!awaiting_exit(root, &id));
+    }
+
     #[test]
     fn detached_child_requires_unchanged_identity_log_and_lock() {
         if !super::super::in_lock_test_child() {
@@ -193,15 +276,10 @@ mod tests {
         let game = super::super::game_dir(root, &id).unwrap();
         let lock = super::super::lock(&game).unwrap();
         let log = game.join("launcher.log");
-        let output = File::create(&log).unwrap();
-        let mut cmd = Command::new("/bin/cat");
-        cmd.stdin(Stdio::piped())
-            .stdout(output.try_clone().unwrap())
-            .stderr(output);
-        let mut child = super::super::spawn_locked(&mut cmd, root, &lock).unwrap();
+        let mut child = launch(root, &game, &lock);
         let registration = register(root, &id, child.id(), true).unwrap();
         drop(lock);
-        let path = registration.0.clone();
+        let path = registration.path.clone();
         let original = fs::read(&path).unwrap();
         let mut changed = read(&path).unwrap();
         changed.started += 1;

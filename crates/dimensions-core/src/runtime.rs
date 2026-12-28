@@ -43,10 +43,11 @@ fn directory(root: &Path, name: &str) -> Result<PathBuf, String> {
 }
 
 pub fn instance(root: &Path, id: &str) -> Result<Instance, String> {
-    library::list(&root.join("instances"))?
-        .into_iter()
-        .find(|row| row.id == id && !row.archived)
-        .ok_or_else(|| "Select an active instance.".into())
+    let row = library::lookup(&root.join("instances"), id)?;
+    if row.archived {
+        return Err("Select an active instance.".into());
+    }
+    Ok(row)
 }
 
 pub fn game_dir(root: &Path, id: &str) -> Result<PathBuf, String> {
@@ -457,14 +458,24 @@ fn read_tail(game: &Path) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&bytes[offset..]).into_owned())
 }
 
-pub fn log_report(game: &Path) -> Result<(String, Option<usize>, Option<&'static str>), String> {
-    use crate::diagnostics::{diagnose, locate, redact};
+#[derive(Default)]
+pub struct LogReport {
+    pub text: String,
+    pub line: Option<usize>,
+    pub advice: Option<&'static str>,
+    pub diagnostic_code: Option<&'static str>,
+}
+
+pub fn log_report(game: &Path) -> Result<LogReport, String> {
+    use crate::diagnostics::{analyze, redact};
     let log = read_tail(game)?;
-    Ok((
-        redact(log.trim_end_matches(['\r', '\n'])),
-        locate(&log),
-        diagnose(&log),
-    ))
+    let (line, failure) = analyze(&log);
+    Ok(LogReport {
+        text: redact(log.trim_end_matches(['\r', '\n'])),
+        line,
+        advice: failure.advice(),
+        diagnostic_code: failure.code(),
+    })
 }
 
 #[cfg(windows)]
@@ -608,6 +619,14 @@ pub struct Destination<'a> {
     pub world_id: Option<&'a str>,
 }
 
+struct Session {
+    // Fields drop in order: retire the registration before reconnect or a
+    // subsequent launch can acquire the instance lock, including on errors.
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    _registration: Option<reconnect::Registration>,
+    _instance: File,
+}
+
 pub fn run(
     root: &Path,
     id: &str,
@@ -617,7 +636,7 @@ pub fn run(
     report: &Report<'_>,
     target: Destination<'_>,
 ) -> Result<(), String> {
-    let _instance = instance_lock(root, id)?;
+    let instance_guard = instance_lock(root, id)?;
     let preparation = lock(root)?;
     let row = instance(root, id)?;
     let development = migration::development(root, &row)?;
@@ -707,20 +726,26 @@ pub fn run(
         None
     };
     #[cfg(unix)]
-    let spawned = world_lease::spawn(cmd, root, &_instance, &worlds);
+    let spawned = world_lease::spawn(cmd, root, &instance_guard, &worlds);
     #[cfg(not(unix))]
     let spawned = cmd.spawn();
     let mut child = spawned.map_err(|e| format!("Could not start Java: {e}"))?;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    let _record = reconnect::register(root, id, child.id(), identity.is_none());
+    let registration = reconnect::register(root, id, child.id(), identity.is_none());
     #[cfg(windows)]
-    let _record = match windows::handoff(root, &game, id, &mut child, identity.is_none(), &worlds) {
-        Ok(record) => record,
-        Err(error) => {
-            drop(child.stdin.take());
-            let _ = child.wait();
-            return Err(format!("Could not transfer game locks: {error}"));
-        }
+    let registration =
+        match windows::handoff(root, &game, id, &mut child, identity.is_none(), &worlds) {
+            Ok(record) => Some(record),
+            Err(error) => {
+                drop(child.stdin.take());
+                let _ = child.wait();
+                return Err(format!("Could not transfer game locks: {error}"));
+            }
+        };
+    let session = Session {
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        _registration: registration,
+        _instance: instance_guard,
     };
     let sent = identity.map(|(_, token)| child.stdin.take().unwrap().write_all(token.as_bytes()));
     if matches!(sent, Some(Err(_))) {
@@ -735,8 +760,7 @@ pub fn run(
             .as_deref()
             .and_then(|file| quick_play::confirmed(root, &row, file));
         drop(worlds);
-        drop(_instance);
-        quick_play::settle(root, id, target)?;
+        quick_play::settle(root, id, target, session)?;
     }
     Ok(())
 }
@@ -778,6 +802,17 @@ mod tests {
         )
         .unwrap()
         .id
+    }
+
+    #[test]
+    fn direct_access_is_independent_of_unrelated_corrupt_records() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let id = create_instance(root);
+        let bad = create_instance(root);
+        fs::write(root.join("instances").join(format!("{bad}.json")), b"{").unwrap();
+        assert_eq!(instance(root, &id).unwrap().id, id);
+        assert!(instance(root, &bad).is_err());
     }
 
     #[test]
@@ -921,6 +956,10 @@ mod tests {
 
     #[test]
     fn launch_options_apply_to_the_next_session_and_never_exceed_its_budget() {
+        #[cfg(unix)]
+        if !in_lock_test_child() {
+            return;
+        }
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         let id = create_instance(root);
@@ -1348,10 +1387,11 @@ mod tests {
             ),
         )
         .unwrap();
-        let (text, line, reason) = log_report(tmp.path()).unwrap();
-        assert_eq!(text, "start\n[redacted]");
-        assert_eq!(line, Some(1));
-        assert!(reason.unwrap().contains("memory"));
+        let report = log_report(tmp.path()).unwrap();
+        assert_eq!(report.text, "start\n[redacted]");
+        assert_eq!(report.line, Some(1));
+        assert_eq!(report.diagnostic_code, Some("out_of_memory"));
+        assert!(report.advice.unwrap().contains("memory"));
     }
 
     #[test]
@@ -1395,6 +1435,6 @@ mod tests {
         .unwrap();
         let error = check_exit(tmp.path(), ExitStatus::default()).unwrap_err();
         assert!(error.contains("accelerated OpenGL"));
-        assert!(!log_report(tmp.path()).unwrap().0.contains("secret"));
+        assert!(!log_report(tmp.path()).unwrap().text.contains("secret"));
     }
 }

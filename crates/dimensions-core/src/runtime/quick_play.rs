@@ -127,11 +127,20 @@ pub(super) fn settle(
     root: &Path,
     instance: &str,
     target: Option<PlayedTarget>,
+    session: super::Session,
 ) -> Result<(), String> {
-    if let Some(PlayedTarget::World(id)) = &target {
-        let _ = world_index::record_opened(root, id, instance);
+    let world = match &target {
+        Some(PlayedTarget::World(id)) => Some(id.clone()),
+        _ => None,
+    };
+    library::record_success(&root.join("instances"), instance, target)?;
+    // The world index takes its own instance lock. Only release ours once
+    // a subsequent launch can no longer overtake this history update.
+    drop(session);
+    if let Some(id) = world {
+        let _ = world_index::record_opened(root, &id, instance);
     }
-    library::record_success(&root.join("instances"), instance, target)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -176,7 +185,15 @@ mod tests {
         };
         assert!(event("realms", "New World").is_none());
         assert!(event("singleplayer", "../New World").is_none());
-        settle(root, &row.id, event("singleplayer", "New World")).unwrap();
+        let settle_target = |target| {
+            let session = super::super::Session {
+                #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+                _registration: None,
+                _instance: super::super::instance_lock(root, &row.id).unwrap(),
+            };
+            settle(root, &row.id, target, session).unwrap();
+        };
+        settle_target(event("singleplayer", "New World"));
         assert_eq!(recent_play(root).unwrap().unwrap().world_id, Some(world.id));
         assert_eq!(
             world_index::list(root, std::slice::from_ref(&row)).unwrap()[0]
@@ -187,7 +204,7 @@ mod tests {
         let s =
             server_book::save(root, None, "Here".into(), "localhost".into(), None, None).unwrap();
         assert!(event("multiplayer", "unknown.local").is_none());
-        settle(root, &row.id, event("multiplayer", "LOCALHOST:25565")).unwrap();
+        settle_target(event("multiplayer", "LOCALHOST:25565"));
         assert_eq!(
             recent_play(root).unwrap().unwrap().server_id.as_ref(),
             Some(&s.id)

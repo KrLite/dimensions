@@ -4266,6 +4266,7 @@ impl SseDecode for crate::api::GradleStatus {
         let mut var_tasks = <Vec<String>>::sse_decode(deserializer);
         let mut var_culprit = <i32>::sse_decode(deserializer);
         let mut var_advice = <String>::sse_decode(deserializer);
+        let mut var_diagnosticCode = <Option<String>>::sse_decode(deserializer);
         return crate::api::GradleStatus {
             finished: var_finished,
             success: var_success,
@@ -4274,6 +4275,7 @@ impl SseDecode for crate::api::GradleStatus {
             tasks: var_tasks,
             culprit: var_culprit,
             advice: var_advice,
+            diagnostic_code: var_diagnosticCode,
         };
     }
 }
@@ -5283,11 +5285,13 @@ impl SseDecode for crate::api::SessionReport {
         let mut var_culprit = <i32>::sse_decode(deserializer);
         let mut var_issues = <Vec<crate::api::DependencyIssue>>::sse_decode(deserializer);
         let mut var_advice = <String>::sse_decode(deserializer);
+        let mut var_diagnosticCode = <Option<String>>::sse_decode(deserializer);
         return crate::api::SessionReport {
             text: var_text,
             culprit: var_culprit,
             issues: var_issues,
             advice: var_advice,
+            diagnostic_code: var_diagnosticCode,
         };
     }
 }
@@ -5647,6 +5651,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::GradleStatus {
             self.tasks.into_into_dart().into_dart(),
             self.culprit.into_into_dart().into_dart(),
             self.advice.into_into_dart().into_dart(),
+            self.diagnostic_code.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -6325,6 +6330,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::SessionReport {
             self.culprit.into_into_dart().into_dart(),
             self.issues.into_into_dart().into_dart(),
             self.advice.into_into_dart().into_dart(),
+            self.diagnostic_code.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -6510,6 +6516,7 @@ impl SseEncode for crate::api::GradleStatus {
         <Vec<String>>::sse_encode(self.tasks, serializer);
         <i32>::sse_encode(self.culprit, serializer);
         <String>::sse_encode(self.advice, serializer);
+        <Option<String>>::sse_encode(self.diagnostic_code, serializer);
     }
 }
 
@@ -7231,6 +7238,7 @@ impl SseEncode for crate::api::SessionReport {
         <i32>::sse_encode(self.culprit, serializer);
         <Vec<crate::api::DependencyIssue>>::sse_encode(self.issues, serializer);
         <String>::sse_encode(self.advice, serializer);
+        <Option<String>>::sse_encode(self.diagnostic_code, serializer);
     }
 }
 

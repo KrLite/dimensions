@@ -1,17 +1,20 @@
 use crate::{diagnostics, gradle_project};
+#[cfg(any(windows, all(unix, test)))]
+use std::time::Duration;
 use std::{
     collections::VecDeque,
     fs,
-    io::{self, BufRead, BufReader},
+    io::{self, BufRead},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Command, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::Duration,
 };
+#[cfg(windows)]
+use std::{io::BufReader, process::Child};
 
 const LIMIT: usize = 64 * 1024;
 const MAX_DISCOVERY: usize = 4 * 1024 * 1024;
@@ -25,6 +28,7 @@ pub struct Status {
     pub tasks: Vec<String>,
     pub culprit: i32,
     pub advice: String,
+    pub diagnostic_code: Option<&'static str>,
 }
 
 #[derive(Default)]
@@ -49,12 +53,14 @@ impl Output {
     fn status(&self) -> Status {
         let output = self.lines.iter().map(String::as_str).collect::<String>();
         let mut advice = String::new();
+        let mut diagnostic_code = None;
         let mut culprit = -1;
         if self.result == Some(false) && !self.cancelled {
+            let (location, failure) = diagnostics::analyze(&output);
             let line = output
                 .lines()
                 .position(|s| s.contains("error:") || s.contains("错误:") || s.starts_with("e: "))
-                .or_else(|| diagnostics::locate(&output))
+                .or(location)
                 .or_else(|| output.lines().position(|s| s.contains(" FAILED")))
                 .or_else(|| {
                     output
@@ -64,9 +70,8 @@ impl Output {
             if let Some(n) = line {
                 culprit = n as i32;
             }
-            advice = diagnostics::diagnose(&output)
-                .unwrap_or_default()
-                .to_owned();
+            advice = failure.advice().unwrap_or_default().to_owned();
+            diagnostic_code = failure.code();
         }
         Status {
             output,
@@ -75,6 +80,7 @@ impl Output {
             cancelled: self.cancelled,
             tasks: self.tasks.clone(),
             advice,
+            diagnostic_code,
             culprit,
         }
     }
@@ -147,11 +153,6 @@ fn command(root: &Path, task: &str, java_home: &Path) -> Result<Command, String>
         cmd.args(["tasks", "--all"]);
     } else {
         cmd.arg(task);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
     }
     #[cfg(windows)]
     {
@@ -273,6 +274,11 @@ fn read_output(mut reader: impl BufRead, job: &Job, discover: bool) -> io::Resul
 }
 
 fn execute(mut cmd: Command, job: &Arc<Job>, discover: bool) -> io::Result<bool> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
     let (reader, pipe) = io::pipe()?;
     let mut child = cmd
         .stdin(Stdio::null())
@@ -280,7 +286,33 @@ fn execute(mut cmd: Command, job: &Arc<Job>, discover: bool) -> io::Result<bool>
         .stderr(pipe)
         .spawn()?;
     drop(cmd);
-    let tree = match ProcessTree::attach(&child) {
+    #[cfg(unix)]
+    let (result, tasks) = unix::run(&mut child, reader, job, discover)?;
+    #[cfg(windows)]
+    let (result, tasks) = run_windows(&mut child, reader, job, discover)?;
+    let mut output = job.output.lock().unwrap();
+    if output.cancelled {
+        return Ok(false);
+    }
+    if result.success() {
+        output.tasks = tasks;
+    } else {
+        output.push(format!("Gradle: {result}\n"));
+    }
+    Ok(result.success())
+}
+
+#[cfg(unix)]
+mod unix;
+
+#[cfg(windows)]
+fn run_windows(
+    child: &mut Child,
+    reader: io::PipeReader,
+    job: &Arc<Job>,
+    discover: bool,
+) -> io::Result<(std::process::ExitStatus, Vec<String>)> {
+    let tree = match ProcessTree::attach(child) {
         Ok(tree) => tree,
         Err(e) => {
             let _ = child.kill();
@@ -299,48 +331,15 @@ fn execute(mut cmd: Command, job: &Arc<Job>, discover: bool) -> io::Result<bool>
         }
         if job.stop.load(Ordering::Acquire) {
             job.output.lock().unwrap().cancelled = true;
-            tree.stop(&mut child)?;
-            let _ = child.wait();
-            return Ok(false);
+            tree.stop(child)?;
+            break child.wait()?;
         }
         thread::sleep(Duration::from_millis(100));
     };
     let tasks = rx
         .recv_timeout(Duration::from_secs(3))
         .map_err(|_| io::Error::other("Gradle output did not close"))??;
-    let mut output = job.output.lock().unwrap();
-    if result.success() {
-        output.tasks = tasks;
-    } else {
-        output.push(format!("Gradle: {result}\n"));
-    }
-    Ok(result.success())
-}
-
-#[cfg(unix)]
-struct ProcessTree;
-#[cfg(unix)]
-impl ProcessTree {
-    fn attach(_: &Child) -> io::Result<Self> {
-        Ok(Self)
-    }
-    fn stop(&self, child: &mut Child) -> io::Result<()> {
-        // The wrapper has its own process group and has not yet been reaped.
-        let group = -(child.id() as i32);
-        unsafe {
-            libc::kill(group, libc::SIGTERM);
-        }
-        for _ in 0..20 {
-            if child.try_wait()?.is_some() {
-                return Ok(());
-            }
-            thread::sleep(Duration::from_millis(100));
-        }
-        unsafe {
-            libc::kill(group, libc::SIGKILL);
-        }
-        child.kill()
-    }
+    Ok((result, tasks))
 }
 
 #[cfg(windows)]
@@ -376,7 +375,7 @@ impl ProcessTree {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn job() -> Job {
+    pub(super) fn job() -> Job {
         Job {
             id: "local".into(),
             output: Mutex::default(),
@@ -407,6 +406,51 @@ mod tests {
         log.push("Example.java:2: 错误: unexpected token\n".into());
         log.result = Some(false);
         assert_eq!(log.status().culprit, 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn normal_exit_drains_output_and_reports_wrapper_status() {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.env_clear().args(["-c", "printf 'done'; exit 7"]);
+        let job = Arc::new(job());
+        assert!(!execute(cmd, &job, false).unwrap());
+        let status = job.output.lock().unwrap().status();
+        assert!(!status.cancelled);
+        assert_eq!(status.output, "done\nGradle: exit status: 7\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancellation_stops_term_ignoring_descendant_and_drains_final_output() {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.env_clear().args([
+            "-c",
+            r#"
+            trap 'printf "wrapper stopped"; exit 0' TERM
+            (trap '' TERM; echo ready; exec /bin/sleep 12) &
+            wait
+        "#,
+        ]);
+        let job = Arc::new(job());
+        let start = std::time::Instant::now();
+        thread::scope(|scope| {
+            let worker = scope.spawn(|| execute(cmd, &job, false));
+            while job.output.lock().unwrap().lines.is_empty()
+                && !worker.is_finished()
+                && start.elapsed() < Duration::from_secs(3)
+            {
+                thread::sleep(Duration::from_millis(10));
+            }
+            job.stop.store(true, Ordering::Release);
+            assert!(!worker.join().unwrap().unwrap());
+        });
+        // Only the descendant holds the pipe after the wrapper exits. Its EOF
+        // flushes the unterminated last line, well before sleep's natural exit.
+        let status = job.output.lock().unwrap().status();
+        assert!(status.cancelled);
+        assert_eq!(status.output, "ready\nwrapper stopped\n");
+        assert!(start.elapsed() < Duration::from_secs(10));
     }
 
     #[test]

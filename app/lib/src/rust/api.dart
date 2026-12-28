@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `active_instances`, `data`, `game`, `instance`, `instances_by_kind`, `launch_mode`, `local_packs`, `migration_review`, `mod_game`, `mod_plan`, `offline_appearance`, `profiles`, `projects`, `read_library`, `receipt`, `releases`, `removal_preview`, `run`, `sample`, `selected_loader`, `server_entry`, `skin_path`, `storage`, `world_game`, `world_target`
+// These functions are ignored because they are not marked as `pub`: `active_instances`, `archive_instances`, `data`, `game`, `instance`, `instances_by_kind`, `launch_mode`, `local_packs`, `migration_review`, `mod_game`, `mod_plan`, `offline_appearance`, `profiles`, `projects`, `read_library`, `receipt`, `releases`, `removal_preview`, `run`, `sample`, `selected_loader`, `server_entry`, `skin_path`, `storage`, `world_game`, `world_target`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Meter`
 
 Future<List<RecentProject>> recentProjects({required bool preview}) =>
@@ -1139,6 +1139,7 @@ class GradleStatus {
   final List<String> tasks;
   final int culprit;
   final String advice;
+  final String? diagnosticCode;
 
   const GradleStatus({
     required this.finished,
@@ -1148,6 +1149,7 @@ class GradleStatus {
     required this.tasks,
     required this.culprit,
     required this.advice,
+    this.diagnosticCode,
   });
 
   @override
@@ -1158,7 +1160,8 @@ class GradleStatus {
       output.hashCode ^
       tasks.hashCode ^
       culprit.hashCode ^
-      advice.hashCode;
+      advice.hashCode ^
+      diagnosticCode.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1171,7 +1174,8 @@ class GradleStatus {
           output == other.output &&
           tasks == other.tasks &&
           culprit == other.culprit &&
-          advice == other.advice;
+          advice == other.advice &&
+          diagnosticCode == other.diagnosticCode;
 }
 
 class Instance {
@@ -2250,17 +2254,23 @@ class SessionReport {
   final int culprit;
   final List<DependencyIssue> issues;
   final String advice;
+  final String? diagnosticCode;
 
   const SessionReport({
     required this.text,
     required this.culprit,
     required this.issues,
     required this.advice,
+    this.diagnosticCode,
   });
 
   @override
   int get hashCode =>
-      text.hashCode ^ culprit.hashCode ^ issues.hashCode ^ advice.hashCode;
+      text.hashCode ^
+      culprit.hashCode ^
+      issues.hashCode ^
+      advice.hashCode ^
+      diagnosticCode.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2270,7 +2280,8 @@ class SessionReport {
           text == other.text &&
           culprit == other.culprit &&
           issues == other.issues &&
-          advice == other.advice;
+          advice == other.advice &&
+          diagnosticCode == other.diagnosticCode;
 }
 
 enum Stage { metadata, java, libraries, assets, authorizing, starting, running }

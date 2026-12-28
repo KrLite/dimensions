@@ -282,6 +282,10 @@ mod tests {
 
     #[test]
     fn only_one_concurrent_writer_wins_then_releases() {
+        #[cfg(unix)]
+        if !super::super::in_lock_test_child() {
+            return;
+        }
         let game = tempfile::tempdir().unwrap();
         let world = save(game.path(), "Race");
         let barrier = std::sync::Barrier::new(8);

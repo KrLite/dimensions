@@ -115,6 +115,7 @@ pub struct GradleStatus {
     pub tasks: Vec<String>,
     pub culprit: i32,
     pub advice: String,
+    pub diagnostic_code: Option<String>,
 }
 
 pub fn gradle_status(id: String) -> Result<GradleStatus, String> {
@@ -127,6 +128,7 @@ pub fn gradle_status(id: String) -> Result<GradleStatus, String> {
         tasks: job.tasks,
         culprit: job.culprit,
         advice: job.advice,
+        diagnostic_code: job.diagnostic_code.map(str::to_owned),
     })
 }
 
@@ -317,15 +319,18 @@ pub fn import_launcher(
 }
 
 pub fn batch_archive(preview: bool, ids: Vec<String>, archived: bool) -> Result<(), String> {
-    let root = data(preview)?;
-    let _stable = storage(&root, false)?;
+    archive_instances(&data(preview)?, &ids, archived)
+}
+
+fn archive_instances(root: &Path, ids: &[String], archived: bool) -> Result<(), String> {
+    let _stable = storage(root, false)?;
     let mut locks = Vec::new();
     if archived {
-        for id in &ids {
-            locks.push(runtime::instance_lock(&root, id)?);
+        for id in ids.iter().collect::<std::collections::BTreeSet<_>>() {
+            locks.push(runtime::instance_lock(root, id)?);
         }
     }
-    library::batch_archive(&root.join("instances"), &ids, archived)
+    library::batch_archive(&root.join("instances"), ids, archived)
 }
 
 pub fn copy_instance(preview: bool, id: String, name: String) -> Result<Instance, String> {
@@ -1434,19 +1439,25 @@ pub struct SessionReport {
     pub culprit: i32,
     pub issues: Vec<DependencyIssue>,
     pub advice: String,
+    pub diagnostic_code: Option<String>,
 }
 
 pub fn session_log(preview: bool, id: String) -> Result<SessionReport, String> {
     let _stable = storage(&data(preview)?, false)?;
     let folder = game(preview, &id)?;
-    let (text, line, advice) = if folder
+    let runtime::LogReport {
+        text,
+        line,
+        advice,
+        diagnostic_code,
+    } = if folder
         .join("launcher.log")
         .try_exists()
         .map_err(|e| e.to_string())?
     {
         runtime::log_report(&folder)?
     } else {
-        (String::new(), None, None)
+        runtime::LogReport::default()
     };
     use dimensions_core::requirements;
     let parsed = requirements::parse(&text);
@@ -1456,6 +1467,7 @@ pub fn session_log(preview: bool, id: String) -> Result<SessionReport, String> {
         .filter(|r| !requirements::can_install(r))
         .map(|r| r.id.clone())
         .collect();
+    let mut repair_keys = modrinth::RepairKeys::new(&text);
     let issues = parsed
         .into_iter()
         .map(|r| {
@@ -1465,7 +1477,7 @@ pub fn session_log(preview: bool, id: String) -> Result<SessionReport, String> {
                 .and_then(|versions| versions.get(&r.id))
                 .cloned();
             let repair = (current.is_ok() && enabled == r.installed && !blocked.contains(&r.id))
-                .then(|| modrinth::repair_key(&text, &r.id));
+                .then(|| repair_keys.key(&r.id));
             DependencyIssue {
                 enabled,
                 line: r.line as u32,
@@ -1482,6 +1494,7 @@ pub fn session_log(preview: bool, id: String) -> Result<SessionReport, String> {
         issues,
         culprit: line.map_or(-1, |line| line as i32),
         advice: advice.unwrap_or_default().to_owned(),
+        diagnostic_code: diagnostic_code.map(str::to_owned),
         text,
     })
 }
@@ -2306,6 +2319,17 @@ mod tests {
         assert!(!root.join("world-index.json").exists());
         assert!(!root.join("server-book.json").exists());
         assert!(!root.join("storage.lock").exists());
+    }
+
+    #[test]
+    fn batch_archive_locks_duplicate_ids_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let dir = root.join("instances");
+        let row =
+            library::create(&dir, "Main".into(), "26.3".into(), library::Loader::Vanilla).unwrap();
+        archive_instances(root, &[row.id.clone(), row.id], true).unwrap();
+        assert!(library::list(&dir).unwrap()[0].archived);
     }
 
     #[test]

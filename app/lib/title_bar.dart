@@ -30,12 +30,6 @@ const _activity = Glyph([
     GlyphVertex(22, 12),
   ], role: GlyphRole.line),
 ]);
-const _download = Glyph([
-  GlyphPath(
-    'M12 3 V15 M7 10 L12 15 L17 10 M4 15 V18 Q4 21 7 21 H17 Q20 21 20 18 V15',
-    role: GlyphRole.line,
-  ),
-]);
 const _settings = Glyph([
   GlyphPath('M3 7 H6 M12 7 H21 M3 17 H12 M18 17 H21', role: GlyphRole.line),
   GlyphCircle(9, 7, 3, role: GlyphRole.line),
@@ -443,7 +437,7 @@ class _TitleBar extends StatelessWidget {
                             tooltip: tool.label,
                             icon: GlyphIcon(switch (tool) {
                               _Tool.accounts => _person,
-                              _Tool.downloads => _download,
+                              _Tool.downloads => downloadGlyph,
                               _Tool.settings => _settings,
                             }),
                             onPressed: () => showTool(tool),

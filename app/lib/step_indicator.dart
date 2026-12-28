@@ -3,7 +3,6 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
 
-import 'selection.dart';
 import 'strings.dart';
 
 class StepIndicator extends StatelessWidget {
@@ -135,7 +134,7 @@ class _Step extends StatelessWidget {
       duration: duration,
       curve: Curves.easeInOutCubic,
       decoration: BoxDecoration(
-        color: colors.choiceFill(reached, solid: true),
+        color: reached ? colors.primary : colors.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(reached ? 18 : 9),
       ),
       alignment: Alignment.center,
@@ -159,9 +158,7 @@ class _Step extends StatelessWidget {
                 key: const ValueKey(false),
                 maxLines: 1,
                 style: style.copyWith(
-                  color: reached
-                      ? colors.onPrimary
-                      : colors.onSecondaryContainer,
+                  color: reached ? colors.onPrimary : colors.onSurfaceVariant,
                 ),
               ),
       ),

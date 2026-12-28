@@ -5,10 +5,15 @@ import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart'
     show AnyhowException;
+import 'package:prism_ui/icons/icons.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import 'filtered_list.dart';
 import 'identity.dart';
-import 'selection.dart';
+import 'pack_controls.dart';
+import 'pack_filter_menu.dart';
+import 'pack_results.dart';
 import 'src/rust/api.dart';
 import 'strings.dart';
 
@@ -73,7 +78,17 @@ class PackBrowser extends StatefulWidget {
 class _PackBrowserState extends State<PackBrowser> {
   String get provider => widget.curseforge ? 'CurseForge' : 'Modrinth';
   final query = TextEditingController();
-  final projects = <PackProject>[];
+  final scroll = ScrollController();
+  final details = <String, PackDetails>{};
+  int offset = 0;
+  bool stale = false;
+  List<PackProject> projects = const [];
+  PackSort sort = PackSort.relevance;
+  PackFilterSelection tags = PackFilterSelection();
+  PackFilterOptions? categories;
+  PackRelease? selectedRelease;
+  VoidCallback? retry;
+  bool downloading = false;
   bool more = false;
   PackProject? project;
   PackProject? preview;
@@ -91,6 +106,12 @@ class _PackBrowserState extends State<PackBrowser> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.custom != null && widget.custom == null) {
       query.clear();
+      categories = null;
+      tags = PackFilterSelection();
+      details.clear();
+      sort = widget.curseforge ? PackSort.featured : PackSort.relevance;
+      projects = const [];
+      preview = null;
       search();
     }
   }
@@ -99,6 +120,7 @@ class _PackBrowserState extends State<PackBrowser> {
   void dispose() {
     debounce?.cancel();
     query.dispose();
+    scroll.dispose();
     super.dispose();
   }
 
@@ -106,11 +128,13 @@ class _PackBrowserState extends State<PackBrowser> {
     String label,
     Future<T> Function() task,
     ValueChanged<T> apply,
+    VoidCallback onRetry,
   ) async {
     final current = ++request;
     setState(() {
       activity = label;
       error = null;
+      retry = null;
     });
     final T result;
     try {
@@ -120,13 +144,16 @@ class _PackBrowserState extends State<PackBrowser> {
       if (!mounted || current != request) return;
       setState(() {
         activity = null;
-        error = e is AnyhowException ? e.message : e.toString();
+        downloading = false;
+        error = _packError(provider, e);
+        retry = onRetry;
       });
       return;
     }
     if (!mounted || current != request) return;
     setState(() {
       activity = null;
+      downloading = false;
       apply(result);
     });
   }
@@ -135,57 +162,92 @@ class _PackBrowserState extends State<PackBrowser> {
     debounce?.cancel();
     setState(() {
       request++;
-      projects.clear();
-      preview = null;
-      more = false;
       activity = error = null;
       debounce = Timer(const Duration(milliseconds: 300), search);
     });
   }
 
-  void search() {
-    debounce?.cancel();
-    if (activity != null || project != null) return;
-    projects.clear();
-    preview = null;
-    loadPage();
+  Future<PackFilterOptions> filters() async {
+    if (categories case final data?) return data;
+    final source = widget.curseforge;
+    final list = await modpackFilters(
+      preview: widget.preview,
+      curseforge: source,
+    );
+    if (mounted && widget.curseforge == source) categories = list;
+    return list;
   }
 
-  void loadPage() {
-    if (activity != null) return;
+  Future<PackDetails> describe(String id) async {
+    if (details[id] case final data?) return data;
+    final source = widget.curseforge;
+    final result = await modpackDetails(
+      preview: widget.preview,
+      curseforge: source,
+      project: id,
+    );
+    if (mounted && source == widget.curseforge) {
+      if (details.length >= 12) details.remove(details.keys.first);
+      details[id] = result;
+    }
+    return result;
+  }
+
+  void search() {
+    debounce?.cancel();
+    if (project != null || widget.custom != null) return;
+    loadPage(reset: true);
+  }
+
+  void loadPage({bool reset = false}) {
+    if (!reset && activity != null) return;
+    if (reset) stale = true;
+    final start = reset ? 0 : offset;
+    final cf = widget.curseforge;
+    final text = query.text.trim();
+    final order = sort.key;
+    final picked = tags;
     load(
       tr('Searching $provider', '正在搜索 $provider'),
       () async {
-        final text = query.text.trim();
-        if (!widget.curseforge) {
-          return searchPacks(
-            query: text,
-            offset: projects.length,
-            preview: widget.preview,
-          );
-        }
-        if (!await curseforgeConfigured()) {
+        if (cf && !await curseforgeConfigured()) {
           throw tr(
-            'CurseForge search is unavailable. Import a local ZIP from the library.',
-            '暂时无法在线浏览 CurseForge。可从资源库导入本地 ZIP 整合包。',
+            'CurseForge is not configured. You can import a local ZIP.',
+            '尚未配置 CurseForge，可导入本地 ZIP 整合包。',
           );
         }
-        return searchCurseforge(
-          kind: 'modpack',
+        return searchModpacks(
           query: text,
-          offset: projects.length,
+          offset: start,
           preview: widget.preview,
+          curseforge: cf,
+          sort: order,
+          tags: picked.categories.toList(),
+          loaders: picked.loaders.toList(),
+          versions: picked.versions.toList(),
+          releaseTypes: picked.releaseTypes.toList(),
+          openSource: picked.openSource,
         );
       },
       (page) {
-        projects.addAll(page);
-        preview ??= projects.firstOrNull;
+        final unique = {
+          if (!reset)
+            for (final item in projects) item.id: item,
+          for (final item in page) item.id: item,
+        };
+        projects = unique.values.toList(growable: false);
+        preview = unique[preview?.id] ?? projects.firstOrNull;
+        offset = start + page.length;
+        stale = false;
         more = page.length == 30;
       },
+      () => loadPage(reset: reset),
     );
   }
 
   void versions(PackProject item) {
+    selectedRelease = null;
+    releases = const [];
     project = item;
     load(
       tr('Loading versions', '正在加载版本'),
@@ -196,7 +258,29 @@ class _PackBrowserState extends State<PackBrowser> {
               preview: widget.preview,
             )
           : packReleases(project: item.id, preview: widget.preview),
-      (items) => releases = items,
+      (items) {
+        final selectedLoaders =
+            categories?.loaders
+                .where((e) => tags.loaders.contains(e.id))
+                .map((e) => e.name.toLowerCase())
+                .toSet() ??
+            const <String>{};
+        releases = items
+            .where(
+              (r) =>
+                  (tags.releaseTypes.isEmpty ||
+                      tags.releaseTypes.contains(r.releaseType)) &&
+                  (tags.versions.isEmpty ||
+                      r.games.any(tags.versions.contains)) &&
+                  (selectedLoaders.isEmpty ||
+                      r.loaders.any(
+                        (loader) =>
+                            selectedLoaders.contains(loader.toLowerCase()),
+                      )),
+            )
+            .toList(growable: false);
+      },
+      () => versions(item),
     );
   }
 
@@ -208,14 +292,18 @@ class _PackBrowserState extends State<PackBrowser> {
       if (index < 2) {
         project = null;
         releases = const [];
+        selectedRelease = null;
       }
       activity = error = null;
+      retry = null;
+      downloading = false;
     });
     if (index == 0) widget.onBack();
   }
 
-  void review(PackRelease release) {
+  void download(PackRelease release) {
     if (activity != null) return;
+    downloading = true;
     load(
       tr('Downloading modpack', '正在下载整合包'),
       () => widget.curseforge
@@ -231,7 +319,29 @@ class _PackBrowserState extends State<PackBrowser> {
               version: release.id,
             ),
       (file) => path = file,
+      () => download(release),
     );
+  }
+
+  Future<void> openLink(String value) async {
+    final ticket = request;
+    final uri = Uri.tryParse(value);
+    try {
+      if (uri != null &&
+          uri.scheme == 'https' &&
+          uri.host.isNotEmpty &&
+          uri.userInfo.isEmpty &&
+          await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+        return;
+      }
+    } on PlatformException {
+      // The desktop has no handler for HTTPS links.
+    }
+    if (!mounted || ticket != request) return;
+    setState(() {
+      error = tr('Could not open the browser.', '无法打开浏览器。');
+      retry = () => openLink(value);
+    });
   }
 
   @override
@@ -260,75 +370,97 @@ class _PackBrowserState extends State<PackBrowser> {
               onInstalling: (value) => setState(() => installing = value),
               onBack: () => revisit(2),
             )
-          : Column(
-              spacing: 12,
-              children: [
-                if (item != null)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      item.title,
-                      style: AppTextStyle.headline.of(context),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                if (error case final message?)
-                  Row(
-                    children: [
-                      Expanded(
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxHeight: 80),
-                          child: SingleChildScrollView(
-                            child: _problem(context, message),
-                          ),
-                        ),
+          : _PackFeedback(
+              error: error,
+              retry: retry,
+              close: () => setState(() => error = null),
+              child: Column(
+                spacing: 12,
+                children: [
+                  if (item != null)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        item.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTextStyle.headline.of(context),
                       ),
-                      if (releases.isEmpty)
-                        TextButton(
-                          onPressed: item == null
-                              ? loadPage
-                              : () => versions(item),
-                          child: Text(tr('Retry', '重试')),
-                        ),
-                    ],
-                  ),
-                Expanded(child: item == null ? results() : versionList()),
-                CreationActions(
-                  back: () => revisit(item == null ? 0 : 1),
-                  search: item == null
-                      ? SearchField(
-                          controller: query,
-                          autofocus: true,
-                          autocorrect: false,
-                          hintText: tr(
-                            'Search $provider modpacks',
-                            '搜索 $provider 整合包',
+                    ),
+                  Expanded(child: item == null ? results() : versionList()),
+                  CreationActions(
+                    back: () => revisit(item == null ? 0 : 1),
+                    search: item == null
+                        ? PackControls(
+                            curseforge: widget.curseforge,
+                            sort: sort,
+                            tags: tags,
+                            categories: filters,
+                            onSort: (choice) {
+                              sort = choice;
+                              search();
+                            },
+                            onTags: (picked) {
+                              final changed = !tags.sameQuery(picked);
+                              tags = picked;
+                              if (changed) search();
+                            },
+                            search: SearchField(
+                              controller: query,
+                              autofocus: true,
+                              autocorrect: false,
+                              hintText: tr(
+                                'Search $provider modpacks',
+                                '搜索 $provider 整合包',
+                              ),
+                              height: 40,
+                              fill: context.colorScheme.surfaceContainerHigh,
+                              onChanged: changeQuery,
+                              onSubmitted: search,
+                            ),
+                          )
+                        : null,
+                    next: item == null
+                        ? FilledButton(
+                            key: ValueKey(('choose', canChoose)),
+                            onPressed: canChoose
+                                ? () => versions(preview!)
+                                : null,
+                            child: Text(tr('Choose Version', '选择版本')),
+                          )
+                        : FilledButton(
+                            key: ValueKey(('download', canDownload)),
+                            onPressed: canDownload
+                                ? () => download(selectedRelease!)
+                                : null,
+                            child: Text(
+                              downloading
+                                  ? tr('Downloading…', '正在下载…')
+                                  : tr('Download', '下载'),
+                            ),
                           ),
-                          height: 40,
-                          fill: context.colorScheme.surfaceContainerHigh,
-                          onChanged: changeQuery,
-                          onSubmitted: search,
-                        )
-                      : null,
-                  next: item == null && preview != null
-                      ? FilledButton(
-                          key: ValueKey(activity == null),
-                          onPressed: activity == null
-                              ? () => versions(preview!)
-                              : null,
-                          child: Text(tr('Choose Version', '选择版本')),
-                        )
-                      : null,
-                ),
-              ],
+                  ),
+                ],
+              ),
             ),
     );
   }
 
+  bool get canChoose =>
+      !stale &&
+      preview != null &&
+      activity == null &&
+      debounce?.isActive != true;
+  bool get canDownload => selectedRelease != null && activity == null;
+
   Widget status(String empty) {
     if (error != null || debounce?.isActive == true) {
       return const SizedBox.shrink();
+    }
+    if (retry != null) {
+      return Center(
+        child: TextButton(onPressed: retry, child: Text(tr('Retry', '重试'))),
+      );
     }
     return Center(
       child: Column(
@@ -345,157 +477,216 @@ class _PackBrowserState extends State<PackBrowser> {
     );
   }
 
-  Widget projectIcon(PackProject item, double size) {
-    final url = item.iconUrl;
-    Widget fallback() => Image.asset(
-      widget.curseforge
-          ? 'assets/icons/curseforge.png'
-          : 'assets/icons/book.png',
-      width: size,
-      height: size,
-      fit: BoxFit.contain,
-      color: widget.curseforge ? const Color(0xfff16436) : null,
-    );
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(size * .2),
-      child: url == null
-          ? fallback()
-          : Image.network(
-              url,
-              width: size,
-              height: size,
-              cacheWidth: 192,
-              fit: BoxFit.contain,
-              excludeFromSemantics: true,
-              errorBuilder: (_, _, _) => fallback(),
-            ),
-    );
-  }
-
   Widget results() {
     final selected = preview;
-    if (selected == null) return status(tr('No matching modpacks', '没有匹配的整合包'));
-    final list = ListView.separated(
-      key: PageStorageKey(query.text.trim()),
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
-      itemCount: projects.length + (more && error == null ? 1 : 0),
-      itemBuilder: (context, index) {
-        if (index == projects.length) {
-          return activity == null
+    if (selected == null || stale && activity == null) {
+      return status(tr('No matching modpacks', '没有匹配的整合包'));
+    }
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        PackResults(
+          key: PageStorageKey(provider),
+          projects: projects,
+          selected: selected,
+          scroll: scroll,
+          details: describe,
+          curseforge: widget.curseforge,
+          choose: (item) => setState(() => preview = item),
+          open: openLink,
+          footer: more
               ? TextButton(
-                  onPressed: loadPage,
+                  key: ValueKey(activity == null),
+                  onPressed: activity == null ? loadPage : null,
                   child: Text(tr('Load more', '加载更多')),
                 )
-              : Center(
-                  child: ActivityIndicator(size: 20, semanticLabel: activity),
-                );
-        }
-        final item = projects[index];
-        return ChoiceSurface(
-          shape: AppShape.all(12),
-          selected: selected == item,
-          fill: context.colorScheme.choiceFill(selected == item),
-          onPressed: () => setState(() => preview = item),
-          child: ListRow(
-            leading: projectIcon(item, 40),
-            title: Text(
-              item.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-            subtitle: Text(
-              item.author,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
+              : null,
+        ),
+        if (activity != null)
+          const Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: LinearProgressIndicator(),
           ),
-        );
-      },
-    );
-    final detail = ListView(
-      key: ValueKey(selected.id),
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      children: [
-        Row(
-          spacing: 14,
-          children: [
-            projectIcon(selected, 64),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                spacing: 4,
-                children: [
-                  Text(
-                    selected.title,
-                    style: AppTextStyle.title2.of(context, emphasized: true),
-                  ),
-                  Text(selected.author, style: context.listSubtitleStyle),
-                ],
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        Text(selected.description),
-        const SizedBox(height: 12),
-        Text(
-          tr('${selected.downloads} downloads', '下载 ${selected.downloads} 次'),
-          style: context.listSubtitleStyle,
-        ),
       ],
-    );
-    return LayoutBuilder(
-      builder: (context, size) => size.maxWidth < 480
-          ? Column(
-              spacing: 12,
-              children: [
-                Expanded(child: list),
-                Expanded(child: detail),
-              ],
-            )
-          : Row(
-              spacing: 20,
-              children: [
-                Expanded(flex: 4, child: list),
-                Expanded(flex: 5, child: detail),
-              ],
-            ),
     );
   }
 
   Widget versionList() {
-    if (releases.isEmpty || activity != null) {
-      return status(tr('No versions available', '暂无可用版本'));
-    }
-    return ListView.separated(
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
-      key: PageStorageKey(('versions', project!.id)),
-      itemCount: releases.length,
-      itemBuilder: (context, index) {
-        final release = releases[index];
-        final title = release.name.isEmpty
-            ? release.number
-            : release.name.endsWith(release.number)
-            ? release.name
-            : '${release.name} (${release.number})';
-        return ListRow(
-          title: Text(title),
-          subtitle: Text(
-            [
-              if (release.games.isNotEmpty)
-                'Minecraft ${release.games.join(', ')}',
-              ...release.loaders,
-            ].join(tr(', ', '、')),
-          ),
-          trailing: TextButton(
-            onPressed: () => review(release),
-            child: Text(tr('Review', '查看详情')),
-          ),
-        );
-      },
+    final releases = this.releases;
+    final selectedId = selectedRelease?.id;
+    if (releases.isEmpty) return status(tr('No versions available', '暂无可用版本'));
+    return FadedScroll(
+      child: ListView.separated(
+        key: PageStorageKey(('versions', project!.id)),
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        itemCount: releases.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 6),
+        itemBuilder: (context, index) {
+          final release = releases[index];
+          final selected = selectedId == release.id;
+          final name = release.name.isEmpty ? release.number : release.name;
+          final info = [
+            if (!name.contains(release.number)) release.number,
+            if (release.games.isNotEmpty)
+              'Minecraft ${release.games.join(', ')}',
+            ...release.loaders,
+          ].join('  ');
+          final colors = context.colorScheme;
+          return SelectionSurface(
+            selected: selected,
+            height: 64,
+            corner: 12,
+            onPressed: () => setState(() {
+              if (!downloading) {
+                selectedRelease = release;
+                error = null;
+              }
+            }),
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            child: SizedBox(
+              height: 64,
+              child: Row(
+                spacing: 10,
+                children: [
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 3,
+                      children: [
+                        Tooltip(
+                          message: name,
+                          child: Text(
+                            name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: context.listTitleStyle.copyWith(
+                              color: selected
+                                  ? colors.onPrimaryContainer
+                                  : colors.onSurface,
+                            ),
+                          ),
+                        ),
+                        if (info.isNotEmpty)
+                          Tooltip(
+                            message: info,
+                            child: Text(
+                              info,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: context.listSubtitleStyle,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  AnimatedOpacity(
+                    opacity: selected ? 1 : 0,
+                    duration: context.motionDuration(
+                      const Duration(milliseconds: 170),
+                    ),
+                    child: GlyphIcon(
+                      Glyphs.check,
+                      size: 22,
+                      color: colors.onPrimaryContainer,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
+}
+
+String _packError(String provider, Object e) {
+  final message = e is AnyhowException ? e.message : e.toString();
+  if (message.contains('Modpack file read timed out')) {
+    return tr('The modpack download stalled.', '$provider 整合包下载中断，读取文件超时。');
+  }
+  if (message.contains('response read failed') && message.contains('timeout') ||
+      message.contains('response timed out')) {
+    return tr('$provider did not respond in time.', '$provider 响应超时。');
+  }
+  if (message.contains('connection timed out')) {
+    return tr('Connection to $provider timed out.', '连接 $provider 超时。');
+  }
+  if (message.contains('Could not reach')) {
+    return tr(
+      'Could not reach $provider. Check your network or proxy.',
+      '无法连接 $provider，请检查网络或下载代理。',
+    );
+  }
+  return message;
+}
+
+class _PackFeedback extends StatelessWidget {
+  const _PackFeedback({
+    required this.error,
+    required this.close,
+    required this.child,
+    this.retry,
+  });
+  final String? error;
+  final VoidCallback close;
+  final VoidCallback? retry;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => Stack(
+    children: [
+      child,
+      Positioned(
+        bottom: 56,
+        left: 0,
+        right: 0,
+        child: AnimatedSwitcher(
+          duration: context.motionDuration(const Duration(milliseconds: 160)),
+          child: error == null
+              ? const SizedBox.shrink()
+              : Card(
+                  inert: true,
+                  isError: true,
+                  child: ListRow(
+                    title: Semantics(
+                      liveRegion: true,
+                      child: Tooltip(
+                        message: error!,
+                        child: Text(
+                          error!,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (retry != null)
+                          TextButton(
+                            onPressed: retry,
+                            child: Text(tr('Retry', '重试')),
+                          ),
+                        IconButton(
+                          icon: GlyphIcon(
+                            Glyphs.close,
+                            color: context.colorScheme.onErrorContainer,
+                            size: 17,
+                          ),
+                          tooltip: tr('Dismiss', '关闭提示'),
+                          onPressed: close,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+        ),
+      ),
+    ],
+  );
 }
 
 Widget _problem(BuildContext context, String message) => Semantics(

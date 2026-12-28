@@ -80,7 +80,7 @@ void main() {
       lessThan(tester.getCenter(rail).dx),
     );
     expect(find.byType(IconButton), findsOneWidget);
-    await tester.tap(find.text('1'));
+    await tester.tapAt(tester.getCenter(find.text('1')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 140));
     expect(tester.getCenter(close).dx, origin.dx);
@@ -108,6 +108,7 @@ void main() {
               wide: wide,
               onBack: (_) => update(() => wide = false),
               child: SizedBox(
+                key: ValueKey(wide ? 'wide' : 'narrow'),
                 height: wide ? 350 : 130,
                 child: Center(
                   child: TextButton(
@@ -137,6 +138,14 @@ void main() {
           final next = tester.getSize(rail).width;
           if (i == 0) {
             expect(title, findsOneWidget);
+            expect(
+              tester.getSize(find.byKey(const ValueKey('wide'))).width,
+              840,
+            );
+            expect(
+              tester.getSize(find.byKey(const ValueKey('narrow'))).width,
+              500,
+            );
             expect(find.text('Modrinth'), findsOneWidget);
           }
           expect(
@@ -167,7 +176,7 @@ void main() {
       (tester) async {
         await open(tester, instant: true, extra: extra);
         final end = extra ? 4 : 3;
-        await tester.tap(find.text('${end + 1}'));
+        await tester.tapAt(tester.getCenter(find.text('${end + 1}')));
         await tester.pump();
         expect(find.text('Page 0'), findsOneWidget);
         for (int i = 0; i < end; i++) {
@@ -179,7 +188,7 @@ void main() {
           tester.getCenter(find.text('Details')).dx,
           greaterThan(tester.getCenter(find.byType(StepIndicator)).dx),
         );
-        await tester.tap(find.text('2'));
+        await tester.tapAt(tester.getCenter(find.text('2')));
         await tester.pump();
         expect(find.text('Page 1'), findsOneWidget);
         expect(find.text('Details'), findsNothing);

@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -106,12 +107,14 @@ class CreationSheet extends StatefulWidget {
 
 class _CreationSheetState extends State<CreationSheet> {
   double direction = 1;
+  late bool previousWide = widget.wide;
 
   @override
   void didUpdateWidget(CreationSheet oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.step != widget.step) {
       direction = widget.step > oldWidget.step ? 1 : -1;
+      previousWide = oldWidget.wide;
     }
   }
 
@@ -143,67 +146,89 @@ class _CreationSheetState extends State<CreationSheet> {
                   children: [
                     Padding(
                       padding: const EdgeInsets.fromLTRB(20, 72, 20, 20),
-                      child: ClipRect(
-                        child: MotionSize(
-                          duration: duration,
-                          curve: Curves.easeInOutCubic,
-                          child: SizedBox(
-                            width: widget.wide ? 840 : 500,
-                            child: AnimatedSwitcher(
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          double width(bool wide) =>
+                              constraints.constrainWidth(wide ? 840 : 500);
+                          // Both pages share the same moving edge, even when
+                          // the previous page is wider than its destination.
+                          final distance =
+                              (width(previousWide) + width(widget.wide)) / 2;
+                          return ClipRect(
+                            child: MotionSize(
                               duration: duration,
-                              switchInCurve: Curves.easeInOutCubic,
-                              switchOutCurve: Curves.easeInOutCubic,
-                              layoutBuilder: (current, previous) => Stack(
-                                clipBehavior: Clip.none,
-                                children: [
-                                  for (final old in previous)
-                                    Positioned.fill(
-                                      child: ExcludeFocus(
-                                        child: IgnorePointer(
-                                          child: ExcludeSemantics(
-                                            child: OverflowBox(
-                                              alignment: Alignment.topCenter,
-                                              minHeight: 0,
-                                              maxHeight: 468,
-                                              child: old,
+                              curve: Curves.easeInOutCubic,
+                              child: AnimatedSwitcher(
+                                duration: duration,
+                                switchInCurve: Curves.easeInOutCubic,
+                                switchOutCurve: Curves.easeInOutCubic,
+                                layoutBuilder: (current, previous) => Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    for (final page in [...previous, ?current])
+                                      Positioned(
+                                        key: page.key,
+                                        left: page == current ? null : 0,
+                                        right: page == current ? null : 0,
+                                        top: page == current ? null : 0,
+                                        bottom: page == current ? null : 0,
+                                        child: ExcludeFocus(
+                                          excluding: page != current,
+                                          child: IgnorePointer(
+                                            ignoring: page != current,
+                                            child: ExcludeSemantics(
+                                              excluding: page != current,
+                                              child: OverflowBox(
+                                                fit:
+                                                    OverflowBoxFit.deferToChild,
+                                                alignment: Alignment.topCenter,
+                                                minWidth: 0,
+                                                maxWidth: constraints.maxWidth,
+                                                minHeight: 0,
+                                                maxHeight:
+                                                    constraints.maxHeight,
+                                                child: page,
+                                              ),
                                             ),
                                           ),
                                         ),
                                       ),
-                                    ),
-                                  ?current,
-                                ],
-                              ),
-                              transitionBuilder: (child, animation) => fade
-                                  ? FadeTransition(
-                                      opacity: animation,
-                                      child: child,
-                                    )
-                                  : AnimatedBuilder(
-                                      animation: animation,
-                                      child: child,
-                                      builder: (context, content) {
-                                        final sign =
-                                            animation.status ==
-                                                AnimationStatus.reverse
-                                            ? -direction
-                                            : direction;
-                                        return FractionalTranslation(
-                                          translation: Offset(
-                                            (1 - animation.value) * sign,
-                                            0,
-                                          ),
-                                          child: content,
-                                        );
-                                      },
-                                    ),
-                              child: KeyedSubtree(
-                                key: ValueKey(widget.step),
-                                child: widget.child,
+                                  ],
+                                ),
+                                transitionBuilder: (child, animation) => fade
+                                    ? FadeTransition(
+                                        opacity: animation,
+                                        child: child,
+                                      )
+                                    : AnimatedBuilder(
+                                        animation: animation,
+                                        child: child,
+                                        builder: (context, content) {
+                                          final sign =
+                                              animation.status ==
+                                                  AnimationStatus.reverse
+                                              ? -direction
+                                              : direction;
+                                          return Transform.translate(
+                                            offset: Offset(
+                                              (1 - animation.value) *
+                                                  sign *
+                                                  distance,
+                                              0,
+                                            ),
+                                            child: content,
+                                          );
+                                        },
+                                      ),
+                                child: SizedBox(
+                                  key: ValueKey(widget.step),
+                                  width: width(widget.wide),
+                                  child: widget.child,
+                                ),
                               ),
                             ),
-                          ),
-                        ),
+                          );
+                        },
                       ),
                     ),
                     Positioned(

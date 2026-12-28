@@ -451,7 +451,7 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
             title: tr('Game downloads', '游戏下载'),
             children: [
               _SettingMenu<bool>(
-                glyph: _download,
+                glyph: downloadGlyph,
                 title: tr('Preferred source', '优先下载源'),
                 choices: const {true: 'BMCLAPI', false: 'Mojang'},
                 selected: widget.mirror,

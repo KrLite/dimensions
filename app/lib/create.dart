@@ -447,32 +447,14 @@ class _VersionList<T extends Object> extends StatefulWidget {
   State<_VersionList<T>> createState() => _VersionListState<T>();
 }
 
-class _VersionListState<T extends Object> extends State<_VersionList<T>>
-    with SingleTickerProviderStateMixin {
-  late final change = AnimationController(vsync: this, value: 1)
-    ..addStatusListener((status) {
-      if (status == AnimationStatus.completed && previous.isNotEmpty) {
-        setState(() => previous = const []);
-      }
-    });
-  List<T> previous = const [];
+class _VersionListState<T extends Object> extends State<_VersionList<T>> {
   static const rowHeight = 50.0;
-  late final exit = change.drive(
-    CurveTween(curve: const Interval(0, .45, curve: Curves.easeOut)),
-  );
-  late final enter = change.drive(
-    CurveTween(curve: const Interval(.45, 1, curve: Curves.easeOut)),
-  );
-  late final slide = Tween(
-    begin: const Offset(0, .18),
-    end: Offset.zero,
-  ).animate(enter);
+  bool animateRows = false;
   final scroll = ScrollController();
   late List<T> matches = filtered(widget.controller.text);
 
   @override
   void dispose() {
-    change.dispose();
     scroll.dispose();
     super.dispose();
   }
@@ -495,19 +477,10 @@ class _VersionListState<T extends Object> extends State<_VersionList<T>>
   void search(String value, {bool animate = false}) {
     final results = filtered(value);
     final visible = matches.contains(widget.selected);
-    final duration = Motion.fadesOnly(context)
-        ? const Duration(milliseconds: 100)
-        : context.motionDuration(const Duration(milliseconds: 200));
-    previous = animate && duration != Duration.zero ? matches : const [];
-    if (scroll.hasClients) scroll.jumpTo(0);
-    change.stop();
-    if (animate && duration != Duration.zero) {
-      change.duration = duration;
-      change.forward(from: 0);
-    } else {
-      change.value = 1;
-    }
-    setState(() => matches = results);
+    setState(() {
+      animateRows = animate;
+      matches = results;
+    });
     final next = matches.contains(widget.selected);
     if (next != visible) widget.onVisibility(next);
   }
@@ -569,80 +542,14 @@ class _VersionListState<T extends Object> extends State<_VersionList<T>>
       spacing: 8,
       children: [
         Expanded(
-          child: ShaderMask(
-            blendMode: BlendMode.dstIn,
-            shaderCallback: (bounds) {
-              final edge = (10 / bounds.height).clamp(0.0, .5);
-              const clear = Color(0x00000000), solid = Color(0xff000000);
-              return LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: const [clear, solid, solid, clear],
-                stops: [0, edge, 1 - edge, 1],
-              ).createShader(bounds);
-            },
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                // A filter can add hundreds of snapshots. Animate just the rows
-                // intersecting the viewport, not a controller per version.
-                final count = (constraints.maxHeight / rowHeight).ceil();
-                final fade = Motion.fadesOnly(context);
-                bool unchanged(int i) =>
-                    i < matches.length &&
-                    i < previous.length &&
-                    matches[i] == previous[i];
-                return Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    if (matches.isEmpty)
-                      FadeTransition(
-                        opacity: enter,
-                        child: Center(child: Text(tr('No matches', '没有匹配的版本'))),
-                      )
-                    else
-                      ListView.builder(
-                        controller: scroll,
-                        itemExtent: rowHeight,
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        itemCount: matches.length,
-                        itemBuilder: (context, index) {
-                          final item = matches[index];
-                          final row = _row(item, colors);
-                          if (index >= count ||
-                              change.isCompleted ||
-                              unchanged(index)) {
-                            return row;
-                          }
-                          return FadeTransition(
-                            opacity: enter,
-                            child: fade
-                                ? row
-                                : SlideTransition(position: slide, child: row),
-                          );
-                        },
-                      ),
-                    for (final (index, item) in previous.take(count).indexed)
-                      if (!unchanged(index))
-                        Positioned(
-                          top: 8 + rowHeight * index,
-                          left: 0,
-                          right: 0,
-                          height: rowHeight,
-                          child: ExcludeSemantics(
-                            child: ExcludeFocus(
-                              child: IgnorePointer(
-                                child: FadeTransition(
-                                  opacity: ReverseAnimation(exit),
-                                  child: _row(item, colors),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                  ],
-                );
-              },
-            ),
+          child: FilteredList<T>(
+            items: matches,
+            id: widget.label,
+            scroll: scroll,
+            extent: rowHeight,
+            animate: animateRows,
+            row: (item) => _row(item, colors),
+            empty: Center(child: Text(tr('No matches', '没有匹配的版本'))),
           ),
         ),
         if (widget.filters case final filters?)

@@ -229,7 +229,9 @@ pub fn save(
         .unwrap_or_default();
     let id = if let Some(old) = previous {
         if !same {
-            book.hidden.insert(old.address);
+            if !old.sources.is_empty() || native.contains_key(&old.address) {
+                book.hidden.insert(old.address);
+            }
         } else if !old.sources.is_empty() {
             sources = old.sources;
         }
@@ -254,11 +256,14 @@ pub fn save(
 pub fn remove(root: &Path, id: &str) -> Result<(), String> {
     let _guard = lock(root).map_err(|e| e.to_string())?;
     let mut book = Book::read(root).map_err(|e| e.to_string())?;
-    let entry = book.take(id, |key| {
-        let rows = library::list(&root.join("instances"))?;
-        Ok(native::scan(root, &rows)?.remove(key))
-    })?;
-    book.hidden.insert(entry.address);
+    let rows = library::list(&root.join("instances"))?;
+    let mut native = native::scan(root, &rows)?;
+    let entry = book.take(id, |key| Ok(native.remove(key)))?;
+    // Only hide a native row that would otherwise immediately reappear.
+    // Removing an app-only bookmark must not suppress future discoveries.
+    if !entry.sources.is_empty() || native.contains_key(&entry.address) {
+        book.hidden.insert(entry.address);
+    }
     book.write(root).map_err(|e| e.to_string())
 }
 

@@ -138,6 +138,9 @@ fn only_explicit_choices_survive_environment_changes_and_success_is_separate() {
         (private.default_instance, private.last_instance),
         (None, None)
     );
+    configure(root, &world.id, true, None).unwrap();
+    let reset = list(root, &rows).unwrap().remove(0);
+    assert_eq!((reset.default_instance, reset.last_instance), (None, None));
     assert_eq!(fs::read(path.join("level.dat")).unwrap(), b"damaged nbt");
     assert!(!path.join("session.lock").exists());
     assert!(!game(root, &rows[0]).join("runtime.lock").exists());

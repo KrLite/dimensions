@@ -225,6 +225,9 @@ fn update(root: &Path, rows: &[Instance], edit: Option<(&str, Change<'_>)>) -> R
             } => {
                 world.configured = true;
                 world.independent = independent;
+                if !independent && world.last_instance.as_ref() != Some(&world.instance_id) {
+                    world.last_instance = None;
+                }
                 world.default_instance = default_instance;
                 world.default_instance.as_deref()
             }

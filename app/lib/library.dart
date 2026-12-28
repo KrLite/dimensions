@@ -97,7 +97,10 @@ class _Library extends StatefulWidget {
     required this.visible,
     required this.onRepaired,
     required this.current,
-    required this.signedIn,
+    required this.profiles,
+    required this.resources,
+    required this.onAccounts,
+    required this.notify,
     required this.locked,
     required this.onSelect,
     required this.onHome,
@@ -112,11 +115,24 @@ class _Library extends StatefulWidget {
   final bool visible;
   final ValueChanged<String> onRepaired;
   final Instance? current;
-  final bool signedIn, locked;
+  final List<Profile> profiles;
+  Profile? get account => profiles.where((p) => p.selected).firstOrNull;
+  bool get signedIn => account != null;
+  final ResourceLibraryState resources;
+  final VoidCallback onAccounts;
+  final ValueChanged<String> notify;
+  final bool locked;
   final ValueChanged<Instance> onSelect, onHome;
   final ValueChanged<Instance> onDevelop;
   final Future<void> Function([String?]) onChange;
-  final void Function(Instance, {_LaunchMode mode, String? server}) onPlay;
+  final void Function(
+    Instance, {
+    _LaunchMode mode,
+    String? server,
+    WorldTarget? world,
+    String? worldName,
+  })
+  onPlay;
   final ValueChanged<_SourceAction> onAdd;
   final _Guard guard;
   @override
@@ -127,6 +143,51 @@ enum _Tab { settings, mods, logs, worlds, packs }
 
 class _LibraryState extends State<_Library> {
   final search = TextEditingController();
+  final catalogSearch = TextEditingController();
+  final searchFocus = FocusNode();
+  ResourceKind section = ResourceKind.instances;
+  ResourceLibrary? catalog;
+  int catalogRequest = 0;
+  bool loadingCatalog = false;
+  String? catalogError;
+  ResourceListState get listState => widget.resources[section];
+  final scroll = ScrollController(keepScrollOffset: false);
+  bool compactResource = false;
+  bool get instances => section == ResourceKind.instances;
+  void updateCatalog(VoidCallback change) => setState(change);
+
+  void find() {
+    setState(() {
+      compactDetail = compactResource = false;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.visible) return;
+      final controller = instances ? search : catalogSearch;
+      searchFocus.requestFocus();
+      controller.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: controller.text.length,
+      );
+    });
+  }
+
+  void switchSection(ResourceKind next) {
+    if (next == section) return;
+    searchFocus.unfocus();
+    setState(() {
+      section = next;
+      widget.resources.show(next);
+      compactResource = false;
+      compactDetail = false;
+      catalogSearch.text = listState.query;
+    });
+    if (!instances &&
+        !loadingCatalog &&
+        (catalog == null || catalogError != null)) {
+      loadCatalog();
+    }
+  }
+
   Set<String>? selection;
   Map<String, InstanceLayout> layouts = {};
   String? group;
@@ -134,6 +195,7 @@ class _LibraryState extends State<_Library> {
   @override
   void initState() {
     super.initState();
+    if (widget.visible) widget.resources.show(section);
     loadLayouts();
   }
 
@@ -160,13 +222,35 @@ class _LibraryState extends State<_Library> {
   @override
   void dispose() {
     search.dispose();
+    catalogSearch.dispose();
+    scroll.dispose();
+    searchFocus.dispose();
     super.dispose();
   }
 
   @override
   void didUpdateWidget(_Library oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.rows != widget.rows) loadLayouts();
+    if (widget.visible && !oldWidget.visible) {
+      section = widget.resources.section ?? section;
+      if (!instances) catalogSearch.text = listState.query;
+    }
+    if (widget.visible && widget.resources.section == null) {
+      widget.resources.show(section);
+    }
+    if (oldWidget.rows != widget.rows) {
+      loadLayouts();
+      if (instances || !widget.visible) {
+        catalogRequest++;
+        catalog = null;
+        loadingCatalog = false;
+      }
+    }
+    if (widget.visible &&
+        !instances &&
+        (!oldWidget.visible || oldWidget.rows != widget.rows)) {
+      loadCatalog();
+    }
     if (oldWidget.current?.id != widget.current?.id) {
       if (group != null && layouts[widget.current?.id]?.group != group) {
         group = null;
@@ -235,6 +319,8 @@ class _LibraryState extends State<_Library> {
     await widget.onChange(row.id);
     if (!mounted) return;
     setState(() {
+      section = ResourceKind.instances;
+      if (widget.visible) widget.resources.show(section);
       search.clear();
       archived = false;
       compactDetail = true;
@@ -293,11 +379,13 @@ class _LibraryState extends State<_Library> {
     return Column(
       spacing: 10,
       children: [
+        sectionPicker(),
         Row(
           children: [
             Expanded(
               child: SearchField(
                 controller: search,
+                focusNode: searchFocus,
                 hintText: tr('Search', '搜索实例'),
                 onChanged: (_) => setState(retainVisible),
               ),
@@ -313,50 +401,50 @@ class _LibraryState extends State<_Library> {
               ),
           ],
         ),
-        SegmentedControl<bool>(
-          value: archived,
-          segments: [
-            (false, tr('Instances', '实例')),
-            (true, tr('Archived', '已归档')),
-          ],
-          onChanged: (v) => setState(() {
-            archived = v;
-            selection = null;
-            compactDetail = false;
-          }),
-        ),
-        if (groups.isNotEmpty)
-          PopupAnchor(
-            targetBuilder: (open) => TextButton(
-              onPressed: open,
-              child: Row(
-                spacing: 8,
-                children: [
-                  Expanded(
-                    child: Text(
-                      group ?? tr('All groups', '全部分组'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+        PopupAnchor(
+          targetBuilder: (open) => TextButton(
+            onPressed: open,
+            child: Row(
+              spacing: 8,
+              children: [
+                Expanded(
+                  child: Text(
+                    archived
+                        ? tr('Archived', '已归档')
+                        : group ?? tr('All instances', '全部实例'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  const GlyphIcon(Glyphs.chevronDown, size: 14),
-                ],
-              ),
-            ),
-            popupBuilder: (_) => PopupMenu(
-              items: [
-                for (final g in <String?>[null, ...groups])
-                  PopupMenuItem(
-                    label: g ?? tr('All groups', '全部分组'),
-                    checked: g == group,
-                    onPressed: () => setState(() {
-                      group = g;
-                      selection = null;
-                    }),
-                  ),
+                ),
+                const GlyphIcon(Glyphs.chevronDown, size: 14),
               ],
             ),
           ),
+          popupBuilder: (_) => PopupMenu(
+            items: [
+              for (final g in <String?>[null, ...groups])
+                PopupMenuItem(
+                  label: g ?? tr('All instances', '全部实例'),
+                  checked: !archived && group == g,
+                  onPressed: () => setState(() {
+                    archived = false;
+                    group = g;
+                    selection = null;
+                  }),
+                ),
+              PopupMenuItem(
+                label: tr('Archived', '已归档'),
+                checked: archived,
+                onPressed: () => setState(() {
+                  archived = true;
+                  group = null;
+                  selection = null;
+                  compactDetail = false;
+                }),
+              ),
+            ],
+          ),
+        ),
         Expanded(
           child: visible.isEmpty
               ? Center(
@@ -369,6 +457,7 @@ class _LibraryState extends State<_Library> {
                   ),
                 )
               : ListView.builder(
+                  key: const PageStorageKey(ResourceKind.instances),
                   itemCount: visible.length,
                   itemBuilder: (context, i) {
                     final row = visible[i];
@@ -502,6 +591,7 @@ class _LibraryState extends State<_Library> {
 
   void showDetail() {
     setState(() {
+      section = ResourceKind.instances;
       archived = false;
       selection = null;
       compactDetail = true;
@@ -714,6 +804,7 @@ class _LibraryState extends State<_Library> {
   }
 
   Widget layout(BuildContext context, BoxConstraints size) {
+    if (!instances) return resourceLayout(size.maxWidth < 720);
     final row = widget.current;
     if (size.maxWidth < 720) {
       return compactDetail && row != null && !archived && selection == null

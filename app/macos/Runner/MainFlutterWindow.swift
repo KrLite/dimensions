@@ -29,6 +29,10 @@ class MainFlutterWindow: NSWindow {
     titlebarChannel?.invokeMethod("settings", arguments: nil)
   }
 
+  @IBAction func findInLibrary(_ sender: Any?) {
+    titlebarChannel?.invokeMethod("findInLibrary", arguments: nil)
+  }
+
   @IBAction func newInstance(_ sender: Any?) {
     titlebarChannel?.invokeMethod("newInstance", arguments: nil)
   }

@@ -17,8 +17,13 @@ class _Session implements _Destination {
     this.mode, {
     this.development = false,
     this.server,
+    this.world,
+    this.worldName,
   });
   final String? server;
+  final WorldTarget? world;
+  final String? worldName;
+  LibrarySession? origin;
   // Recovered ordinary games don't report whether they launched offline.
   final _LaunchMode? mode;
   final bool development;
@@ -100,6 +105,7 @@ class _SessionTabs {
   final ValueChanged<_Session> start;
   final ValueChanged<String> discard;
   final sessions = <String, _Session>{};
+  final resources = ResourceLibraryState();
   _Page launcher = _Page.home;
   _Session? focused;
   _Destination get page => focused ?? launcher;
@@ -129,9 +135,15 @@ class _SessionTabs {
       case _Page():
         launcher = next;
         focused = null;
+        resources.show(null);
       case _Session():
         if (!isCurrent(next)) return false;
         focused = next;
+        if (next.origin case final origin?) {
+          resources.focusSession(origin);
+        } else {
+          resources.show(null);
+        }
     }
     return true;
   }
@@ -183,7 +195,10 @@ class _SessionTabs {
             remaining: 0,
           );
     sessions[row.id] = session;
-    if (previous != null && focused == previous) focused = session;
+    if (previous != null) {
+      session.origin = previous.origin;
+      if (focused == previous) focused = session;
+    }
   }
 
   void disconnected(_Session session, List<RunningGame> games) {
@@ -225,7 +240,10 @@ class _SessionTabs {
   void progress(_Session session, Progress event) {
     session.progress = event;
     // The runtime holds the preparation lock until the child is running.
-    if (event.stage == Stage.running) _advance();
+    if (event.stage == Stage.running) {
+      if (session.origin case final origin?) resources.markRunning(origin);
+      _advance();
+    }
   }
 
   _Session? open(
@@ -234,6 +252,8 @@ class _SessionTabs {
     bool mirror, {
     _LaunchMode mode = _LaunchMode.online,
     String? server,
+    WorldTarget? world,
+    String? worldName,
     VoidCallback? onMissingAccount,
   }) {
     final existing = sessions[row.id];
@@ -241,7 +261,8 @@ class _SessionTabs {
         (existing.failure == null ||
             (mode != _LaunchMode.verify &&
                 existing.mode == mode &&
-                existing.server == server))) {
+                existing.server == server &&
+                existing.world?.worldId == world?.worldId))) {
       select(existing);
       return null;
     }
@@ -260,9 +281,15 @@ class _SessionTabs {
       mirror,
       mode,
       server: server,
+      world: world,
+      worldName: worldName,
     );
+    if (existing?.origin case final old?) resources.dismissFailure(old);
+    if (launcher == _Page.library && resources.section != null) {
+      session.origin = resources.startSession(row.id);
+    }
     sessions[row.id] = session;
-    focused = session;
+    select(session);
     _advance();
     return session;
   }
@@ -274,7 +301,10 @@ class _SessionTabs {
 
   bool restart(_Session session) {
     if (!canRestart(session)) return false;
-    if (session.failure != null) select(session);
+    if (session.failure != null) {
+      if (session.origin case final old?) session.origin = resources.retry(old);
+      select(session);
+    }
     session.failure = null;
     session.paused = false;
     session.progress = null;
@@ -287,6 +317,16 @@ class _SessionTabs {
   void close(_Session session) {
     if (!isCurrent(session)) return;
     sessions.remove(session.row.id);
+    if (session.origin case final origin?) {
+      if (session.failure == null) {
+        resources.finish(origin);
+      } else {
+        resources.dismissFailure(origin);
+      }
+      if (focused == session && resources.section != null) {
+        launcher = _Page.library;
+      }
+    }
     if (focused == session) {
       focused = session.development ? clients.firstOrNull : null;
     }
@@ -302,6 +342,7 @@ class _SessionTabs {
       close(session);
     } else {
       session.failure = failure;
+      if (session.origin case final origin?) resources.fail(origin, failure);
     }
     _advance();
   }
@@ -454,6 +495,39 @@ bool _testSessionTabs() {
   final menu = tabs.open(row('b'), player, false)!;
   assert(menu.server == null && menu.preparing);
   tabs.finish(menu, null);
+  const world = WorldTarget(
+    instanceId: 'b',
+    worldId: 'world1',
+    folder: 'Save',
+    direct: true,
+    requiresCopy: false,
+  );
+  tabs.resources.show(ResourceKind.worlds);
+  tabs.resources[ResourceKind.worlds].query = 'summit';
+  final firstWorld = tabs.open(row('b'), player, false, world: world)!;
+  tabs.finish(firstWorld, 'crash');
+  assert(tabs.restart(firstWorld));
+  tabs.progress(firstWorld, running(9));
+  tabs.select(_Page.library);
+  tabs.resources.show(ResourceKind.servers);
+  tabs.resources[ResourceKind.worlds].query = 'different';
+  final join = tabs.open(row('c'), player, false, server: 'three.test')!;
+  tabs.progress(join, running(10));
+  tabs.select(firstWorld);
+  tabs.finish(join, null);
+  assert(tabs.focused == firstWorld);
+  tabs.finish(firstWorld, null);
+  assert(
+    tabs.page == _Page.library &&
+        tabs.resources.section == ResourceKind.worlds &&
+        tabs.resources[ResourceKind.worlds].query == 'summit',
+  );
+  tabs.resources.show(ResourceKind.worlds);
+  final attempt = tabs.open(row('b'), player, false, world: world)!;
+  tabs.finish(attempt, 'crash');
+  final plain = tabs.open(row('b'), player, false)!;
+  assert(plain.world == null && !tabs.restart(attempt));
+  tabs.finish(plain, null);
   const accounts = [player, alternate];
   assert(_offlineNameError('pLaYeR', accounts) == null);
   assert(_offlineNameError('oThEr', accounts) != null);

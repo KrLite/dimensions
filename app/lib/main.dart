@@ -19,6 +19,7 @@ import 'instance.dart';
 import 'local_server.dart';
 import 'mods.dart';
 import 'pack.dart' as modpack;
+import 'src/resource_library.dart';
 import 'src/rust/api.dart';
 import 'src/rust/frb_generated.dart';
 import 'strings.dart';
@@ -30,6 +31,8 @@ part 'developer.dart';
 part 'projects.dart';
 part 'compare.dart';
 part 'library.dart';
+part 'resources.dart';
+part 'resource_actions.dart';
 part 'packs.dart';
 part 'worlds.dart';
 part 'sessions.dart';
@@ -147,6 +150,10 @@ class _WorkspaceState extends State<Workspace> {
             showTool(_Tool.settings);
           case 'newInstance':
             if (drawer == null) add();
+          case 'findInLibrary':
+            if (drawer == null && tabs.page == _Page.library) {
+              libraryKey.currentState?.find();
+            }
           default:
             throw MissingPluginException();
         }
@@ -374,8 +381,32 @@ class _WorkspaceState extends State<Workspace> {
     Instance row, {
     _LaunchMode mode = _LaunchMode.online,
     String? server,
+    WorldTarget? world,
+    String? worldName,
   }) {
     final existing = tabs.sessions[row.id];
+    if (existing != null &&
+        existing.failure == null &&
+        (server != null || world != null) &&
+        (existing.server != server ||
+            existing.world?.worldId != world?.worldId)) {
+      setState(
+        () => error = tr(
+          'Close the active session for ${row.name} first.',
+          '请先关闭「${row.name}」的当前会话。',
+        ),
+      );
+      return;
+    }
+    if (existing == null && tabs.preparing) {
+      setState(
+        () => error = tr(
+          'Wait for the current launch to finish preparing.',
+          '请等待当前游戏完成启动准备。',
+        ),
+      );
+      return;
+    }
     if (existing != null && existing.running) {
       go(existing);
       return;
@@ -386,6 +417,8 @@ class _WorkspaceState extends State<Workspace> {
       mirror,
       mode: mode,
       server: server,
+      world: world,
+      worldName: worldName,
       onMissingAccount: () => drawer = _Tool.accounts,
     );
     setState(() => error = note = null);
@@ -403,6 +436,7 @@ class _WorkspaceState extends State<Workspace> {
         offline: session.offline,
         mirror: session.mirror,
         server: session.server,
+        worldId: session.world?.worldId,
       )) {
         if (!mounted || !tabs.isCurrent(session)) return;
         setState(() => tabs.progress(session, event));
@@ -638,6 +672,7 @@ class _WorkspaceState extends State<Workspace> {
                             [
                               ?session.modeLabel,
                               ?session.server,
+                              ?session.worldName,
                               if (session.development)
                                 session.row.server ?? tr('Main menu', '主菜单')
                               else
@@ -890,7 +925,10 @@ class _WorkspaceState extends State<Workspace> {
                           child: _Library(
                             key: libraryKey,
                             rows: rows,
-                            signedIn: user != null,
+                            profiles: profiles,
+                            resources: tabs.resources,
+                            onAccounts: () => showTool(_Tool.accounts),
+                            notify: (message) => setState(() => note = message),
                             current: current,
                             modRevision: modRevision[current?.id] ?? 0,
                             visible: page == _Page.library,
@@ -1004,6 +1042,12 @@ class _WorkspaceState extends State<Workspace> {
               add(),
           const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
               add(),
+          if (page == _Page.library) ...{
+            const SingleActivator(LogicalKeyboardKey.keyF, meta: true): () =>
+                libraryKey.currentState?.find(),
+            const SingleActivator(LogicalKeyboardKey.keyF, control: true): () =>
+                libraryKey.currentState?.find(),
+          },
         } else
           const SingleActivator(LogicalKeyboardKey.escape): () =>
               showTool(null),

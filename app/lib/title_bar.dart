@@ -348,7 +348,7 @@ class _TitleBar extends StatelessWidget {
         : theme;
     final pages = [
       (_Page.home, tr('Home', '主页')),
-      (_Page.library, tr('Library', '实例库')),
+      (_Page.library, tr('Library', '资源库')),
       if (tabs.page == _Page.projects) (_Page.projects, 'Gradle'),
     ];
     return SizedBox(

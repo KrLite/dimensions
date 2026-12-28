@@ -136,6 +136,8 @@ pub fn cancel_gradle(id: String) -> Result<(), String> {
 
 pub struct AppSettings {
     pub app_icon: String,
+    pub dark_app_icon: String,
+    pub use_dark_app_icon: bool,
     pub language: String,
     pub appearance: String,
     pub memory_mb: u32,
@@ -151,6 +153,8 @@ pub fn settings_get(preview: bool) -> Result<AppSettings, String> {
     let value = preferences::load(&root)?;
     Ok(AppSettings {
         app_icon: value.app_icon,
+        dark_app_icon: value.dark_app_icon,
+        use_dark_app_icon: value.use_dark_app_icon,
         language: value.language,
         appearance: value.appearance,
         memory_mb: value.memory_mb,
@@ -177,6 +181,8 @@ pub fn settings_save(preview: bool, value: AppSettings) -> Result<(), String> {
         &root,
         preferences::Preferences {
             app_icon: value.app_icon,
+            dark_app_icon: value.dark_app_icon,
+            use_dark_app_icon: value.use_dark_app_icon,
             language: value.language,
             appearance: value.appearance,
             memory_mb: value.memory_mb,

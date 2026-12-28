@@ -4517,16 +4517,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   AppSettings dco_decode_app_settings(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return AppSettings(
       appIcon: dco_decode_String(arr[0]),
-      language: dco_decode_String(arr[1]),
-      appearance: dco_decode_String(arr[2]),
-      memoryMb: dco_decode_u_32(arr[3]),
-      java21: dco_decode_String(arr[4]),
-      java25: dco_decode_String(arr[5]),
-      games: dco_decode_String(arr[6]),
+      darkAppIcon: dco_decode_String(arr[1]),
+      useDarkAppIcon: dco_decode_bool(arr[2]),
+      language: dco_decode_String(arr[3]),
+      appearance: dco_decode_String(arr[4]),
+      memoryMb: dco_decode_u_32(arr[5]),
+      java21: dco_decode_String(arr[6]),
+      java25: dco_decode_String(arr[7]),
+      games: dco_decode_String(arr[8]),
     );
   }
 
@@ -5416,6 +5418,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   AppSettings sse_decode_app_settings(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_appIcon = sse_decode_String(deserializer);
+    var var_darkAppIcon = sse_decode_String(deserializer);
+    var var_useDarkAppIcon = sse_decode_bool(deserializer);
     var var_language = sse_decode_String(deserializer);
     var var_appearance = sse_decode_String(deserializer);
     var var_memoryMb = sse_decode_u_32(deserializer);
@@ -5424,6 +5428,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_games = sse_decode_String(deserializer);
     return AppSettings(
       appIcon: var_appIcon,
+      darkAppIcon: var_darkAppIcon,
+      useDarkAppIcon: var_useDarkAppIcon,
       language: var_language,
       appearance: var_appearance,
       memoryMb: var_memoryMb,
@@ -6577,6 +6583,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_app_settings(AppSettings self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.appIcon, serializer);
+    sse_encode_String(self.darkAppIcon, serializer);
+    sse_encode_bool(self.useDarkAppIcon, serializer);
     sse_encode_String(self.language, serializer);
     sse_encode_String(self.appearance, serializer);
     sse_encode_u_32(self.memoryMb, serializer);

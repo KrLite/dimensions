@@ -13,6 +13,10 @@ pub struct Preferences {
     pub appearance: String,
     #[serde(default = "default_app_icon")]
     pub app_icon: String,
+    #[serde(default = "default_app_icon")]
+    pub dark_app_icon: String,
+    #[serde(default)]
+    pub use_dark_app_icon: bool,
     pub memory_mb: u32,
     pub java21: String,
     pub java25: String,
@@ -29,6 +33,8 @@ impl Default for Preferences {
             language: "system".into(),
             appearance: "system".into(),
             app_icon: default_app_icon(),
+            dark_app_icon: default_app_icon(),
+            use_dark_app_icon: false,
             memory_mb: 2048,
             java21: String::new(),
             java25: String::new(),
@@ -45,18 +51,20 @@ impl Preferences {
         if !matches!(self.appearance.as_str(), "system" | "light" | "dark") {
             return Err(io::Error::other("Invalid appearance"));
         }
-        if !matches!(
-            self.app_icon.as_str(),
-            "obsidian"
-                | "calcite"
-                | "andesite"
-                | "diorite"
-                | "blackstone"
-                | "bedrock"
-                | "white_wool"
-                | "black_wool"
-        ) {
-            return Err(io::Error::other("Invalid application icon"));
+        for icon in [&self.app_icon, &self.dark_app_icon] {
+            if !matches!(
+                icon.as_str(),
+                "obsidian"
+                    | "calcite"
+                    | "andesite"
+                    | "diorite"
+                    | "blackstone"
+                    | "bedrock"
+                    | "white_wool"
+                    | "black_wool"
+            ) {
+                return Err(io::Error::other("Invalid application icon"));
+            }
         }
         if !(1024..=32768).contains(&self.memory_mb) {
             return Err(io::Error::other("Memory must be 1024–32768 MB"));
@@ -369,6 +377,34 @@ mod tests {
             );
             assert_eq!(load(root).unwrap(), prefs);
         }
+    }
+
+    #[test]
+    fn dark_icon_is_independent_of_the_existing_icon_and_toggle() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("preferences.json"), br#"{"app_icon":"calcite","language":"zh","appearance":"dark","memory_mb":4096,"java21":"","java25":"","games":""}"#).unwrap();
+        let mut prefs = load(root).unwrap();
+        assert_eq!(prefs.app_icon, "calcite");
+        assert_eq!(prefs.dark_app_icon, "obsidian");
+        assert!(!prefs.use_dark_app_icon);
+        prefs.dark_app_icon = "black_wool".into();
+        for enabled in [true, false] {
+            prefs.use_dark_app_icon = enabled;
+            save(root, prefs.clone()).unwrap();
+            assert_eq!(load(root).unwrap(), prefs);
+        }
+        assert!(
+            save(
+                root,
+                Preferences {
+                    dark_app_icon: "unknown".into(),
+                    ..prefs.clone()
+                }
+            )
+            .is_err()
+        );
+        assert_eq!(load(root).unwrap(), prefs);
     }
 
     #[test]

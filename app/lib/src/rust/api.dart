@@ -895,6 +895,8 @@ Stream<PackEvent> installPack({
 
 class AppSettings {
   final String appIcon;
+  final String darkAppIcon;
+  final bool useDarkAppIcon;
   final String language;
   final String appearance;
   final int memoryMb;
@@ -904,6 +906,8 @@ class AppSettings {
 
   const AppSettings({
     required this.appIcon,
+    required this.darkAppIcon,
+    required this.useDarkAppIcon,
     required this.language,
     required this.appearance,
     required this.memoryMb,
@@ -915,6 +919,8 @@ class AppSettings {
   @override
   int get hashCode =>
       appIcon.hashCode ^
+      darkAppIcon.hashCode ^
+      useDarkAppIcon.hashCode ^
       language.hashCode ^
       appearance.hashCode ^
       memoryMb.hashCode ^
@@ -928,6 +934,8 @@ class AppSettings {
       other is AppSettings &&
           runtimeType == other.runtimeType &&
           appIcon == other.appIcon &&
+          darkAppIcon == other.darkAppIcon &&
+          useDarkAppIcon == other.useDarkAppIcon &&
           language == other.language &&
           appearance == other.appearance &&
           memoryMb == other.memoryMb &&

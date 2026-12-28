@@ -80,7 +80,7 @@ pub fn prepare_instance(
         Loader::Quilt(v) => {
             quilt::resolve(cache, game, v)?;
         }
-        Loader::Forge(v) if forge::versions(cache, game)?.contains(v) => (),
+        Loader::Forge(v) if forge::pinned(game, v) => (),
         Loader::NeoForge(v)
             if download::cache_only(true, || neo::versions(cache, game))
                 .is_ok_and(|versions| versions.contains(v))

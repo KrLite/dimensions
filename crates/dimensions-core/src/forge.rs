@@ -80,11 +80,15 @@ pub fn versions(cache: &Path, game: &str) -> Result<Vec<String>, String> {
     }
 }
 
+pub(crate) fn pinned(game: &str, version: &str) -> bool {
+    game == GAME && INSTALLERS.contains_key(version)
+}
+
 fn selected(row: &Instance) -> Result<Option<&str>, String> {
     let Loader::Forge(version) = &row.loader else {
         return Ok(None);
     };
-    if row.version != GAME || !INSTALLERS.contains_key(version.as_str()) {
+    if !pinned(&row.version, version) {
         return Err(format!(
             "Unsupported Forge {version} for Minecraft {}",
             row.version

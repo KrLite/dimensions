@@ -57,6 +57,8 @@ struct Dependencies {
     fabric: Option<String>,
     #[serde(rename = "quilt-loader", default, deserialize_with = "loader_version")]
     quilt: Option<String>,
+    #[serde(default, deserialize_with = "loader_version")]
+    forge: Option<String>,
 }
 
 // A missing loader means vanilla; an explicit null is not a version.
@@ -69,11 +71,17 @@ impl Dependencies {
         if !crate::manifest::supported_id(&self.minecraft) {
             return Err(io::Error::other("Unsupported Minecraft version"));
         }
-        let loader = match (self.fabric, self.quilt) {
-            (None, None) => Loader::Vanilla,
-            (Some(v), None) if crate::fabric::valid_loader(&v) => Loader::Fabric(v),
-            (None, Some(v)) if crate::quilt::valid_loader(&v) => Loader::Quilt(v),
-            (Some(_), Some(_)) => return Err(io::Error::other("Conflicting modpack loaders")),
+        let loader = match (self.fabric, self.quilt, self.forge) {
+            (None, None, None) => Loader::Vanilla,
+            (Some(v), None, None) if crate::fabric::valid_loader(&v) => Loader::Fabric(v),
+            (None, Some(v), None) if crate::quilt::valid_loader(&v) => Loader::Quilt(v),
+            (None, None, Some(v)) => {
+                let coordinate = format!("{}-{v}", self.minecraft);
+                if !crate::forge::pinned(&self.minecraft, &coordinate) {
+                    return Err(io::Error::other("Unsupported Forge version"));
+                }
+                Loader::Forge(coordinate)
+            }
             _ => return Err(io::Error::other("Unsupported mod loader version")),
         };
         Ok((self.minecraft, loader))
@@ -1033,12 +1041,42 @@ mod tests {
             json!({"minecraft":"1.21.11", "quilt-loader":null}),
             json!({"minecraft":"1.21.11", "fabric-loader":"0.19.0", "quilt-loader":"0.29.2"}),
             json!({"minecraft":"1.21.11", "unknown-loader":"1.0.0"}),
+            json!({"minecraft":"1.20.1", "forge":"47.4.32", "fabric-loader":"0.19.0"}),
+            json!({"minecraft":"1.20.1", "forge":"47.4.999"}),
+            json!({"minecraft":"1.21.11", "forge":"47.4.32"}),
         ] {
             let mut manifest = index(vec![]);
             manifest["dependencies"] = dependencies;
             pack(&path, manifest, &[]);
             assert!(inspect(&path).is_err());
         }
+    }
+
+    #[test]
+    fn pinned_forge_pack_can_be_reviewed_and_restored_without_a_catalog() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.join("forge.mrpack");
+        let mut manifest = index(vec![]);
+        manifest["dependencies"] = json!({"minecraft":"1.20.1", "forge":"47.2.0"});
+        pack(&path, manifest, &[("overrides/mods/example.jar", "item")]);
+        let review = inspect(&path).unwrap();
+        let loader = Loader::Forge("1.20.1-47.2.0".into());
+        assert_eq!(review.loader, loader);
+        crate::download::cache_only(true, || {
+            let row = install(
+                root,
+                &path,
+                &review.digest,
+                review.name,
+                vec![],
+                &AtomicBool::new(false),
+                &|_, _| {},
+            )
+            .unwrap();
+            library::change_version(root, &row.id, "1.20.1".into(), Loader::Vanilla).unwrap();
+            assert_eq!(library::undo_version(root, &row.id).unwrap().loader, loader);
+        });
     }
 
     #[test]

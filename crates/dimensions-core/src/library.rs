@@ -153,6 +153,8 @@ pub struct Instance {
     #[serde(default)]
     pub pinned: bool,
     #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
     pub group: String,
     #[serde(default)]
     pub template: bool,
@@ -276,9 +278,13 @@ fn read_list(root: &Path) -> Result<Vec<Instance>, String> {
     Ok(instances)
 }
 
+fn trim(value: &mut String) {
+    value.truncate(value.trim_end().len());
+    value.drain(..value.len() - value.trim_start().len());
+}
+
 fn settings(mut name: String, memory_mb: u32) -> Result<String, String> {
-    name.truncate(name.trim_end().len());
-    name.drain(..name.len() - name.trim_start().len());
+    trim(&mut name);
     if name.is_empty() || name.chars().nth(80).is_some() {
         return Err("Instance name must be 1–80 characters".into());
     }
@@ -317,9 +323,22 @@ pub fn create_with_memory(
     loader: Loader,
     memory_mb: u32,
 ) -> Result<Instance, String> {
-    create_configured(
+    create_with_layout(root, name, version, loader, memory_mb, None, None)
+}
+
+pub fn create_with_layout(
+    root: &Path,
+    name: String,
+    version: String,
+    loader: Loader,
+    memory_mb: u32,
+    icon: Option<String>,
+    group: Option<String>,
+) -> Result<Instance, String> {
+    let target = Creation::new(name, icon, group)?;
+    create_record(
         root,
-        name,
+        target,
         version,
         loader,
         memory_mb,
@@ -328,9 +347,83 @@ pub fn create_with_memory(
     )
 }
 
+pub(crate) struct Creation {
+    name: String,
+    icon: Option<String>,
+    group: String,
+}
+
+impl Creation {
+    pub(crate) fn new(
+        name: String,
+        icon: Option<String>,
+        group: Option<String>,
+    ) -> Result<Self, String> {
+        const ICONS: [&str; 12] = [
+            "grass",
+            "stone",
+            "dirt",
+            "diamond",
+            "emerald",
+            "gold",
+            "redstone",
+            "book",
+            "apple",
+            "compass",
+            "ender_pearl",
+            "star",
+        ];
+        if icon.as_deref().is_some_and(|key| !ICONS.contains(&key)) {
+            return Err("Invalid instance icon".into());
+        }
+        let mut group = group.unwrap_or_default();
+        trim(&mut group);
+        validate_group(&group)?;
+        Ok(Self { name, icon, group })
+    }
+
+    pub(crate) fn create(
+        self,
+        root: &Path,
+        version: String,
+        loader: Loader,
+    ) -> Result<Instance, String> {
+        create_record(
+            root,
+            self,
+            version,
+            loader,
+            default_memory_mb(),
+            Default::default(),
+            false,
+        )
+    }
+}
+
 pub(crate) fn create_configured(
     root: &Path,
     name: String,
+    version: String,
+    loader: Loader,
+    memory_mb: u32,
+    (java, launch): (JavaSettings, LaunchSettings),
+    development: bool,
+) -> Result<Instance, String> {
+    let target = Creation::new(name, None, None)?;
+    create_record(
+        root,
+        target,
+        version,
+        loader,
+        memory_mb,
+        (java, launch),
+        development,
+    )
+}
+
+fn create_record(
+    root: &Path,
+    Creation { name, icon, group }: Creation,
     version: String,
     loader: Loader,
     memory_mb: u32,
@@ -355,7 +448,8 @@ pub(crate) fn create_configured(
         development,
         last_played: 0,
         pinned: false,
-        group: String::new(),
+        icon,
+        group,
         template: false,
     };
     publish(root, &instance).map_err(|e| e.to_string())?;
@@ -442,14 +536,19 @@ pub fn update(
     })
 }
 
-pub fn organize(root: &Path, ids: &[String], group: &str) -> Result<(), String> {
-    let group = group.trim();
+fn validate_group(group: &str) -> Result<(), String> {
     if group.chars().nth(80).is_some()
         || group.contains(char::is_control)
         || group.contains(['\u{2028}', '\u{2029}'])
     {
         return Err("Group names must be at most 80 characters on one line".into());
     }
+    Ok(())
+}
+
+pub fn organize(root: &Path, ids: &[String], group: &str) -> Result<(), String> {
+    let group = group.trim();
+    validate_group(group)?;
     if ids.is_empty() {
         return Ok(());
     }
@@ -667,6 +766,51 @@ mod tests {
     }
 
     #[test]
+    fn creation_persists_only_valid_layouts() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = &dir.path().join("instances");
+        let create = |icon: &str, group: &str| {
+            create_with_layout(
+                root,
+                "Game".into(),
+                "26.3".into(),
+                Loader::Vanilla,
+                4096,
+                Some(icon.into()),
+                Some(group.into()),
+            )
+        };
+        for icon in ["", "Grass", "grass ", "../stone", "pearl"] {
+            assert!(create(icon, "Group").is_err());
+        }
+        for group in ["a\nb", "a\0b", "a\u{2028}b", "a\u{2029}b", &"界".repeat(81)] {
+            assert!(create("grass", group).is_err());
+        }
+        assert!(!root.exists());
+        let group = "界".repeat(80);
+        for icon in [
+            "grass",
+            "stone",
+            "dirt",
+            "diamond",
+            "emerald",
+            "gold",
+            "redstone",
+            "book",
+            "apple",
+            "compass",
+            "ender_pearl",
+            "star",
+        ] {
+            let row = create(icon, &format!("  {group}  ")).unwrap();
+            assert_eq!(row.icon.as_deref(), Some(icon));
+            assert_eq!(row.group, group);
+            assert_eq!(row.memory_mb, 4096);
+            assert_eq!(load(root, &row.id).unwrap().instance, row);
+        }
+    }
+
+    #[test]
     fn creation_validates_and_persists_memory() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -733,6 +877,7 @@ mod tests {
             version: "26.4.1".into(),
             loader: Loader::Fabric("0.20.1".into()),
             java: JavaSettings::default(),
+            icon: None,
             group: String::new(),
             ..original
         };
@@ -757,6 +902,7 @@ mod tests {
         assert_eq!((old.memory_mb, old.last_played), (2048, 0));
         assert!(!old.archived && !old.pinned);
         assert!(old.group.is_empty() && !old.template);
+        assert_eq!(old.icon, None);
         let now = || {
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)

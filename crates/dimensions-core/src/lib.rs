@@ -55,6 +55,8 @@ pub fn loader_versions(
         "quilt" => quilt::versions(cache, game),
         "forge" => forge::versions(cache, game),
         "neoforge" => neo::versions(cache, game),
+        // The last LiteLoader snapshots target 1.12.2, before our oldest client.
+        "liteloader" => Ok(Vec::new()),
         _ => Err("Unsupported loader".into()),
     }
 }
@@ -174,6 +176,19 @@ pub fn continue_target<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn historical_loaders_have_no_installable_release_on_modern_clients() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(
+            loader_versions(tmp.path(), "1.20.1", "liteloader")
+                .unwrap()
+                .is_empty()
+        );
+        assert!(loader_versions(tmp.path(), "1.12.2", "liteloader").is_err());
+        assert!(loader_versions(tmp.path(), "1.20.1", "unknown").is_err());
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
+    }
 
     #[test]
     fn only_confirmed_regular_play_promotes_a_world() {

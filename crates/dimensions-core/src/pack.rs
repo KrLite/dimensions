@@ -15,7 +15,9 @@ use ureq::{Agent, Body};
 use zip::ZipArchive;
 
 use crate::curseforge::{self, Reference};
-use crate::library::{self, Instance, Loader};
+#[cfg(test)]
+use crate::library;
+use crate::library::{Creation, Instance, Loader};
 
 mod catalog;
 mod manifest;
@@ -194,10 +196,27 @@ pub fn install(
     cancel: &AtomicBool,
     progress: &dyn Fn(usize, usize),
 ) -> Result<Instance, String> {
+    install_with_layout(
+        root, path, digest, name, selected, cancel, progress, None, None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn install_with_layout(
+    root: &Path,
+    path: &Path,
+    digest: &str,
+    name: String,
+    selected: Vec<String>,
+    cancel: &AtomicBool,
+    progress: &dyn Fn(usize, usize),
+    icon: Option<String>,
+    group: Option<String>,
+) -> Result<Instance, String> {
     install_with(
         root,
         (path, digest),
-        name,
+        Creation::new(name, icon, group)?,
         selected,
         cancel,
         progress,
@@ -208,7 +227,7 @@ pub fn install(
 fn install_with(
     root: &Path,
     (path, digest): (&Path, &str),
-    name: String,
+    target: Creation,
     selected: Vec<String>,
     cancel: &AtomicBool,
     progress: &dyn Fn(usize, usize),
@@ -225,7 +244,7 @@ fn install_with(
             files.retain(|f| !f.optional() || selected.contains(&f.path));
             plan.publish(
                 root,
-                name,
+                target,
                 (files, &client("Modrinth")),
                 cancel,
                 progress,
@@ -237,7 +256,7 @@ fn install_with(
             let downloads = curseforge::resolve(&files, cancel)?;
             plan.publish(
                 root,
-                name,
+                target,
                 (downloads, &client("CurseForge")),
                 cancel,
                 progress,
@@ -738,7 +757,7 @@ impl Plan<'_> {
     fn publish(
         mut self,
         root: &Path,
-        name: String,
+        target: Creation,
         (files, request): (Vec<impl Payload>, &Request<'_>),
         cancel: &AtomicBool,
         progress: &dyn Fn(usize, usize),
@@ -754,7 +773,8 @@ impl Plan<'_> {
         directory(&instances)?;
         directory(&games)?;
         let staging = tempfile::tempdir_in(&instances)?;
-        let instance = library::create(staging.path(), name, self.version, self.loader)
+        let instance = target
+            .create(staging.path(), self.version, self.loader)
             .map_err(io::Error::other)?;
         let cache = root.join("runtime");
         directory(&cache)?;
@@ -866,7 +886,12 @@ mod tests {
             let installed = install_with(
                 &root,
                 (&path, &review.digest),
-                "Custom".into(),
+                Creation::new(
+                    "Custom".into(),
+                    Some("book".into()),
+                    Some("  合作  ".into()),
+                )
+                .unwrap(),
                 vec![],
                 &AtomicBool::new(false),
                 &|_, _| {
@@ -883,12 +908,38 @@ mod tests {
             .unwrap();
             let game = root.join("games").join(&installed.id);
             assert_eq!(installed.name, "Custom");
+            assert_eq!(installed.icon.as_deref(), Some("book"));
+            assert_eq!(installed.group, "合作");
             assert_eq!(library::list(&instances).unwrap(), [installed]);
             assert_eq!(fs::read(game.join("config/options")).unwrap(), b"client");
             assert_eq!(fs::read(game.join("mods/item.jar")).unwrap(), b"item");
             assert!(!game.join("mods/optional.jar").exists());
             assert!(!game.join("server.txt").exists());
             entries.reverse();
+        }
+    }
+
+    #[test]
+    fn invalid_layout_rejects_install_before_staging() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("data");
+        let path = dir.path().join("pack.mrpack");
+        pack(&path, index(vec![]), &[]);
+        let review = inspect(&path).unwrap();
+        for (icon, group) in [("unknown", "Group"), ("star", "a\nb")] {
+            let result = install_with_layout(
+                &root,
+                &path,
+                &review.digest,
+                "New".into(),
+                vec![],
+                &AtomicBool::new(false),
+                &|_, _| panic!("extraction started"),
+                Some(icon.into()),
+                Some(group.into()),
+            );
+            assert!(result.is_err());
+            assert!(!root.exists());
         }
     }
 
@@ -905,7 +956,7 @@ mod tests {
             install_with(
                 &root,
                 (&path, digest),
-                "New".into(),
+                Creation::new("New".into(), Some("star".into()), Some("Group".into())).unwrap(),
                 vec![],
                 &cancel,
                 &|done, _| cancel.store(done == 1, Ordering::Relaxed),
@@ -968,7 +1019,7 @@ mod tests {
         let result = install_with(
             root,
             (&path, &digest),
-            "New".into(),
+            Creation::new("New".into(), None, None).unwrap(),
             vec![],
             &AtomicBool::new(false),
             &|done, total| {
@@ -1142,7 +1193,7 @@ mod tests {
             let instance = install_with(
                 root,
                 (&path, &review.digest),
-                review.name,
+                Creation::new(review.name, None, None).unwrap(),
                 vec![],
                 &AtomicBool::new(false),
                 &|_, _| {},
@@ -1156,6 +1207,8 @@ mod tests {
             )
             .unwrap();
             assert!(prepared);
+            assert_eq!(instance.icon, None);
+            assert!(instance.group.is_empty());
             assert_eq!(instance.version, "1.21.1");
             assert_eq!(instance.loader, expected);
             assert_eq!(library::list(&root.join("instances")).unwrap(), [instance]);
@@ -1172,7 +1225,7 @@ mod tests {
         let error = install_with(
             root,
             (&path, &review.digest),
-            review.name,
+            Creation::new(review.name, Some("stone".into()), Some("Group".into())).unwrap(),
             vec![],
             &AtomicBool::new(false),
             &|_, _| panic!("extraction started"),

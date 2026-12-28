@@ -53,7 +53,7 @@ fn offline_review_preserves_pins_and_installs_only_declared_overrides() {
     let row = install_with(
         dir.path(),
         (&path, &review.digest),
-        review.name,
+        Creation::new(review.name, Some("emerald".into()), Some(" Snow ".into())).unwrap(),
         vec![],
         &AtomicBool::new(false),
         &|_, _| {},
@@ -64,7 +64,10 @@ fn offline_review_preserves_pins_and_installs_only_declared_overrides() {
         },
     )
     .unwrap();
-    let game = dir.path().join("games").join(row.id);
+    let game = dir.path().join("games").join(&row.id);
+    assert_eq!(row.icon.as_deref(), Some("emerald"));
+    assert_eq!(row.group, "Snow");
+    assert_eq!(library::list(&dir.path().join("instances")).unwrap(), [row]);
     assert_eq!(fs::read(game.join("config/one")).unwrap(), b"config");
     assert!(!game.join("config/two").exists());
     assert!(!game.join("config/three").exists());
@@ -122,7 +125,7 @@ fn publish(root: &Path, entries: &[&str], request: &Request<'_>) -> io::Result<I
     let downloads = curseforge::tests::resolve_mod(&files);
     plan.publish(
         root,
-        "Snow".into(),
+        Creation::new("Snow".into(), None, None).unwrap(),
         (downloads, request),
         &cancel,
         &|done, total| {

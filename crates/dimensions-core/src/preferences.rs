@@ -5,6 +5,8 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
+mod relocation;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Preferences {
     pub language: String,
@@ -106,7 +108,7 @@ pub(super) fn checked_metadata(path: &Path) -> io::Result<fs::Metadata> {
     Err(io::Error::other("Invalid path"))
 }
 
-fn read(root: &Path) -> io::Result<(Preferences, Option<PathBuf>)> {
+fn read_file(root: &Path) -> io::Result<Preferences> {
     let path = root.join("preferences.json");
     let value: Preferences = match checked_metadata(&path) {
         Ok(meta) if meta.is_file() => serde_json::from_slice(&fs::read(path)?)?,
@@ -115,6 +117,12 @@ fn read(root: &Path) -> io::Result<(Preferences, Option<PathBuf>)> {
         Err(e) => return Err(e),
     };
     value.validate()?;
+    Ok(value)
+}
+
+fn read(root: &Path) -> io::Result<(Preferences, Option<PathBuf>)> {
+    // Resolve any interrupted move before treating a missing default as a new library.
+    let value = relocation::recover(root)?;
     let games = value.directory(root);
     if root.starts_with(&games) {
         return Err(io::Error::other("Invalid games directory"));
@@ -135,37 +143,54 @@ pub fn load(root: &Path) -> Result<Preferences, String> {
         .map_err(|e| e.to_string())
 }
 
-/// The caller holds the runtime lock and excludes running games through publication.
+/// The caller serializes settings changes and holds storage exclusively for moves.
 pub fn save(root: &Path, value: Preferences) -> Result<(), String> {
     store(root, value).map_err(|e| e.to_string())
 }
 
 fn store(root: &Path, mut value: Preferences) -> io::Result<()> {
     value.validate()?;
-    // Don't require a previously selected JDK to still exist in order to replace it.
-    for (path, major) in [(&value.java21, 21), (&value.java25, 25)] {
-        if !path.is_empty() {
+    let (previous, source) = read(root)?;
+    let default = root.join("games");
+    if Path::new(&value.games) == default {
+        value.games.clear();
+    }
+    let destination = if value.games.is_empty() {
+        default.as_path()
+    } else {
+        Path::new(&value.games)
+    };
+    let moving = source.as_deref().unwrap_or(&default) != destination;
+    // An unavailable JDK must not prevent resetting the other one.
+    for (path, old, major) in [
+        (&value.java21, &previous.java21, 21),
+        (&value.java25, &previous.java25, 25),
+    ] {
+        if !path.is_empty() && (moving || path != old) {
             crate::java::configured(Path::new(path), major).map_err(io::Error::other)?;
         }
     }
-    let (previous, source) = read(root)?;
-    if Path::new(&value.games) == root.join("games") {
-        value.games.clear();
-    }
     fs::create_dir_all(root)?;
-    let mut staged = NamedTempFile::new_in(root)?;
-    serde_json::to_writer(&mut staged, &value)?;
-    staged.as_file().sync_all()?;
-    let publish = || {
-        staged
-            .persist(root.join("preferences.json"))
-            .map(|_| ())
-            .map_err(|e| e.error)
-    };
-    if Path::new(&previous.games) == Path::new(&value.games) {
-        return publish();
+    let staged = stage(root, &value)?;
+    let commit = || publish(root, staged);
+    if !moving {
+        return commit();
     }
-    relocate(source.as_deref(), &value.directory(root), publish)
+    relocation::relocate(root, source.as_deref(), previous, value, commit)
+}
+
+fn stage(root: &Path, value: &impl Serialize) -> io::Result<NamedTempFile> {
+    let mut staged = NamedTempFile::new_in(root)?;
+    serde_json::to_writer(&mut staged, value)?;
+    staged.as_file().sync_all()?;
+    Ok(staged)
+}
+
+fn publish(root: &Path, staged: NamedTempFile) -> io::Result<()> {
+    staged
+        .persist(root.join("preferences.json"))
+        .map(|_| ())
+        .map_err(|e| e.error)
 }
 
 fn check_tree(root: &Path) -> io::Result<()> {
@@ -187,47 +212,6 @@ fn check_tree(root: &Path) -> io::Result<()> {
                 )));
             }
         }
-    }
-    Ok(())
-}
-
-fn relocate(
-    source: Option<&Path>,
-    destination: &Path,
-    publish: impl FnOnce() -> io::Result<()>,
-) -> io::Result<()> {
-    match checked_metadata(destination) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-        Err(e) => return Err(e),
-        Ok(_) => return Err(io::Error::other("The games folder already exists")),
-    }
-    if let Some(source) = source {
-        if destination.starts_with(source) {
-            return Err(io::Error::other(
-                "Choose a folder outside the current games directory",
-            ));
-        }
-        check_tree(source)?;
-        if let Err(e) = move_new(source, destination) {
-            if e.kind() == io::ErrorKind::CrossesDevices {
-                return Err(io::Error::other("Choose a games folder on the same volume"));
-            }
-            return Err(e);
-        }
-    } else {
-        fs::create_dir(destination)?;
-    }
-    if let Err(error) = publish() {
-        let undo = match source {
-            Some(source) => move_new(destination, source),
-            None => fs::remove_dir(destination),
-        };
-        if let Err(rollback) = undo {
-            return Err(io::Error::other(format!(
-                "Cannot publish preferences: {error}. Cannot restore games from {destination:?}: {rollback}"
-            )));
-        }
-        return Err(error);
     }
     Ok(())
 }
@@ -363,6 +347,49 @@ mod tests {
     }
 
     #[test]
+    fn unavailable_jdks_can_be_reset_independently_but_not_reselected_or_moved() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let original = root.join("games");
+        let target = root.join("new");
+        fs::create_dir(&original).unwrap();
+        let stale = Preferences {
+            java21: root.join("removed-21").to_str().unwrap().into(),
+            java25: root.join("removed-25").to_str().unwrap().into(),
+            ..Preferences::default()
+        };
+        for reset_21 in [true, false] {
+            fs::write(
+                root.join("preferences.json"),
+                serde_json::to_vec(&stale).unwrap(),
+            )
+            .unwrap();
+            let mut value = load(&root).unwrap();
+            value.language = "zh".into();
+            value.games = original.to_str().unwrap().into();
+            save(&root, value.clone()).unwrap();
+            value.games.clear();
+            if reset_21 {
+                value.java21.clear();
+            } else {
+                value.java25.clear();
+            }
+            save(&root, value.clone()).unwrap();
+            assert!(save(&root, stale.clone()).is_err());
+            let moved = Preferences {
+                games: target.to_str().unwrap().into(),
+                ..value.clone()
+            };
+            assert!(save(&root, moved).is_err());
+            assert_eq!(load(&root).unwrap(), value);
+            assert!(original.is_dir());
+            assert!(!target.exists());
+            save(&root, Preferences::default()).unwrap();
+            assert_eq!(load(&root).unwrap(), Preferences::default());
+        }
+    }
+
+    #[test]
     fn moves_all_games_together_and_can_return_to_automatic() {
         let dir = tempfile::tempdir().unwrap();
         let parent = dir.path().canonicalize().unwrap();
@@ -429,10 +456,13 @@ mod tests {
                 .map(|_| ())
                 .map_err(|e| e.error)
         };
-        assert!(relocate(Some(&from), &to, publish).is_err());
+        let result = relocation::relocate(&root, Some(&from), custom(&from), custom(&to), publish);
+        assert!(result.is_err());
         assert_eq!(fs::read(from.join("save")).unwrap(), b"original");
         assert!(!to.exists());
-        assert!(relocate(None, &to, publish).is_err());
+        let result =
+            relocation::relocate(&root, None, Preferences::default(), custom(&to), publish);
+        assert!(result.is_err());
         assert!(!to.exists());
         fs::create_dir(&to).unwrap();
         assert!(move_new(&from, &to).is_err());

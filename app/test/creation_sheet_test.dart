@@ -90,6 +90,77 @@ void main() {
     expect(tester.getCenter(close), origin);
   });
 
+  testWidgets(
+    'Modpack steps follow the sheet on every frame without squeezing titles',
+    (tester) async {
+      tester.view.physicalSize = const Size(1152, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      var wide = false;
+      await tester.pumpWidget(
+        PrismApp(
+          localizationsDelegates: const [PrismStrings()],
+          home: StatefulBuilder(
+            builder: (context, update) => CreationSheet(
+              step: wide ? 1 : 0,
+              labels: const ['New instance', 'Modrinth', 'Version', 'Details'],
+              wide: wide,
+              onBack: (_) => update(() => wide = false),
+              child: SizedBox(
+                height: wide ? 350 : 130,
+                child: Center(
+                  child: TextButton(
+                    onPressed: () => update(() => wide = !wide),
+                    child: const Text('Toggle'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final rail = find.byType(StepIndicator);
+      final last = find.text('4');
+      final inset = tester.getTopRight(rail).dx - tester.getCenter(last).dx;
+      final title = find.text('New instance');
+      double paintedWidth(Finder text) =>
+          tester.getTopRight(text).dx - tester.getTopLeft(text).dx;
+      final titleWidth = paintedWidth(title);
+      for (final goingWide in [true, false]) {
+        await tester.tap(find.text('Toggle'));
+        await tester.pump();
+        var width = tester.getSize(rail).width;
+        for (var i = 0; i < 7; i++) {
+          await tester.pump(const Duration(milliseconds: 40));
+          final next = tester.getSize(rail).width;
+          if (i == 0) {
+            expect(title, findsOneWidget);
+            expect(find.text('Modrinth'), findsOneWidget);
+          }
+          expect(
+            next,
+            goingWide ? greaterThanOrEqualTo(width) : lessThanOrEqualTo(width),
+          );
+          expect(
+            tester.getTopRight(rail).dx - tester.getCenter(last).dx,
+            closeTo(inset, .1),
+          );
+          if (title.evaluate().isNotEmpty) {
+            expect(paintedWidth(title), closeTo(titleWidth, .1));
+          }
+          width = next;
+        }
+        await tester.pumpAndSettle();
+        expect(
+          find.text(goingWide ? 'Modrinth' : 'New instance'),
+          findsOneWidget,
+        );
+      }
+    },
+  );
+
   for (final extra in [false, true]) {
     testWidgets(
       'Only completed steps allow jumps (${extra ? 5 : 4} steps), with motion off',

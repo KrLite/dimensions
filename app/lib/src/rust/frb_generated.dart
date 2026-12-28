@@ -4547,17 +4547,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   AppSettings dco_decode_app_settings(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return AppSettings(
       appIcon: dco_decode_String(arr[0]),
       darkAppIcon: dco_decode_String(arr[1]),
       useDarkAppIcon: dco_decode_bool(arr[2]),
       language: dco_decode_String(arr[3]),
       appearance: dco_decode_String(arr[4]),
-      memoryMb: dco_decode_u_32(arr[5]),
-      javaRuntimes: dco_decode_list_java_runtime_setting(arr[6]),
-      games: dco_decode_String(arr[7]),
+      motion: dco_decode_String(arr[5]),
+      memoryMb: dco_decode_u_32(arr[6]),
+      javaRuntimes: dco_decode_list_java_runtime_setting(arr[7]),
+      games: dco_decode_String(arr[8]),
     );
   }
 
@@ -5469,6 +5470,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_useDarkAppIcon = sse_decode_bool(deserializer);
     var var_language = sse_decode_String(deserializer);
     var var_appearance = sse_decode_String(deserializer);
+    var var_motion = sse_decode_String(deserializer);
     var var_memoryMb = sse_decode_u_32(deserializer);
     var var_javaRuntimes = sse_decode_list_java_runtime_setting(deserializer);
     var var_games = sse_decode_String(deserializer);
@@ -5478,6 +5480,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       useDarkAppIcon: var_useDarkAppIcon,
       language: var_language,
       appearance: var_appearance,
+      motion: var_motion,
       memoryMb: var_memoryMb,
       javaRuntimes: var_javaRuntimes,
       games: var_games,
@@ -6656,6 +6659,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.useDarkAppIcon, serializer);
     sse_encode_String(self.language, serializer);
     sse_encode_String(self.appearance, serializer);
+    sse_encode_String(self.motion, serializer);
     sse_encode_u_32(self.memoryMb, serializer);
     sse_encode_list_java_runtime_setting(self.javaRuntimes, serializer);
     sse_encode_String(self.games, serializer);

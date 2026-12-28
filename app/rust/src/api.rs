@@ -149,6 +149,7 @@ pub struct AppSettings {
     pub use_dark_app_icon: bool,
     pub language: String,
     pub appearance: String,
+    pub motion: String,
     pub memory_mb: u32,
     pub java_runtimes: Vec<JavaRuntimeSetting>,
     pub games: String,
@@ -165,6 +166,7 @@ pub fn settings_get(preview: bool) -> Result<AppSettings, String> {
         use_dark_app_icon: value.use_dark_app_icon,
         language: value.language,
         appearance: value.appearance,
+        motion: value.motion,
         memory_mb: value.memory_mb,
         java_runtimes: preferences::runtime_settings(&root.join("runtime"), value.java_runtimes)
             .into_iter()
@@ -198,6 +200,7 @@ pub fn settings_save(preview: bool, value: AppSettings) -> Result<(), String> {
             use_dark_app_icon: value.use_dark_app_icon,
             language: value.language,
             appearance: value.appearance,
+            motion: value.motion,
             memory_mb: value.memory_mb,
             java_runtimes: value
                 .java_runtimes

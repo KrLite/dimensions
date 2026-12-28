@@ -20,6 +20,7 @@ pub struct JavaRuntimeSetting {
 pub struct Preferences {
     pub language: String,
     pub appearance: String,
+    pub motion: String,
     #[serde(default = "default_app_icon")]
     pub app_icon: String,
     #[serde(default = "default_app_icon")]
@@ -35,6 +36,8 @@ pub struct Preferences {
 struct StoredPreferences {
     language: String,
     appearance: String,
+    #[serde(default = "default_motion")]
+    motion: String,
     #[serde(default = "default_app_icon")]
     app_icon: String,
     #[serde(default = "default_app_icon")]
@@ -53,6 +56,7 @@ impl From<StoredPreferences> for Preferences {
         Self {
             language: p.language,
             appearance: p.appearance,
+            motion: p.motion,
             app_icon: p.app_icon,
             dark_app_icon: p.dark_app_icon,
             use_dark_app_icon: p.use_dark_app_icon,
@@ -68,6 +72,10 @@ impl From<StoredPreferences> for Preferences {
     }
 }
 
+fn default_motion() -> String {
+    "full".into()
+}
+
 fn default_app_icon() -> String {
     "obsidian".into()
 }
@@ -77,6 +85,7 @@ impl Default for Preferences {
         Self {
             language: "system".into(),
             appearance: "system".into(),
+            motion: default_motion(),
             app_icon: default_app_icon(),
             dark_app_icon: default_app_icon(),
             use_dark_app_icon: false,
@@ -91,6 +100,9 @@ impl Preferences {
     fn validate(&self) -> io::Result<()> {
         if !matches!(self.language.as_str(), "system" | "en" | "zh") {
             return Err(io::Error::other("Invalid language"));
+        }
+        if !matches!(self.motion.as_str(), "full" | "reduced" | "off") {
+            return Err(io::Error::other("Invalid motion setting"));
         }
         if !matches!(self.appearance.as_str(), "system" | "light" | "dark") {
             return Err(io::Error::other("Invalid appearance"));
@@ -452,6 +464,31 @@ mod tests {
                 root,
                 Preferences {
                     dark_app_icon: "unknown".into(),
+                    ..prefs.clone()
+                }
+            )
+            .is_err()
+        );
+        assert_eq!(load(root).unwrap(), prefs);
+    }
+
+    #[test]
+    fn legacy_motion_defaults_to_full_and_invalid_changes_preserve_other_settings() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("preferences.json"), br#"{"language":"zh","appearance":"dark","memory_mb":4096,"java_runtimes":[{"major":31,"path":""}],"games":""}"#).unwrap();
+        let mut prefs = load(root).unwrap();
+        assert_eq!(prefs.motion, "full");
+        for mode in ["reduced", "full", "off"] {
+            prefs.motion = mode.into();
+            save(root, prefs.clone()).unwrap();
+            assert_eq!(load(root).unwrap(), prefs);
+        }
+        assert!(
+            save(
+                root,
+                Preferences {
+                    motion: "auto".into(),
                     ..prefs.clone()
                 }
             )

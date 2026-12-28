@@ -902,6 +902,7 @@ class AppSettings {
   final bool useDarkAppIcon;
   final String language;
   final String appearance;
+  final String motion;
   final int memoryMb;
   final List<JavaRuntimeSetting> javaRuntimes;
   final String games;
@@ -912,6 +913,7 @@ class AppSettings {
     required this.useDarkAppIcon,
     required this.language,
     required this.appearance,
+    required this.motion,
     required this.memoryMb,
     required this.javaRuntimes,
     required this.games,
@@ -924,6 +926,7 @@ class AppSettings {
       useDarkAppIcon.hashCode ^
       language.hashCode ^
       appearance.hashCode ^
+      motion.hashCode ^
       memoryMb.hashCode ^
       javaRuntimes.hashCode ^
       games.hashCode;
@@ -938,6 +941,7 @@ class AppSettings {
           useDarkAppIcon == other.useDarkAppIcon &&
           language == other.language &&
           appearance == other.appearance &&
+          motion == other.motion &&
           memoryMb == other.memoryMb &&
           javaRuntimes == other.javaRuntimes &&
           games == other.games;

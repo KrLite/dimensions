@@ -4059,6 +4059,7 @@ impl SseDecode for crate::api::AppSettings {
         let mut var_useDarkAppIcon = <bool>::sse_decode(deserializer);
         let mut var_language = <String>::sse_decode(deserializer);
         let mut var_appearance = <String>::sse_decode(deserializer);
+        let mut var_motion = <String>::sse_decode(deserializer);
         let mut var_memoryMb = <u32>::sse_decode(deserializer);
         let mut var_javaRuntimes = <Vec<crate::api::JavaRuntimeSetting>>::sse_decode(deserializer);
         let mut var_games = <String>::sse_decode(deserializer);
@@ -4068,6 +4069,7 @@ impl SseDecode for crate::api::AppSettings {
             use_dark_app_icon: var_useDarkAppIcon,
             language: var_language,
             appearance: var_appearance,
+            motion: var_motion,
             memory_mb: var_memoryMb,
             java_runtimes: var_javaRuntimes,
             games: var_games,
@@ -5348,6 +5350,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::AppSettings {
             self.use_dark_app_icon.into_into_dart().into_dart(),
             self.language.into_into_dart().into_dart(),
             self.appearance.into_into_dart().into_dart(),
+            self.motion.into_into_dart().into_dart(),
             self.memory_mb.into_into_dart().into_dart(),
             self.java_runtimes.into_into_dart().into_dart(),
             self.games.into_into_dart().into_dart(),
@@ -6182,6 +6185,7 @@ impl SseEncode for crate::api::AppSettings {
         <bool>::sse_encode(self.use_dark_app_icon, serializer);
         <String>::sse_encode(self.language, serializer);
         <String>::sse_encode(self.appearance, serializer);
+        <String>::sse_encode(self.motion, serializer);
         <u32>::sse_encode(self.memory_mb, serializer);
         <Vec<crate::api::JavaRuntimeSetting>>::sse_encode(self.java_runtimes, serializer);
         <String>::sse_encode(self.games, serializer);

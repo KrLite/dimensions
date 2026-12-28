@@ -1,7 +1,7 @@
-use super::{LOCAL, is_local, list, local_id};
+use super::{Accounts, LOCAL, exclusive, is_local, list, local_id};
 use crate::{download, network, preferences::checked_metadata};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
     io::{self, Cursor, Read, Write},
@@ -14,11 +14,168 @@ use ureq::{Agent, Body, http::Response};
 #[cfg(test)]
 mod tests;
 
+const NAMES: [&str; 9] = [
+    "alex", "ari", "efe", "kai", "makena", "noor", "steve", "sunny", "zuri",
+];
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Appearance {
+    Default { name: String, slim: bool },
+    Custom { slim: bool, alternate: bool },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct OfflineSkin {
+    pub name: String,
+    pub slim: bool,
+    pub path: Option<PathBuf>,
+}
+
+pub(super) fn random_default() -> Appearance {
+    use rand::Rng;
+    let mut rng = rand::thread_rng();
+    Appearance::Default {
+        name: NAMES[rng.gen_range(0..NAMES.len())].into(),
+        slim: rng.r#gen(),
+    }
+}
+
+fn legacy(path: &Path, id: &str) -> Result<Appearance, String> {
+    match regular_file(path) {
+        Ok(_) => Ok(Appearance::Custom {
+            slim: false,
+            alternate: false,
+        }),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            // Pre-selection accounts must not change appearance between reads,
+            // including during sign-in when the account index cannot be written.
+            let seed = uuid::Uuid::parse_str(&id[LOCAL.len()..])
+                .map_err(|_| "Invalid offline identity")?
+                .as_u128();
+            Ok(Appearance::Default {
+                name: NAMES[((seed >> 1) % NAMES.len() as u128) as usize].into(),
+                slim: seed & 1 == 1,
+            })
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn slot(path: &Path, alternate: bool) -> PathBuf {
+    if alternate {
+        path.with_extension("next.png")
+    } else {
+        path.to_owned()
+    }
+}
+
+impl Appearance {
+    fn view(&self, base: &Path) -> Result<OfflineSkin, String> {
+        match self {
+            Self::Default { name, slim } if NAMES.contains(&name.as_str()) => Ok(OfflineSkin {
+                name: name.clone(),
+                slim: *slim,
+                path: None,
+            }),
+            Self::Default { .. } => Err("Unknown default skin".into()),
+            Self::Custom { slim, alternate } => {
+                let path = slot(base, *alternate);
+                read_skin(&path).map_err(|e| e.to_string())?;
+                Ok(OfflineSkin {
+                    name: String::new(),
+                    slim: *slim,
+                    path: Some(path),
+                })
+            }
+        }
+    }
+}
+
+pub fn offline_skin(root: &Path, id: &str) -> Result<OfflineSkin, String> {
+    if !is_local(id) {
+        return Err("Select an offline account".into());
+    }
+    let (accounts, path) = indexed(root, id)?;
+    match accounts.skins.get(id) {
+        Some(value) => value.view(&path),
+        None => legacy(&path, id)?.view(&path),
+    }
+}
+
+pub fn set_offline_skin(
+    root: &Path,
+    id: &str,
+    name: &str,
+    slim: bool,
+    source: Option<&Path>,
+) -> Result<OfflineSkin, String> {
+    if !is_local(id) {
+        return Err("Select an offline account".into());
+    }
+    exclusive(|| {
+        let (mut accounts, path) = indexed(root, id)?;
+        let stored = accounts.skins.remove(id);
+        let migrating = stored.is_none();
+        let previous = match stored {
+            Some(value) => value,
+            None => legacy(&path, id)?,
+        };
+        let next = if !name.is_empty() {
+            if source.is_some() || !NAMES.contains(&name) {
+                return Err("Select a valid default skin without a file".into());
+            }
+            Appearance::Default {
+                name: name.into(),
+                slim,
+            }
+        } else if let Some(file) = source {
+            let source = std::path::absolute(file).map_err(|e| e.to_string())?;
+            let bytes = read_skin(&source).map_err(|e| e.to_string())?;
+            // A model change commits through the index. Stage on a second path
+            // so a failed index write cannot replace the active image.
+            let alternate = match previous {
+                Appearance::Custom {
+                    slim: active,
+                    alternate,
+                } => {
+                    if active == slim {
+                        alternate
+                    } else {
+                        !alternate
+                    }
+                }
+                _ => migrating,
+            };
+            let dest = slot(&path, alternate);
+            publish(&dest, &bytes).map_err(|e| e.to_string())?;
+            let next = Appearance::Custom { slim, alternate };
+            if next != previous {
+                accounts.skins.insert(id.to_owned(), next);
+                accounts.save(root)?;
+            }
+            return Ok(OfflineSkin {
+                name: String::new(),
+                slim,
+                path: Some(dest),
+            });
+        } else if let Appearance::Custom { alternate, .. } = previous {
+            Appearance::Custom { slim, alternate }
+        } else {
+            return Err("Import a custom skin before changing its model".into());
+        };
+        let view = next.view(&path)?;
+        accounts.skins.insert(id.to_owned(), next);
+        accounts.save(root)?;
+        Ok(view)
+    })
+}
+
 const MAX_SKIN: u64 = 1024 * 1024;
 const INVALID: &str = "Choose a 64×32 or 64×64 PNG skin up to 1 MB";
 
 // The account picker can preview any indexed profile, not just the launch selection.
-fn skin_path(root: &Path, id: &str) -> Result<PathBuf, String> {
+fn indexed(root: &Path, id: &str) -> Result<(Accounts, PathBuf), String> {
     let root = std::path::absolute(root).map_err(|e| e.to_string())?;
     regular_file(&root.join("accounts.json")).map_err(|e| e.to_string())?;
     let accounts = list(&root)?;
@@ -34,7 +191,7 @@ fn skin_path(root: &Path, id: &str) -> Result<PathBuf, String> {
         }
         format!("microsoft-{id}.png")
     };
-    Ok(root.join("skins").join(filename))
+    Ok((accounts, root.join("skins").join(filename)))
 }
 
 fn regular_file(path: &Path) -> io::Result<fs::Metadata> {
@@ -109,19 +266,17 @@ fn publish(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 pub fn import_skin(root: &Path, id: &str, source: &Path) -> Result<PathBuf, String> {
-    if !is_local(id) {
-        return Err("Only offline accounts can import a skin".into());
-    }
-    let path = skin_path(root, id)?;
-    let source = std::path::absolute(source).map_err(|e| e.to_string())?;
-    let bytes = read_skin(&source).map_err(|e| e.to_string())?;
-    publish(&path, &bytes).map_err(|e| e.to_string())?;
-    Ok(path)
+    set_offline_skin(root, id, "", false, Some(source))?
+        .path
+        .ok_or_else(|| "Missing imported skin".into())
 }
 
 pub fn skin(root: &Path, id: &str) -> Result<Option<PathBuf>, String> {
-    let path = skin_path(root, id)?;
-    if is_local(id) || download::offline() {
+    if is_local(id) {
+        return Ok(offline_skin(root, id)?.path);
+    }
+    let (_, path) = indexed(root, id)?;
+    if download::offline() {
         return cached(path);
     }
     let agent = Agent::new_with_config(

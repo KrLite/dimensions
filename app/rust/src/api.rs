@@ -699,6 +699,41 @@ fn skin_path(path: PathBuf) -> Result<String, String> {
         .map_err(|_| "Invalid skin path".into())
 }
 
+pub struct OfflineSkin {
+    pub name: String,
+    pub slim: bool,
+    pub path: Option<String>,
+}
+
+fn offline_appearance(skin: accounts::OfflineSkin) -> Result<OfflineSkin, String> {
+    Ok(OfflineSkin {
+        name: skin.name,
+        slim: skin.slim,
+        path: skin.path.map(skin_path).transpose()?,
+    })
+}
+
+pub fn offline_skin(preview: bool, id: String) -> Result<OfflineSkin, String> {
+    accounts::offline_skin(&data(preview)?, &id).and_then(offline_appearance)
+}
+
+pub fn set_offline_skin(
+    preview: bool,
+    id: String,
+    name: String,
+    slim: bool,
+    path: Option<String>,
+) -> Result<OfflineSkin, String> {
+    accounts::set_offline_skin(
+        &data(preview)?,
+        &id,
+        &name,
+        slim,
+        path.as_deref().map(Path::new),
+    )
+    .and_then(offline_appearance)
+}
+
 pub fn account_skin(preview: bool, id: String) -> Result<Option<String>, String> {
     let root = data(preview)?;
     network::with_settings(&root, || accounts::skin(&root, &id))?

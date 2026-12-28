@@ -10,7 +10,7 @@ use std::{
 };
 
 mod skins;
-pub use skins::{import_skin, skin};
+pub use skins::{OfflineSkin, import_skin, offline_skin, set_offline_skin, skin};
 
 // Never serialize an OAuth grant or a Minecraft access token into the profile index.
 #[derive(Serialize, Deserialize, Clone)]
@@ -59,6 +59,7 @@ pub fn create_local(root: &Path, name: String) -> Result<Accounts, String> {
         {
             return Err("Offline account already exists".into());
         }
+        accounts.skins.insert(id.clone(), skins::random_default());
         accounts.selected = Some(id.clone());
         accounts.profiles.push(Profile { id, name });
         accounts.save(root)?;
@@ -70,6 +71,8 @@ pub fn create_local(root: &Path, name: String) -> Result<Accounts, String> {
 pub struct Accounts {
     pub profiles: Vec<Profile>,
     pub selected: Option<String>,
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    skins: std::collections::HashMap<String, skins::Appearance>,
 }
 
 static OPERATION: Mutex<()> = Mutex::new(());
@@ -179,6 +182,7 @@ pub fn select(root: &Path, id: &str, remove: bool) -> Result<Accounts, String> {
                 }
             }
             accounts.profiles.retain(|p| p.id != id);
+            accounts.skins.remove(id);
             if accounts.selected.as_deref() == Some(id) {
                 accounts.selected = None;
             }
@@ -313,7 +317,7 @@ mod tests {
 
     const ID: &str = "0123456789abcdef0123456789abcdef";
     const OTHER: &str = "fedcba9876543210fedcba9876543210";
-    static ACCOUNT_OPERATIONS: Mutex<()> = Mutex::new(());
+    pub(super) static ACCOUNT_OPERATIONS: Mutex<()> = Mutex::new(());
 
     fn credential() -> keyring::Entry {
         keyring::Entry::new_with_credential(Box::new(keyring::mock::MockCredential::default()))
@@ -346,6 +350,7 @@ mod tests {
         let mut accounts = Accounts {
             profiles: vec![player()],
             selected: None,
+            ..Default::default()
         };
         assert!(accounts.selected_index(ID).is_err());
         accounts.selected = Some(OTHER.into());

@@ -172,6 +172,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ModRelease dco_decode_mod_release(dynamic raw);
 
   @protected
+  OfflineSkin dco_decode_offline_skin(dynamic raw);
+
+  @protected
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
@@ -402,6 +405,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ModRelease sse_decode_mod_release(SseDeserializer deserializer);
+
+  @protected
+  OfflineSkin sse_decode_offline_skin(SseDeserializer deserializer);
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
@@ -693,6 +699,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_mod_release(ModRelease self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_offline_skin(OfflineSkin self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);

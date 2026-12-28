@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `data`, `game`, `instance`, `instances_by_kind`, `launch_mode`, `local_packs`, `migration_review`, `mod_game`, `mod_plan`, `profiles`, `projects`, `releases`, `run`, `sample`, `selected_loader`, `skin_path`, `storage`, `world_game`
+// These functions are ignored because they are not marked as `pub`: `data`, `game`, `instance`, `instances_by_kind`, `launch_mode`, `local_packs`, `migration_review`, `mod_game`, `mod_plan`, `offline_appearance`, `profiles`, `projects`, `releases`, `run`, `sample`, `selected_loader`, `skin_path`, `storage`, `world_game`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Meter`
 
 Future<List<RecentProject>> recentProjects({required bool preview}) =>
@@ -327,6 +327,23 @@ Future<void> setCover({
   String? path,
 }) =>
     RustLib.instance.api.crateApiSetCover(preview: preview, id: id, path: path);
+
+Future<OfflineSkin> offlineSkin({required bool preview, required String id}) =>
+    RustLib.instance.api.crateApiOfflineSkin(preview: preview, id: id);
+
+Future<OfflineSkin> setOfflineSkin({
+  required bool preview,
+  required String id,
+  required String name,
+  required bool slim,
+  String? path,
+}) => RustLib.instance.api.crateApiSetOfflineSkin(
+  preview: preview,
+  id: id,
+  name: name,
+  slim: slim,
+  path: path,
+);
 
 Future<String?> accountSkin({required bool preview, required String id}) =>
     RustLib.instance.api.crateApiAccountSkin(preview: preview, id: id);
@@ -1316,6 +1333,26 @@ class ModRelease {
           runtimeType == other.runtimeType &&
           filename == other.filename &&
           version == other.version;
+}
+
+class OfflineSkin {
+  final String name;
+  final bool slim;
+  final String? path;
+
+  const OfflineSkin({required this.name, required this.slim, this.path});
+
+  @override
+  int get hashCode => name.hashCode ^ slim.hashCode ^ path.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OfflineSkin &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          slim == other.slim &&
+          path == other.path;
 }
 
 class PackEvent {

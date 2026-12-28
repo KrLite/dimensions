@@ -1,5 +1,5 @@
 use super::*;
-use crate::accounts::{Accounts, Profile, local_uuid};
+use crate::accounts::{Accounts, Profile, local_uuid, tests::ACCOUNT_OPERATIONS};
 use serde_json::json;
 
 const ID: &str = "0123456789abcdef0123456789abcdef";
@@ -16,6 +16,7 @@ fn index(root: &Path, entries: &[(&str, &str)]) {
             })
             .collect(),
         selected: None,
+        ..Default::default()
     }
     .save(root)
     .unwrap();
@@ -34,7 +35,82 @@ fn png(width: u32, height: u32) -> Vec<u8> {
 }
 
 #[test]
+fn account_creation_and_every_default_model_survive_reload() {
+    let _serial = ACCOUNT_OPERATIONS.lock().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let accounts = crate::accounts::create_local(root, "RandomPlayer".into()).unwrap();
+    let id = accounts.selected.unwrap();
+    let first = offline_skin(root, &id).unwrap();
+    assert!(accounts.skins.contains_key(&id));
+    assert!(NAMES.contains(&first.name.as_str()));
+    assert_eq!(offline_skin(root, &id).unwrap(), first);
+    for name in [
+        "alex", "ari", "efe", "kai", "makena", "noor", "steve", "sunny", "zuri",
+    ] {
+        for slim in [false, true] {
+            let selected = set_offline_skin(root, &id, name, slim, None).unwrap();
+            assert_eq!(selected.name, name);
+            assert_eq!(selected.slim, slim);
+            assert_eq!(selected.path, None);
+            assert_eq!(offline_skin(root, &id).unwrap(), selected);
+            assert_eq!(skin(root, &id).unwrap(), None);
+        }
+    }
+}
+
+#[test]
+fn existing_profiles_keep_their_pixels_and_only_change_the_requested_model() {
+    let _serial = ACCOUNT_OPERATIONS.lock().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let id = local_id("Original").unwrap();
+    let old = local_id("Old").unwrap();
+    index(root, &[(&id, "Original"), (&old, "Old"), (ID, "Player")]);
+    let before = offline_skin(root, &old).unwrap();
+    assert_eq!(offline_skin(root, &old).unwrap(), before);
+    assert!(before.path.is_none());
+    let file = root.join(format!("skins/local-{}.png", local_uuid("Original")));
+    fs::create_dir(file.parent().unwrap()).unwrap();
+    let original = png(64, 32);
+    fs::write(&file, &original).unwrap();
+    let original_skin = offline_skin(root, &id).unwrap();
+    assert_eq!(original_skin.path.as_ref(), Some(&file));
+    assert!(!original_skin.slim);
+    let custom = set_offline_skin(root, &id, "", true, None).unwrap();
+    assert_eq!(custom.path.as_ref(), Some(&file));
+    assert!(custom.slim && custom.name.is_empty());
+    assert_eq!(fs::read(&file).unwrap(), original);
+    assert_eq!(offline_skin(root, &id).unwrap(), custom);
+    assert_eq!(offline_skin(root, &old).unwrap(), before);
+    let uploaded = root.join("upload.png");
+    fs::write(&uploaded, png(64, 64)).unwrap();
+    let new = set_offline_skin(root, &id, "", false, Some(&uploaded)).unwrap();
+    assert!(!new.slim);
+    assert_eq!(fs::read(new.path.as_ref().unwrap()).unwrap(), png(64, 64));
+    for result in [
+        set_offline_skin(root, &id, "unknown", false, None),
+        set_offline_skin(root, &id, "alex", true, Some(&uploaded)),
+        set_offline_skin(root, ID, "steve", false, None),
+        offline_skin(root, ID),
+    ] {
+        assert!(result.is_err());
+    }
+    assert_eq!(offline_skin(root, &id).unwrap(), new);
+    set_offline_skin(root, &id, "kai", true, None).unwrap();
+    assert_eq!(skin(root, &id).unwrap(), None);
+    assert!(set_offline_skin(root, &id, "", false, None).is_err());
+    assert_eq!(offline_skin(root, &id).unwrap().name, "kai");
+    crate::accounts::select(root, &id, true).unwrap();
+    assert!(offline_skin(root, &id).is_err());
+    assert!(!list(root).unwrap().skins.contains_key(&id));
+    crate::accounts::create_local(root, "Original".into()).unwrap();
+    assert!(offline_skin(root, &id).unwrap().path.is_none());
+}
+
+#[test]
 fn imports_are_owned_by_profile_kind_uuid_and_root() {
+    let _serial = ACCOUNT_OPERATIONS.lock().unwrap();
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("Dimensions");
     let preview = dir.path().join("Dimensions Preview");
@@ -75,6 +151,7 @@ fn imports_are_owned_by_profile_kind_uuid_and_root() {
 
 #[test]
 fn only_indexed_consistent_offline_identities_can_import() {
+    let _serial = ACCOUNT_OPERATIONS.lock().unwrap();
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let id = local_id("Alex").unwrap();
@@ -105,6 +182,7 @@ fn only_indexed_consistent_offline_identities_can_import() {
 
 #[test]
 fn invalid_or_unreadable_sources_leave_previous_pixels_intact() {
+    let _serial = ACCOUNT_OPERATIONS.lock().unwrap();
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let id = local_id("Alex").unwrap();
@@ -153,6 +231,7 @@ fn invalid_or_unreadable_sources_leave_previous_pixels_intact() {
 #[cfg(unix)]
 #[test]
 fn links_cannot_alias_another_preview_or_source() {
+    let _serial = ACCOUNT_OPERATIONS.lock().unwrap();
     use std::os::unix::fs::symlink;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -163,7 +242,7 @@ fn links_cannot_alias_another_preview_or_source() {
     let link = root.join("source-link");
     symlink(&source, &link).unwrap();
     assert!(import_skin(root, &id, &link).is_err());
-    let path = skin_path(root, &id).unwrap();
+    let (_, path) = indexed(root, &id).unwrap();
     let cache = path.parent().unwrap();
     symlink(root, cache).unwrap();
     assert!(skin(root, &id).is_err());
@@ -201,7 +280,7 @@ fn official_texture_refresh_offline_reuse_and_revert_to_default() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     index(root, &[(ID, "Player")]);
-    let path = skin_path(root, ID).unwrap();
+    let (_, path) = indexed(root, ID).unwrap();
     let profile = format!("https://sessionserver.mojang.com/session/minecraft/profile/{ID}");
     let cdn = format!("textures.minecraft.net/texture/{HASH}");
     for (scheme, height) in [("http", 32), ("https", 64)] {

@@ -154,15 +154,6 @@ class _NewInstanceState extends State<_NewInstance> {
     }
   }
 
-  String gameKind(String kind) => switch (kind) {
-    'release' => tr('Release', '正式版'),
-    'snapshot' => tr('Snapshot', '快照'),
-    'old_alpha' => 'Alpha',
-    'old_beta' => 'Beta',
-    'experiment' => tr('Experiments', '实验性版本'),
-    _ => kind,
-  };
-
   Widget status(VoidCallback retry) => loadError == null
       ? ActivityIndicator(
           size: 18,
@@ -199,7 +190,7 @@ class _NewInstanceState extends State<_NewInstance> {
                 ChoiceSurface(
                   onPressed: tap,
                   shape: AppShape.all(18),
-                  fill: context.colorScheme.surfaceContainerLow,
+                  fill: SurfaceLevel.card.colorOf(context.colorScheme),
                   child: SizedBox(
                     width: width,
                     height: 126,
@@ -297,6 +288,30 @@ class _NewInstanceState extends State<_NewInstance> {
         () => go(_CreationStep.identity),
       _ => null,
     };
+    void back() => revisit(
+      step == _CreationStep.identity ? labels.length - 2 : step.index - 1,
+    );
+    final forward = switch (step) {
+      _CreationStep.game || _CreationStep.build => FilledButton(
+        key: ValueKey(next != null),
+        onPressed: next,
+        child: Text(tr('Next', '下一步')),
+      ),
+      _CreationStep.identity => ListenableBuilder(
+        listenable: draft.name,
+        builder: (context, _) => FilledButton(
+          key: ValueKey(canCreate),
+          onPressed: canCreate ? submit : null,
+          child: Text(busy ? tr('Creating…', '正在创建…') : tr('Create', '创建')),
+        ),
+      ),
+      _ => null,
+    };
+    Widget actions([Widget? search]) => CreationActions(
+      back: busy ? null : back,
+      next: forward,
+      search: search,
+    );
     final body = switch (step) {
       _CreationStep.source => sourceGrid(),
       _CreationStep.game =>
@@ -310,57 +325,13 @@ class _NewInstanceState extends State<_NewInstance> {
                 label: (v) => v.id,
                 detail: (v) => gameKind(v.kind),
                 matchesKind: (v) => kinds.contains(v.kind),
-                filters: (refresh) => Wrap(
-                  spacing: 10,
-                  runSpacing: 4,
-                  children: [
-                    for (final kind in [
-                      'release',
-                      'snapshot',
-                      'old_beta',
-                      'old_alpha',
-                      'experiment',
-                    ])
-                      Builder(
-                        builder: (context) {
-                          void toggle() {
-                            if (!kinds.remove(kind)) kinds.add(kind);
-                            refresh();
-                          }
-
-                          return ChoiceSurface(
-                            onPressed: toggle,
-                            fill: const Color(0x00000000),
-                            selected: kinds.contains(kind),
-                            shape: AppShape.all(8),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                ExcludeFocus(
-                                  child: ExcludeSemantics(
-                                    child: IgnorePointer(
-                                      child: SizedBox.square(
-                                        dimension: 32,
-                                        child: OverflowBox(
-                                          maxHeight: 48,
-                                          maxWidth: 48,
-                                          child: Checkbox(
-                                            value: kinds.contains(kind),
-                                            onChanged: (_) => toggle(),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                Text(gameKind(kind)),
-                                const SizedBox(width: 4),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
-                  ],
+                actions: actions,
+                filters: (refresh) => VersionFilters(
+                  selected: kinds,
+                  onToggle: (kind) {
+                    if (!kinds.remove(kind)) kinds.add(kind);
+                    refresh();
+                  },
                 ),
                 canSelect: (v) => v.supported,
                 hint: tr('Search Minecraft versions', '搜索 Minecraft 版本'),
@@ -390,6 +361,7 @@ class _NewInstanceState extends State<_NewInstance> {
             ? Center(child: status(() => select(game!, loader)))
             : _VersionList<String>(
                 controller: buildQuery,
+                actions: actions,
                 onConfirm: () => go(_CreationStep.identity),
                 items: builds,
                 selected: loaderVersion,
@@ -434,34 +406,7 @@ class _NewInstanceState extends State<_NewInstance> {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(color: context.colorScheme.error),
             ),
-          if (step != _CreationStep.source)
-            CreationActions(
-              back: busy
-                  ? null
-                  : () => revisit(
-                      step == _CreationStep.identity
-                          ? labels.length - 2
-                          : step.index - 1,
-                    ),
-              next: switch (step) {
-                _CreationStep.game || _CreationStep.build => FilledButton(
-                  key: ValueKey(next != null),
-                  onPressed: next,
-                  child: Text(tr('Next', '下一步')),
-                ),
-                _CreationStep.identity => ListenableBuilder(
-                  listenable: draft.name,
-                  builder: (context, _) => FilledButton(
-                    key: ValueKey(canCreate),
-                    onPressed: canCreate ? submit : null,
-                    child: Text(
-                      busy ? tr('Creating…', '正在创建…') : tr('Create', '创建'),
-                    ),
-                  ),
-                ),
-                _ => null,
-              },
-            ),
+          if (step != _CreationStep.source && body is! _VersionList) actions(),
         ],
       ),
     );
@@ -477,6 +422,7 @@ class _VersionList<T extends Object> extends StatefulWidget {
     required this.onSelect,
     required this.onConfirm,
     required this.onVisibility,
+    required this.actions,
     required this.controller,
     required this.hint,
     this.detail,
@@ -492,6 +438,7 @@ class _VersionList<T extends Object> extends StatefulWidget {
   final bool Function(T)? canSelect;
   final bool Function(T)? matchesKind;
   final Widget Function(VoidCallback)? filters;
+  final Widget Function(Widget) actions;
   final ValueChanged<T> onSelect;
   final VoidCallback onConfirm;
   final ValueChanged<bool> onVisibility;
@@ -593,39 +540,34 @@ class _VersionListState<T extends Object> extends State<_VersionList<T>>
   @override
   Widget build(BuildContext context) {
     final colors = context.colorScheme;
+    final field = CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.arrowUp): () => move(-1),
+        const SingleActivator(LogicalKeyboardKey.arrowDown): () => move(1),
+      },
+      child: SearchField(
+        autofocus: true,
+        controller: widget.controller,
+        hintText: widget.hint,
+        autocorrect: false,
+        fill: colors.surfaceContainerHighest,
+        height: 40,
+        onChanged: search,
+        onSubmitted: () {
+          final match = matches.contains(widget.selected)
+              ? widget.selected
+              : matches
+                    .where((v) => widget.canSelect?.call(v) ?? true)
+                    .firstOrNull;
+          if (match == null) return;
+          widget.onSelect(match);
+          widget.onConfirm();
+        },
+      ),
+    );
     return Column(
-      spacing: 6,
+      spacing: 8,
       children: [
-        CallbackShortcuts(
-          bindings: {
-            const SingleActivator(LogicalKeyboardKey.arrowUp): () => move(-1),
-            const SingleActivator(LogicalKeyboardKey.arrowDown): () => move(1),
-          },
-          child: SearchField(
-            autofocus: true,
-            controller: widget.controller,
-            hintText: widget.hint,
-            autocorrect: false,
-            fill: colors.surfaceContainerHighest,
-            height: 44,
-            onChanged: search,
-            onSubmitted: () {
-              final match = matches.contains(widget.selected)
-                  ? widget.selected
-                  : matches
-                        .where((v) => widget.canSelect?.call(v) ?? true)
-                        .firstOrNull;
-              if (match == null) return;
-              widget.onSelect(match);
-              widget.onConfirm();
-            },
-          ),
-        ),
-        if (widget.filters case final filters?)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: filters(() => search(widget.controller.text, animate: true)),
-          ),
         Expanded(
           child: ShaderMask(
             blendMode: BlendMode.dstIn,
@@ -703,6 +645,9 @@ class _VersionListState<T extends Object> extends State<_VersionList<T>>
             ),
           ),
         ),
+        if (widget.filters case final filters?)
+          filters(() => search(widget.controller.text, animate: true)),
+        widget.actions(field),
       ],
     );
   }
@@ -713,12 +658,11 @@ class _VersionListState<T extends Object> extends State<_VersionList<T>>
     final detail = enabled
         ? widget.detail?.call(item)
         : tr('Unsupported', '不支持');
-    final ink = selected ? colors.onPrimary : colors.onSurface;
+    final ink = selected ? colors.onPrimaryContainer : colors.onSurface;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: SelectionSurface(
         height: rowHeight - 4,
-        fill: selected ? colors.primary : colors.surfaceContainerLow,
         selected: selected,
         onPressed: enabled ? () => widget.onSelect(item) : null,
         padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -740,7 +684,25 @@ class _VersionListState<T extends Object> extends State<_VersionList<T>>
                   color: selected ? ink : colors.onSurfaceVariant,
                 ),
               ),
-            if (selected) GlyphIcon(Glyphs.check, size: 22, color: ink),
+            TweenAnimationBuilder<double>(
+              tween: Tween(end: selected ? 1 : 0),
+              duration: context.motionDuration(
+                const Duration(milliseconds: 200),
+              ),
+              curve: Curves.easeOutCubic,
+              builder: (_, amount, child) => ClipRect(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  widthFactor: amount,
+                  child: Opacity(opacity: amount, child: child),
+                ),
+              ),
+              child: GlyphIcon(
+                Glyphs.check,
+                size: 22,
+                color: colors.onPrimaryContainer,
+              ),
+            ),
           ],
         ),
       ),

@@ -151,9 +151,6 @@ class _AccountCardState extends State<_AccountCard> {
             SelectionSurface(
               height: widget.height,
               corner: AppCorner.lg,
-              fill: p.selected
-                  ? colors.primaryContainer
-                  : SurfaceLevel.card.colorOf(colors),
               selected: p.selected,
               onPressed: widget.enabled
                   ? () {

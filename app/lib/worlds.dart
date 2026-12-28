@@ -187,6 +187,7 @@ class _WorldsState extends State<_Worlds> {
               for (final target in targets)
                 Card(
                   isSelected: selected == target,
+                  fill: context.colorScheme.choiceFill(selected == target),
                   onPressed: () => update(() => selected = target),
                   child: ListRow(
                     title: Text(label(target)),

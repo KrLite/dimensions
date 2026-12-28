@@ -224,7 +224,7 @@ class _SkinPickerState extends State<_SkinPicker> {
         child: ChoiceSurface(
           selected: selected,
           shape: AppShape.all(14),
-          fill: selected ? colors.primaryContainer : colors.surfaceContainerLow,
+          fill: colors.choiceFill(selected),
           onPressed: () => setState(() {
             name = key;
             error = null;
@@ -274,7 +274,7 @@ class _SkinPickerState extends State<_SkinPicker> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 414),
           child: Surface(
-            color: SurfaceLevel.card.colorOf(colors),
+            color: colors.surfaceContainerLow,
             shape: AppShape.all(AppCorner.alert),
             clipBehavior: Clip.antiAlias,
             child: AbsorbPointer(
@@ -294,6 +294,7 @@ class _SkinPickerState extends State<_SkinPicker> {
                       children: [
                         _SettingMenu<bool>(
                           title: tr('Player Model', '玩家模型'),
+                          glyph: _person,
                           selected: slim,
                           choices: {
                             false: tr('Steve (Standard Arms)', 'Steve（标准手臂）'),

@@ -510,9 +510,7 @@ class _SettingsGroup extends StatelessWidget {
   Widget build(BuildContext context) {
     final heading = title;
     final card = Surface(
-      color: heading == null
-          ? context.colorScheme.surfaceContainerLow
-          : SurfaceLevel.card.colorOf(context.colorScheme),
+      color: SurfaceLevel.card.colorOf(context.colorScheme),
       shape: AppShape.lg,
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -571,7 +569,7 @@ class _MenuRoute extends AnchoredPopupRoute<void> {
 class _SettingMenu<T> extends StatelessWidget {
   const _SettingMenu({
     required this.title,
-    this.glyph,
+    required this.glyph,
     required this.selected,
     required this.choices,
     required this.onChanged,
@@ -580,7 +578,7 @@ class _SettingMenu<T> extends StatelessWidget {
     this.separateFirst = false,
   });
   final String title;
-  final Glyph? glyph;
+  final Glyph glyph;
   final String? subtitle;
   final T selected;
   final Map<T, String> choices;
@@ -591,7 +589,7 @@ class _SettingMenu<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     final value = subtitle ?? choices[selected]!;
     return ListRow(
-      leading: glyph == null ? null : GlyphIcon(glyph!, size: 20),
+      leading: GlyphIcon(glyph, size: 20),
       minHeight: 52,
       title: Text(title),
       trailing: Builder(
@@ -934,9 +932,7 @@ class _Appearance extends StatelessWidget {
                 shape: AppShape.all(13),
                 selected: value == key,
                 onPressed: () => select(key),
-                fill: value == key
-                    ? colors.primaryContainer
-                    : colors.surfaceContainerLow,
+                fill: colors.choiceFill(value == key),
                 padding: const EdgeInsets.all(7),
                 child: Column(
                   spacing: 6,

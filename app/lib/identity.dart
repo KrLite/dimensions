@@ -4,6 +4,7 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import 'motion.dart';
+import 'selection.dart';
 import 'src/rust/api.dart';
 import 'strings.dart';
 import 'step_indicator.dart';
@@ -58,15 +59,21 @@ class InstanceIcon extends StatelessWidget {
 }
 
 class CreationActions extends StatelessWidget {
-  const CreationActions({super.key, required this.back, this.next});
+  const CreationActions({
+    super.key,
+    required this.back,
+    this.next,
+    this.search,
+  });
   final VoidCallback? back;
-  final Widget? next;
+  final Widget? next, search;
 
   @override
   Widget build(BuildContext context) => Row(
     mainAxisAlignment: MainAxisAlignment.end,
     spacing: 8,
     children: [
+      if (search case final field?) Expanded(child: field),
       TextButton(
         key: ValueKey(('back', back != null)),
         onPressed: back,
@@ -129,7 +136,7 @@ class _CreationSheetState extends State<CreationSheet> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 560),
               child: Surface(
-                color: SurfaceLevel.card.colorOf(context.colorScheme),
+                color: context.colorScheme.surfaceContainerLow,
                 shape: AppShape.all(AppCorner.alert),
                 clipBehavior: Clip.antiAlias,
                 child: Stack(
@@ -289,7 +296,6 @@ class SelectionSurface extends StatelessWidget {
     super.key,
     required this.selected,
     required this.height,
-    required this.fill,
     required this.onPressed,
     required this.child,
     required this.padding,
@@ -297,7 +303,6 @@ class SelectionSurface extends StatelessWidget {
   });
   final bool selected;
   final double height, corner;
-  final Color fill;
   final VoidCallback? onPressed;
   final EdgeInsets padding;
   final Widget child;
@@ -309,7 +314,7 @@ class SelectionSurface extends StatelessWidget {
     duration: context.motionDuration(const Duration(milliseconds: 200)),
     builder: (_, radius, content) => ChoiceSurface(
       shape: AppShape.all(radius),
-      fill: fill,
+      fill: context.colorScheme.choiceFill(selected),
       selected: selected,
       padding: padding,
       onPressed: onPressed,
@@ -437,9 +442,7 @@ class _InstanceIdentityState extends State<InstanceIdentity> {
                         child: ChoiceSurface(
                           selected: draft.icon == icon.key,
                           shape: AppShape.all(12),
-                          fill: draft.icon == icon.key
-                              ? colors.primaryContainer
-                              : colors.surfaceContainerLow,
+                          fill: colors.choiceFill(draft.icon == icon.key),
                           onPressed: () =>
                               setState(() => draft.icon = icon.key),
                           child: SizedBox(

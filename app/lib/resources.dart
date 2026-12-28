@@ -303,9 +303,7 @@ extension _ResourceViews on _LibraryState {
                       padding: const EdgeInsets.only(bottom: 6),
                       child: Card(
                         isSelected: selected,
-                        fill: selected
-                            ? context.colorScheme.primary.withValues(alpha: .16)
-                            : null,
+                        fill: context.colorScheme.choiceFill(selected),
                         onPressed: () => choose(item),
                         child: ListRow(
                           leading: icon(item),

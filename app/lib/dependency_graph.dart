@@ -3,6 +3,7 @@ import 'dart:math' show max, min;
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import 'selection.dart';
 import 'src/rust/api.dart';
 import 'strings.dart';
 
@@ -105,9 +106,7 @@ class _DependencyGraphState extends State<DependencyGraph> {
               shape: AppShape.md,
               look: PressLook.tint,
               selected: selected,
-              fill: selected
-                  ? colors.primaryContainer
-                  : colors.surfaceContainerHigh,
+              fill: colors.choiceFill(selected),
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               onPressed: () {
                 if (!selected) setState(() => _selected = i);

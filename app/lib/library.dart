@@ -486,9 +486,7 @@ class _LibraryState extends State<_Library> {
                       child: Card(
                         isSelected: checked,
                         inert: inert,
-                        fill: checked
-                            ? context.colorScheme.primary.withValues(alpha: .16)
-                            : null,
+                        fill: context.colorScheme.choiceFill(checked),
                         onPressed: inert ? null : choose,
                         child: ListRow(
                           leading: InstanceIcon(

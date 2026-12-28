@@ -8,6 +8,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge.dart'
 import 'package:prism_ui/prism_ui.dart';
 
 import 'identity.dart';
+import 'selection.dart';
 import 'src/rust/api.dart';
 import 'strings.dart';
 
@@ -262,20 +263,7 @@ class _PackBrowserState extends State<PackBrowser> {
           : Column(
               spacing: 12,
               children: [
-                if (item == null)
-                  SearchField(
-                    controller: query,
-                    autofocus: true,
-                    autocorrect: false,
-                    hintText: tr(
-                      'Search $provider modpacks',
-                      '搜索 $provider 整合包',
-                    ),
-                    fill: context.colorScheme.surfaceContainerHigh,
-                    onChanged: changeQuery,
-                    onSubmitted: search,
-                  )
-                else
+                if (item != null)
                   Align(
                     alignment: Alignment.centerLeft,
                     child: Text(
@@ -308,6 +296,21 @@ class _PackBrowserState extends State<PackBrowser> {
                 Expanded(child: item == null ? results() : versionList()),
                 CreationActions(
                   back: () => revisit(item == null ? 0 : 1),
+                  search: item == null
+                      ? SearchField(
+                          controller: query,
+                          autofocus: true,
+                          autocorrect: false,
+                          hintText: tr(
+                            'Search $provider modpacks',
+                            '搜索 $provider 整合包',
+                          ),
+                          height: 40,
+                          fill: context.colorScheme.surfaceContainerHigh,
+                          onChanged: changeQuery,
+                          onSubmitted: search,
+                        )
+                      : null,
                   next: item == null && preview != null
                       ? FilledButton(
                           key: ValueKey(activity == null),
@@ -392,9 +395,7 @@ class _PackBrowserState extends State<PackBrowser> {
         return ChoiceSurface(
           shape: AppShape.all(12),
           selected: selected == item,
-          fill: selected == item
-              ? context.colorScheme.primaryContainer
-              : context.colorScheme.surfaceContainerLow,
+          fill: context.colorScheme.choiceFill(selected == item),
           onPressed: () => setState(() => preview = item),
           child: ListRow(
             leading: projectIcon(item, 40),

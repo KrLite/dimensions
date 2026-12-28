@@ -370,7 +370,7 @@ class _TitleBar extends StatelessWidget {
                             inner: 6,
                             background: overArtwork
                                 ? const Color(0x00000000)
-                                : navigation.colorScheme.secondaryContainer,
+                                : colors.choiceFill(false, solid: true),
                             semanticLabel: label,
                             onTap: () => go(page),
                             builder: (color) {

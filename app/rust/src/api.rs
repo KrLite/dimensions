@@ -1,7 +1,9 @@
 use crate::frb_generated::StreamSink;
 use dimensions_core::{
-    accounts, curseforge, library, migration, modrinth, mods, pack, preferences, reuse,
+    accounts, assets, curseforge, library, migration, modrinth, mods, network, pack, preferences,
+    reuse,
     runtime::{self, Phase},
+    worlds,
 };
 use std::{
     fs,
@@ -179,6 +181,33 @@ pub fn settings_save(preview: bool, value: AppSettings) -> Result<(), String> {
     )
 }
 
+pub struct DownloadSettings {
+    pub proxy: String,
+    pub offline: bool,
+}
+
+pub fn download_settings(preview: bool) -> Result<DownloadSettings, String> {
+    let value = network::load(&data(preview)?)?;
+    Ok(DownloadSettings {
+        proxy: value.proxy,
+        offline: value.offline,
+    })
+}
+
+pub fn save_download_settings(preview: bool, value: DownloadSettings) -> Result<(), String> {
+    network::save(
+        &data(preview)?,
+        network::Settings {
+            proxy: value.proxy,
+            offline: value.offline,
+        },
+    )
+}
+
+pub fn download_cache_bytes(preview: bool) -> Result<u64, String> {
+    network::cache_size(&data(preview)?)
+}
+
 pub struct MigrationReview {
     pub fingerprint: String,
     pub name: String,
@@ -212,25 +241,27 @@ pub fn import_launcher(
     let root = data(preview)?;
     let _stable = storage(&root, false)?;
     let source = Path::new(&source);
-    if reuse {
-        let launcher = source
-            .parent()
-            .filter(|parent| parent.ends_with("instances"))
-            .and_then(Path::parent)
-            .ok_or("Select a folder under the launcher's instances directory")?;
-        let review = migration::inspect(source)?;
-        if review.fingerprint != fingerprint {
-            return Err("Source changed. Review it again.".into());
+    network::with_settings(&root, || {
+        if reuse {
+            let launcher = source
+                .parent()
+                .filter(|parent| parent.ends_with("instances"))
+                .and_then(Path::parent)
+                .ok_or("Select a folder under the launcher's instances directory")?;
+            let review = migration::inspect(source)?;
+            if review.fingerprint != fingerprint {
+                return Err("Source changed. Review it again.".into());
+            }
+            let _lock = runtime::lock(&root)?;
+            reuse::reuse(
+                &root,
+                launcher,
+                &review.version,
+                review.fabric.then_some(review.loader.as_str()),
+            )?;
         }
-        let _lock = runtime::lock(&root)?;
-        reuse::reuse(
-            &root,
-            launcher,
-            &review.version,
-            review.fabric.then_some(review.loader.as_str()),
-        )?;
-    }
-    migration::import(&root, source, name, &fingerprint).map(|row| instance(&root, row))
+        migration::import(&root, source, name, &fingerprint).map(|row| instance(&root, row))
+    })
 }
 
 pub fn batch_archive(preview: bool, ids: Vec<String>, archived: bool) -> Result<(), String> {
@@ -363,17 +394,20 @@ pub struct GameVersion {
 }
 pub fn game_versions(preview: bool, refresh: bool) -> Result<Vec<GameVersion>, String> {
     use dimensions_core::manifest;
-    let cache = data(preview)?.join("runtime");
-    let rows = if refresh {
-        manifest::catalog(&cache, true)?
-    } else {
-        let local = manifest::catalog(&cache, false)?;
-        if local.len() <= 3 {
-            manifest::catalog(&cache, true).unwrap_or(local)
+    let root = data(preview)?;
+    let cache = root.join("runtime");
+    let rows = network::with_settings(&root, || {
+        if refresh {
+            manifest::catalog(&cache, true)
         } else {
-            local
+            let local = manifest::catalog(&cache, false)?;
+            if local.len() <= 3 {
+                Ok(manifest::catalog(&cache, true).unwrap_or(local))
+            } else {
+                Ok(local)
+            }
         }
-    };
+    })?;
     Ok(rows
         .into_iter()
         .map(|v| GameVersion {
@@ -384,7 +418,10 @@ pub fn game_versions(preview: bool, refresh: bool) -> Result<Vec<GameVersion>, S
         .collect())
 }
 pub fn loader_versions(preview: bool, game: String, loader: String) -> Result<Vec<String>, String> {
-    dimensions_core::loader_versions(&data(preview)?.join("runtime"), &game, &loader)
+    let root = data(preview)?;
+    network::with_settings(&root, || {
+        dimensions_core::loader_versions(&root.join("runtime"), &game, &loader)
+    })
 }
 fn selected_loader(loader: &str, version: Option<String>) -> Result<library::Loader, String> {
     use library::Loader;
@@ -408,7 +445,10 @@ pub fn change_instance_version(
     let root = data(preview)?;
     let _stable = storage(&root, false)?;
     let loader = selected_loader(&loader, loader_version)?;
-    library::change_version(&root, &id, version, loader).map(|v| instance(&root, v))
+    network::with_settings(&root, || {
+        library::change_version(&root, &id, version, loader)
+    })
+    .map(|v| instance(&root, v))
 }
 
 pub fn copy_instance_with_version(
@@ -422,7 +462,10 @@ pub fn copy_instance_with_version(
     let root = data(preview)?;
     let _stable = storage(&root, false)?;
     let loader = selected_loader(&loader, loader_version)?;
-    migration::duplicate_as(&root, &id, name, Some((version, loader))).map(|v| instance(&root, v))
+    network::with_settings(&root, || {
+        migration::duplicate_as(&root, &id, name, Some((version, loader)))
+    })
+    .map(|v| instance(&root, v))
 }
 
 pub fn can_undo_instance_version(id: String, preview: bool) -> Result<bool, String> {
@@ -434,7 +477,79 @@ pub fn can_undo_instance_version(id: String, preview: bool) -> Result<bool, Stri
 pub fn undo_instance_version(id: String, preview: bool) -> Result<Instance, String> {
     let root = data(preview)?;
     let _stable = storage(&root, false)?;
-    library::undo_version(&root, &id).map(|v| instance(&root, v))
+    network::with_settings(&root, || library::undo_version(&root, &id)).map(|v| instance(&root, v))
+}
+
+pub struct InstanceLayout {
+    pub id: String,
+    pub group: String,
+    pub template: bool,
+}
+
+pub fn instance_layouts(preview: bool) -> Result<Vec<InstanceLayout>, String> {
+    let root = data(preview)?;
+    Ok(library::list(&root.join("instances"))?
+        .into_iter()
+        .filter_map(|row| {
+            matches!(migration::development(&root, &row), Ok(None)).then_some(InstanceLayout {
+                id: row.id,
+                group: row.group,
+                template: row.template,
+            })
+        })
+        .collect())
+}
+
+pub fn group_instances(preview: bool, ids: Vec<String>, group: String) -> Result<(), String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    library::organize(&root, &ids, &group)
+}
+
+pub fn set_instance_template(preview: bool, id: String, template: bool) -> Result<(), String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    library::set_template(&root, &id, template)
+}
+
+pub fn create_from_template(preview: bool, id: String, name: String) -> Result<Instance, String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    migration::from_template(&root, &id, name).map(|row| instance(&root, row))
+}
+
+pub struct LaunchSettings {
+    pub width: u32,
+    pub height: u32,
+    pub fullscreen: bool,
+    pub min_memory_mb: u32,
+}
+
+pub fn instance_launch_settings(preview: bool, id: String) -> Result<LaunchSettings, String> {
+    let value = runtime::instance(&data(preview)?, &id)?.launch;
+    Ok(LaunchSettings {
+        width: value.width,
+        height: value.height,
+        fullscreen: value.fullscreen,
+        min_memory_mb: value.min_memory_mb,
+    })
+}
+
+pub fn save_instance_launch_settings(
+    preview: bool,
+    id: String,
+    value: LaunchSettings,
+) -> Result<(), String> {
+    library::save_launch(
+        &data(preview)?,
+        &id,
+        library::LaunchSettings {
+            width: value.width,
+            height: value.height,
+            fullscreen: value.fullscreen,
+            min_memory_mb: value.min_memory_mb,
+        },
+    )
 }
 
 pub struct InstanceJava {
@@ -478,7 +593,9 @@ pub fn create_instance(
 ) -> Result<Instance, String> {
     let root = data(preview)?;
     let loader = selected_loader(&loader, loader_version)?;
-    dimensions_core::prepare_instance(&root.join("runtime"), &version, &loader)?;
+    network::with_settings(&root, || {
+        dimensions_core::prepare_instance(&root.join("runtime"), &version, &loader)
+    })?;
     library::create_with_memory(
         &root.join("instances"),
         name,
@@ -592,7 +709,8 @@ pub struct Progress {
 static PREPARING: Mutex<Option<(String, std::sync::Arc<AtomicBool>)>> = Mutex::new(None);
 
 pub fn panorama(version: String, preview: bool) -> Result<Vec<String>, String> {
-    dimensions_core::panorama::load(&data(preview)?, &version)
+    let root = data(preview)?;
+    network::with_settings(&root, || dimensions_core::panorama::load(&root, &version))
 }
 
 pub fn cancel_launch(id: String) -> bool {
@@ -1082,17 +1200,18 @@ pub struct ModPlan {
     pub digest: String,
 }
 pub fn search_mods(id: String, preview: bool, query: String) -> Result<Vec<Project>, String> {
-    let row = runtime::instance(&data(preview)?, &id)?;
-    Ok(
-        modrinth::search(&query, &row.version, mods::Target::for_instance(&row)?)?
-            .into_iter()
-            .map(|p| Project {
-                id: p.id,
-                title: p.title,
-                description: p.description,
-            })
-            .collect(),
-    )
+    let root = data(preview)?;
+    let row = runtime::instance(&root, &id)?;
+    Ok(network::with_settings(&root, || {
+        modrinth::search(&query, &row.version, mods::Target::for_instance(&row)?)
+    })?
+    .into_iter()
+    .map(|p| Project {
+        id: p.id,
+        title: p.title,
+        description: p.description,
+    })
+    .collect())
 }
 pub fn plan_mod(
     id: String,
@@ -1102,8 +1221,39 @@ pub fn plan_mod(
 ) -> Result<ModPlan, String> {
     let _stable = storage(&data(preview)?, false)?;
     let (folder, mc, target, _) = mod_game(preview, &id)?;
-    let plan = modrinth::plan(&folder, &project, &mc, repair.as_deref(), target)?;
-    Ok(ModPlan {
+    network::with_settings(&data(preview)?, || {
+        modrinth::plan(&folder, &project, &mc, repair.as_deref(), target)
+    })
+    .map(mod_plan)
+}
+
+pub fn plan_mod_batch(id: String, preview: bool, projects: Vec<String>) -> Result<ModPlan, String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    let (folder, mc, target, _) = mod_game(preview, &id)?;
+    network::with_settings(&root, || {
+        modrinth::plan_batch(&folder, &projects, &mc, target)
+    })
+    .map(mod_plan)
+}
+
+pub fn install_mod_batch(
+    id: String,
+    preview: bool,
+    projects: Vec<String>,
+    digest: String,
+) -> Result<(), String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    let _lock = runtime::instance_lock(&root, &id)?;
+    let (folder, mc, target, _) = mod_game(preview, &id)?;
+    network::with_settings(&root, || {
+        modrinth::install_batch(&folder, &projects, &mc, &digest, target)
+    })
+}
+
+fn mod_plan(plan: modrinth::Plan) -> ModPlan {
+    ModPlan {
         replacing: plan.replacing,
         releases: plan
             .releases
@@ -1117,7 +1267,7 @@ pub fn plan_mod(
             .collect(),
         files: plan.files,
         digest: plan.digest,
-    })
+    }
 }
 pub fn install_mod(
     id: String,
@@ -1129,7 +1279,9 @@ pub fn install_mod(
     let _stable = storage(&data(preview)?, false)?;
     let _lock = runtime::instance_lock(&data(preview)?, &id)?;
     let (folder, mc, target, _) = mod_game(preview, &id)?;
-    modrinth::install(&folder, &project, &mc, &digest, repair.as_deref(), target)
+    network::with_settings(&data(preview)?, || {
+        modrinth::install(&folder, &project, &mc, &digest, repair.as_deref(), target)
+    })
 }
 
 pub struct LocalPack {
@@ -1142,18 +1294,50 @@ pub struct LocalPack {
 
 pub fn list_packs(id: String, preview: bool, shaders: bool) -> Result<Vec<LocalPack>, String> {
     let _stable = storage(&data(preview)?, false)?;
-    Ok(
-        dimensions_core::assets::list(&game(preview, &id)?, shaders)?
-            .into_iter()
-            .map(|p| LocalPack {
-                name: p.name,
-                valid: p.valid,
-                enabled: p.enabled,
-                folder: p.folder,
-                bytes: p.bytes as i64,
-            })
-            .collect(),
-    )
+    assets::list(&game(preview, &id)?, shaders).map(local_packs)
+}
+
+fn local_packs(packs: Vec<assets::Pack>) -> Vec<LocalPack> {
+    packs
+        .into_iter()
+        .map(|p| LocalPack {
+            name: p.name,
+            valid: p.valid,
+            enabled: p.enabled,
+            folder: p.folder,
+            bytes: p.bytes as i64,
+        })
+        .collect()
+}
+
+pub fn list_datapacks(preview: bool, id: String, folder: String) -> Result<Vec<LocalPack>, String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    worlds::list_datapacks(&world_game(&root, &id)?, &folder).map(local_packs)
+}
+
+pub fn import_datapack(
+    preview: bool,
+    id: String,
+    folder: String,
+    path: String,
+) -> Result<(), String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    let _lock = runtime::instance_lock(&root, &id)?;
+    worlds::import_datapack(&world_game(&root, &id)?, &folder, Path::new(&path))
+}
+
+pub fn toggle_datapack(
+    preview: bool,
+    id: String,
+    folder: String,
+    name: String,
+) -> Result<(), String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    let _lock = runtime::instance_lock(&root, &id)?;
+    worlds::toggle_datapack(&world_game(&root, &id)?, &folder, &name)
 }
 
 pub fn import_pack(id: String, preview: bool, shaders: bool, path: String) -> Result<(), String> {
@@ -1212,11 +1396,81 @@ fn releases(rows: Vec<pack::PackRelease>) -> Vec<PackRelease> {
         })
         .collect()
 }
-pub fn search_packs(query: String, offset: u32) -> Result<Vec<PackProject>, String> {
-    pack::search(&query, offset).map(projects)
+pub fn search_packs(
+    query: String,
+    offset: u32,
+    preview: Option<bool>,
+) -> Result<Vec<PackProject>, String> {
+    network::with_settings(&data(preview.unwrap_or_default())?, || {
+        pack::search(&query, offset)
+    })
+    .map(projects)
 }
-pub fn pack_releases(project: String) -> Result<Vec<PackRelease>, String> {
-    pack::releases(&project).map(releases)
+pub fn pack_releases(project: String, preview: Option<bool>) -> Result<Vec<PackRelease>, String> {
+    network::with_settings(&data(preview.unwrap_or_default())?, || {
+        pack::releases(&project)
+    })
+    .map(releases)
+}
+
+pub fn search_content(
+    preview: bool,
+    id: String,
+    kind: String,
+    query: String,
+    offset: u32,
+) -> Result<Vec<PackProject>, String> {
+    let root = data(preview)?;
+    let row = runtime::instance(&root, &id)?;
+    network::with_settings(&root, || {
+        pack::search_content(&kind, &query, &row.version, offset)
+    })
+    .map(projects)
+}
+
+pub fn content_releases(
+    preview: bool,
+    id: String,
+    kind: String,
+    project: String,
+) -> Result<Vec<PackRelease>, String> {
+    let root = data(preview)?;
+    let row = runtime::instance(&root, &id)?;
+    network::with_settings(&root, || {
+        pack::content_releases(&kind, &project, &row.version)
+    })
+    .map(releases)
+}
+
+pub fn install_content(
+    preview: bool,
+    id: String,
+    kind: String,
+    project: String,
+    version: String,
+    folder: Option<String>,
+) -> Result<(), String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    let _lock = runtime::instance_lock(&root, &id)?;
+    let row = runtime::instance(&root, &id)?;
+    let game = world_game(&root, &id)?;
+    let fetch = || {
+        network::with_settings(&root, || {
+            pack::fetch_content(
+                &root.join("runtime"),
+                &kind,
+                &project,
+                &version,
+                &row.version,
+            )
+        })
+    };
+    match (kind.as_str(), folder.as_deref()) {
+        ("datapack", Some(world)) => worlds::download_datapack(&game, world, fetch),
+        ("resourcepack" | "shader", None) => assets::import(&game, kind == "shader", &fetch()?),
+        _ => Err("Select a world for data packs only".into()),
+    }
 }
 pub fn curseforge_configured() -> bool {
     curseforge::configured()
@@ -1225,11 +1479,22 @@ pub fn search_curseforge(
     kind: String,
     query: String,
     offset: u32,
+    preview: Option<bool>,
 ) -> Result<Vec<PackProject>, String> {
-    curseforge::search(&kind, &query, offset).map(projects)
+    network::with_settings(&data(preview.unwrap_or_default())?, || {
+        curseforge::search(&kind, &query, offset)
+    })
+    .map(projects)
 }
-pub fn curseforge_releases(kind: String, project: String) -> Result<Vec<PackRelease>, String> {
-    curseforge::releases(&kind, &project).map(releases)
+pub fn curseforge_releases(
+    kind: String,
+    project: String,
+    preview: Option<bool>,
+) -> Result<Vec<PackRelease>, String> {
+    network::with_settings(&data(preview.unwrap_or_default())?, || {
+        curseforge::releases(&kind, &project)
+    })
+    .map(releases)
 }
 pub fn fetch_curseforge(
     preview: bool,
@@ -1237,16 +1502,22 @@ pub fn fetch_curseforge(
     project: String,
     version: String,
 ) -> Result<String, String> {
-    curseforge::fetch(&data(preview)?.join("runtime"), &kind, &project, &version)?
-        .into_os_string()
-        .into_string()
-        .map_err(|_| "Invalid content path".into())
+    let root = data(preview)?;
+    network::with_settings(&root, || {
+        curseforge::fetch(&root.join("runtime"), &kind, &project, &version)
+    })?
+    .into_os_string()
+    .into_string()
+    .map_err(|_| "Invalid content path".into())
 }
 pub fn fetch_pack(preview: bool, project: String, version: String) -> Result<String, String> {
-    pack::fetch(&data(preview)?.join("runtime"), &project, &version)?
-        .into_os_string()
-        .into_string()
-        .map_err(|_| "Invalid pack path".into())
+    let root = data(preview)?;
+    network::with_settings(&root, || {
+        pack::fetch(&root.join("runtime"), &project, &version)
+    })?
+    .into_os_string()
+    .into_string()
+    .map_err(|_| "Invalid pack path".into())
 }
 pub struct PackReview {
     pub name: String,
@@ -1297,26 +1568,28 @@ pub fn install_pack(
     PACK_CANCEL.store(false, Ordering::Release);
     let result = data(preview).and_then(|root| {
         let _stable = storage(&root, false)?;
-        pack::install(
-            &root,
-            Path::new(&path),
-            &digest,
-            name,
-            selected,
-            &PACK_CANCEL,
-            &|done, total| {
-                if sink
-                    .add(PackEvent {
-                        done: done as u32,
-                        total: total as u32,
-                        instance: None,
-                    })
-                    .is_err()
-                {
-                    cancel_pack();
-                }
-            },
-        )
+        network::with_settings(&root, || {
+            pack::install(
+                &root,
+                Path::new(&path),
+                &digest,
+                name,
+                selected,
+                &PACK_CANCEL,
+                &|done, total| {
+                    if sink
+                        .add(PackEvent {
+                            done: done as u32,
+                            total: total as u32,
+                            instance: None,
+                        })
+                        .is_err()
+                    {
+                        cancel_pack();
+                    }
+                },
+            )
+        })
         .map(|row| instance(&root, row))
     });
     match result {
@@ -1351,6 +1624,82 @@ mod tests {
         assert_eq!(meter.sample(Phase::Libraries, 50, false), Some(0));
         assert_eq!(meter.sample(Phase::Libraries, 0, true), Some(0));
     }
+    // Exercise the same platform directory lookup as the generated bridge. A child
+    // process keeps HOME and XDG_DATA_HOME out of unrelated parallel tests.
+    #[cfg(unix)]
+    #[test]
+    fn preview_and_release_do_not_share_network_settings_or_runtime_files() {
+        const CHILD: &str = "DIMENSIONS_TEST_NETWORK_ROOT";
+        let Some(home) = std::env::var_os(CHILD) else {
+            let temp = tempfile::tempdir().unwrap();
+            let path = temp.path().canonicalize().unwrap();
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", std::thread::current().name().unwrap()])
+                .env(CHILD, &path)
+                .env("HOME", &path)
+                .env("XDG_DATA_HOME", &path)
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stdout)
+            );
+            return;
+        };
+        let root = data(false).unwrap();
+        let preview = data(true).unwrap();
+        assert!(root.starts_with(&home) && preview.starts_with(&home));
+        assert_ne!(root, preview);
+        save_download_settings(
+            false,
+            DownloadSettings {
+                proxy: "direct".into(),
+                offline: false,
+            },
+        )
+        .unwrap();
+        save_download_settings(
+            true,
+            DownloadSettings {
+                proxy: "http://127.0.0.1:31337".into(),
+                offline: true,
+            },
+        )
+        .unwrap();
+        assert!(!download_settings(false).unwrap().offline);
+        assert!(download_settings(true).unwrap().offline);
+        assert_eq!(download_settings(false).unwrap().proxy, "direct");
+        assert_eq!(
+            download_settings(true).unwrap().proxy,
+            "http://127.0.0.1:31337"
+        );
+        assert_eq!(download_cache_bytes(true).unwrap(), 0);
+        let versions = preview.join("runtime/versions");
+        fs::create_dir_all(&versions).unwrap();
+        let catalog = r#"{"versions":[{"id":"26.3","type":"release","sha1":"8a56e718e635b6285e362744be29149f3402cc6c","url":"https://piston-meta.mojang.com/v1/packages/8a56e718e635b6285e362744be29149f3402cc6c/26.3.json"}]}"#;
+        fs::write(versions.join("version_manifest_v2.json"), catalog).unwrap();
+        let local = game_versions(true, true).unwrap();
+        assert_eq!(local.len(), 1);
+        assert_eq!(local[0].id, "26.3");
+        assert_eq!(download_cache_bytes(true).unwrap(), catalog.len() as u64);
+        assert_eq!(download_cache_bytes(false).unwrap(), 0);
+        fs::create_dir_all(root.join("runtime")).unwrap();
+        fs::write(root.join("runtime/release-only"), b"separate").unwrap();
+        assert_eq!(download_cache_bytes(false).unwrap(), 8);
+        assert_eq!(download_cache_bytes(true).unwrap(), catalog.len() as u64);
+        assert!(save_download_settings(
+            true,
+            DownloadSettings {
+                proxy: "http://user@example.org".into(),
+                offline: false
+            }
+        )
+        .is_err());
+        assert!(download_settings(true).unwrap().offline);
+        assert!(!download_settings(false).unwrap().offline);
+    }
+
     #[test]
     fn damaged_player_does_not_hide_other_instances_or_become_a_regular_game() {
         let tmp = tempfile::tempdir().unwrap();

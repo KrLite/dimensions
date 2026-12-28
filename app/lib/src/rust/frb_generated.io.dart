@@ -43,6 +43,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppSettings dco_decode_box_autoadd_app_settings(dynamic raw);
 
   @protected
+  bool dco_decode_box_autoadd_bool(dynamic raw);
+
+  @protected
+  DownloadSettings dco_decode_box_autoadd_download_settings(dynamic raw);
+
+  @protected
   int dco_decode_box_autoadd_i_32(dynamic raw);
 
   @protected
@@ -52,7 +58,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Instance dco_decode_box_autoadd_instance(dynamic raw);
 
   @protected
+  LaunchSettings dco_decode_box_autoadd_launch_settings(dynamic raw);
+
+  @protected
   DependencyIssue dco_decode_dependency_issue(dynamic raw);
+
+  @protected
+  DownloadSettings dco_decode_download_settings(dynamic raw);
 
   @protected
   GameMod dco_decode_game_mod(dynamic raw);
@@ -79,6 +91,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   InstanceJava dco_decode_instance_java(dynamic raw);
 
   @protected
+  InstanceLayout dco_decode_instance_layout(dynamic raw);
+
+  @protected
+  LaunchSettings dco_decode_launch_settings(dynamic raw);
+
+  @protected
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
@@ -92,6 +110,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Instance> dco_decode_list_instance(dynamic raw);
+
+  @protected
+  List<InstanceLayout> dco_decode_list_instance_layout(dynamic raw);
 
   @protected
   List<LocalPack> dco_decode_list_local_pack(dynamic raw);
@@ -146,6 +167,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
 
   @protected
   int? dco_decode_opt_box_autoadd_i_32(dynamic raw);
@@ -233,6 +257,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppSettings sse_decode_box_autoadd_app_settings(SseDeserializer deserializer);
 
   @protected
+  bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
+  DownloadSettings sse_decode_box_autoadd_download_settings(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   int sse_decode_box_autoadd_i_32(SseDeserializer deserializer);
 
   @protected
@@ -242,7 +274,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Instance sse_decode_box_autoadd_instance(SseDeserializer deserializer);
 
   @protected
+  LaunchSettings sse_decode_box_autoadd_launch_settings(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   DependencyIssue sse_decode_dependency_issue(SseDeserializer deserializer);
+
+  @protected
+  DownloadSettings sse_decode_download_settings(SseDeserializer deserializer);
 
   @protected
   GameMod sse_decode_game_mod(SseDeserializer deserializer);
@@ -269,6 +309,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   InstanceJava sse_decode_instance_java(SseDeserializer deserializer);
 
   @protected
+  InstanceLayout sse_decode_instance_layout(SseDeserializer deserializer);
+
+  @protected
+  LaunchSettings sse_decode_launch_settings(SseDeserializer deserializer);
+
+  @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
@@ -284,6 +330,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Instance> sse_decode_list_instance(SseDeserializer deserializer);
+
+  @protected
+  List<InstanceLayout> sse_decode_list_instance_layout(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<LocalPack> sse_decode_list_local_pack(SseDeserializer deserializer);
@@ -340,6 +391,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
   int? sse_decode_opt_box_autoadd_i_32(SseDeserializer deserializer);
@@ -435,6 +489,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_download_settings(
+    DownloadSettings self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_i_32(int self, SseSerializer serializer);
 
   @protected
@@ -447,8 +510,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_instance(Instance self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_launch_settings(
+    LaunchSettings self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_dependency_issue(
     DependencyIssue self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_download_settings(
+    DownloadSettings self,
     SseSerializer serializer,
   );
 
@@ -477,6 +552,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_instance_java(InstanceJava self, SseSerializer serializer);
 
   @protected
+  void sse_encode_instance_layout(
+    InstanceLayout self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_launch_settings(
+    LaunchSettings self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
@@ -496,6 +583,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_instance(List<Instance> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_instance_layout(
+    List<InstanceLayout> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_local_pack(
@@ -577,6 +670,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_i_32(int? self, SseSerializer serializer);

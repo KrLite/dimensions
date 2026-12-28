@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `data`, `game`, `instance`, `instances_by_kind`, `launch_mode`, `mod_game`, `profiles`, `projects`, `releases`, `run`, `sample`, `selected_loader`, `storage`, `world_game`
+// These functions are ignored because they are not marked as `pub`: `data`, `game`, `instance`, `instances_by_kind`, `launch_mode`, `local_packs`, `mod_game`, `mod_plan`, `profiles`, `projects`, `releases`, `run`, `sample`, `selected_loader`, `storage`, `world_game`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Meter`
 
 Future<List<RecentProject>> recentProjects({required bool preview}) =>
@@ -56,6 +56,20 @@ Future<void> settingsSave({
   required bool preview,
   required AppSettings value,
 }) => RustLib.instance.api.crateApiSettingsSave(preview: preview, value: value);
+
+Future<DownloadSettings> downloadSettings({required bool preview}) =>
+    RustLib.instance.api.crateApiDownloadSettings(preview: preview);
+
+Future<void> saveDownloadSettings({
+  required bool preview,
+  required DownloadSettings value,
+}) => RustLib.instance.api.crateApiSaveDownloadSettings(
+  preview: preview,
+  value: value,
+);
+
+Future<BigInt> downloadCacheBytes({required bool preview}) =>
+    RustLib.instance.api.crateApiDownloadCacheBytes(preview: preview);
 
 Future<MigrationReview> inspectLauncher({required String source}) =>
     RustLib.instance.api.crateApiInspectLauncher(source: source);
@@ -187,6 +201,57 @@ Future<Instance> undoInstanceVersion({
   required bool preview,
 }) =>
     RustLib.instance.api.crateApiUndoInstanceVersion(id: id, preview: preview);
+
+Future<List<InstanceLayout>> instanceLayouts({required bool preview}) =>
+    RustLib.instance.api.crateApiInstanceLayouts(preview: preview);
+
+Future<void> groupInstances({
+  required bool preview,
+  required List<String> ids,
+  required String group,
+}) => RustLib.instance.api.crateApiGroupInstances(
+  preview: preview,
+  ids: ids,
+  group: group,
+);
+
+Future<void> setInstanceTemplate({
+  required bool preview,
+  required String id,
+  required bool template,
+}) => RustLib.instance.api.crateApiSetInstanceTemplate(
+  preview: preview,
+  id: id,
+  template: template,
+);
+
+Future<Instance> createFromTemplate({
+  required bool preview,
+  required String id,
+  required String name,
+}) => RustLib.instance.api.crateApiCreateFromTemplate(
+  preview: preview,
+  id: id,
+  name: name,
+);
+
+Future<LaunchSettings> instanceLaunchSettings({
+  required bool preview,
+  required String id,
+}) => RustLib.instance.api.crateApiInstanceLaunchSettings(
+  preview: preview,
+  id: id,
+);
+
+Future<void> saveInstanceLaunchSettings({
+  required bool preview,
+  required String id,
+  required LaunchSettings value,
+}) => RustLib.instance.api.crateApiSaveInstanceLaunchSettings(
+  preview: preview,
+  id: id,
+  value: value,
+);
 
 Future<InstanceJava> instanceJava({
   required String id,
@@ -408,6 +473,28 @@ Future<ModPlan> planMod({
   repair: repair,
 );
 
+Future<ModPlan> planModBatch({
+  required String id,
+  required bool preview,
+  required List<String> projects,
+}) => RustLib.instance.api.crateApiPlanModBatch(
+  id: id,
+  preview: preview,
+  projects: projects,
+);
+
+Future<void> installModBatch({
+  required String id,
+  required bool preview,
+  required List<String> projects,
+  required String digest,
+}) => RustLib.instance.api.crateApiInstallModBatch(
+  id: id,
+  preview: preview,
+  projects: projects,
+  digest: digest,
+);
+
 Future<void> installMod({
   required String id,
   required bool preview,
@@ -430,6 +517,40 @@ Future<List<LocalPack>> listPacks({
   id: id,
   preview: preview,
   shaders: shaders,
+);
+
+Future<List<LocalPack>> listDatapacks({
+  required bool preview,
+  required String id,
+  required String folder,
+}) => RustLib.instance.api.crateApiListDatapacks(
+  preview: preview,
+  id: id,
+  folder: folder,
+);
+
+Future<void> importDatapack({
+  required bool preview,
+  required String id,
+  required String folder,
+  required String path,
+}) => RustLib.instance.api.crateApiImportDatapack(
+  preview: preview,
+  id: id,
+  folder: folder,
+  path: path,
+);
+
+Future<void> toggleDatapack({
+  required bool preview,
+  required String id,
+  required String folder,
+  required String name,
+}) => RustLib.instance.api.crateApiToggleDatapack(
+  preview: preview,
+  id: id,
+  folder: folder,
+  name: name,
 );
 
 Future<void> importPack({
@@ -469,10 +590,62 @@ Future<void> openPacks({
 Future<List<PackProject>> searchPacks({
   required String query,
   required int offset,
-}) => RustLib.instance.api.crateApiSearchPacks(query: query, offset: offset);
+  bool? preview,
+}) => RustLib.instance.api.crateApiSearchPacks(
+  query: query,
+  offset: offset,
+  preview: preview,
+);
 
-Future<List<PackRelease>> packReleases({required String project}) =>
-    RustLib.instance.api.crateApiPackReleases(project: project);
+Future<List<PackRelease>> packReleases({
+  required String project,
+  bool? preview,
+}) => RustLib.instance.api.crateApiPackReleases(
+  project: project,
+  preview: preview,
+);
+
+Future<List<PackProject>> searchContent({
+  required bool preview,
+  required String id,
+  required String kind,
+  required String query,
+  required int offset,
+}) => RustLib.instance.api.crateApiSearchContent(
+  preview: preview,
+  id: id,
+  kind: kind,
+  query: query,
+  offset: offset,
+);
+
+Future<List<PackRelease>> contentReleases({
+  required bool preview,
+  required String id,
+  required String kind,
+  required String project,
+}) => RustLib.instance.api.crateApiContentReleases(
+  preview: preview,
+  id: id,
+  kind: kind,
+  project: project,
+);
+
+Future<void> installContent({
+  required bool preview,
+  required String id,
+  required String kind,
+  required String project,
+  required String version,
+  String? folder,
+}) => RustLib.instance.api.crateApiInstallContent(
+  preview: preview,
+  id: id,
+  kind: kind,
+  project: project,
+  version: version,
+  folder: folder,
+);
 
 Future<bool> curseforgeConfigured() =>
     RustLib.instance.api.crateApiCurseforgeConfigured();
@@ -481,18 +654,22 @@ Future<List<PackProject>> searchCurseforge({
   required String kind,
   required String query,
   required int offset,
+  bool? preview,
 }) => RustLib.instance.api.crateApiSearchCurseforge(
   kind: kind,
   query: query,
   offset: offset,
+  preview: preview,
 );
 
 Future<List<PackRelease>> curseforgeReleases({
   required String kind,
   required String project,
+  bool? preview,
 }) => RustLib.instance.api.crateApiCurseforgeReleases(
   kind: kind,
   project: project,
+  preview: preview,
 );
 
 Future<String> fetchCurseforge({
@@ -620,6 +797,24 @@ class DependencyIssue {
           installed == other.installed &&
           enabled == other.enabled &&
           repair == other.repair;
+}
+
+class DownloadSettings {
+  final String proxy;
+  final bool offline;
+
+  const DownloadSettings({required this.proxy, required this.offline});
+
+  @override
+  int get hashCode => proxy.hashCode ^ offline.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DownloadSettings &&
+          runtimeType == other.runtimeType &&
+          proxy == other.proxy &&
+          offline == other.offline;
 }
 
 class GameMod {
@@ -833,6 +1028,61 @@ class InstanceJava {
           major == other.major &&
           javaPath == other.javaPath &&
           jvmArgs == other.jvmArgs;
+}
+
+class InstanceLayout {
+  final String id;
+  final String group;
+  final bool template;
+
+  const InstanceLayout({
+    required this.id,
+    required this.group,
+    required this.template,
+  });
+
+  @override
+  int get hashCode => id.hashCode ^ group.hashCode ^ template.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is InstanceLayout &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          group == other.group &&
+          template == other.template;
+}
+
+class LaunchSettings {
+  final int width;
+  final int height;
+  final bool fullscreen;
+  final int minMemoryMb;
+
+  const LaunchSettings({
+    required this.width,
+    required this.height,
+    required this.fullscreen,
+    required this.minMemoryMb,
+  });
+
+  @override
+  int get hashCode =>
+      width.hashCode ^
+      height.hashCode ^
+      fullscreen.hashCode ^
+      minMemoryMb.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LaunchSettings &&
+          runtimeType == other.runtimeType &&
+          width == other.width &&
+          height == other.height &&
+          fullscreen == other.fullscreen &&
+          minMemoryMb == other.minMemoryMb;
 }
 
 class LocalPack {

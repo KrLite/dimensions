@@ -58,6 +58,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GameMod dco_decode_game_mod(dynamic raw);
 
   @protected
+  GameVersion dco_decode_game_version(dynamic raw);
+
+  @protected
   GradleProject dco_decode_gradle_project(dynamic raw);
 
   @protected
@@ -82,6 +85,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<GameMod> dco_decode_list_game_mod(dynamic raw);
 
   @protected
+  List<GameVersion> dco_decode_list_game_version(dynamic raw);
+
+  @protected
   List<Instance> dco_decode_list_instance(dynamic raw);
 
   @protected
@@ -92,6 +98,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ModRelease> dco_decode_list_mod_release(dynamic raw);
+
+  @protected
+  List<PackProject> dco_decode_list_pack_project(dynamic raw);
+
+  @protected
+  List<PackRelease> dco_decode_list_pack_release(dynamic raw);
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
@@ -145,6 +157,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PackEvent dco_decode_pack_event(dynamic raw);
 
   @protected
+  PackProject dco_decode_pack_project(dynamic raw);
+
+  @protected
+  PackRelease dco_decode_pack_release(dynamic raw);
+
+  @protected
   PackReview dco_decode_pack_review(dynamic raw);
 
   @protected
@@ -173,6 +191,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int dco_decode_u_32(dynamic raw);
+
+  @protected
+  BigInt dco_decode_u_64(dynamic raw);
 
   @protected
   int dco_decode_u_8(dynamic raw);
@@ -224,6 +245,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GameMod sse_decode_game_mod(SseDeserializer deserializer);
 
   @protected
+  GameVersion sse_decode_game_version(SseDeserializer deserializer);
+
+  @protected
   GradleProject sse_decode_gradle_project(SseDeserializer deserializer);
 
   @protected
@@ -250,6 +274,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<GameMod> sse_decode_list_game_mod(SseDeserializer deserializer);
 
   @protected
+  List<GameVersion> sse_decode_list_game_version(SseDeserializer deserializer);
+
+  @protected
   List<Instance> sse_decode_list_instance(SseDeserializer deserializer);
 
   @protected
@@ -260,6 +287,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ModRelease> sse_decode_list_mod_release(SseDeserializer deserializer);
+
+  @protected
+  List<PackProject> sse_decode_list_pack_project(SseDeserializer deserializer);
+
+  @protected
+  List<PackRelease> sse_decode_list_pack_release(SseDeserializer deserializer);
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
@@ -315,6 +348,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PackEvent sse_decode_pack_event(SseDeserializer deserializer);
 
   @protected
+  PackProject sse_decode_pack_project(SseDeserializer deserializer);
+
+  @protected
+  PackRelease sse_decode_pack_release(SseDeserializer deserializer);
+
+  @protected
   PackReview sse_decode_pack_review(SseDeserializer deserializer);
 
   @protected
@@ -343,6 +382,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int sse_decode_u_32(SseDeserializer deserializer);
+
+  @protected
+  BigInt sse_decode_u_64(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_8(SseDeserializer deserializer);
@@ -408,6 +450,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_game_mod(GameMod self, SseSerializer serializer);
 
   @protected
+  void sse_encode_game_version(GameVersion self, SseSerializer serializer);
+
+  @protected
   void sse_encode_gradle_project(GradleProject self, SseSerializer serializer);
 
   @protected
@@ -435,6 +480,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_game_mod(List<GameMod> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_game_version(
+    List<GameVersion> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_instance(List<Instance> self, SseSerializer serializer);
 
   @protected
@@ -449,6 +500,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_mod_release(
     List<ModRelease> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_pack_project(
+    List<PackProject> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_pack_release(
+    List<PackRelease> self,
     SseSerializer serializer,
   );
 
@@ -525,6 +588,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_pack_event(PackEvent self, SseSerializer serializer);
 
   @protected
+  void sse_encode_pack_project(PackProject self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_pack_release(PackRelease self, SseSerializer serializer);
+
+  @protected
   void sse_encode_pack_review(PackReview self, SseSerializer serializer);
 
   @protected
@@ -553,6 +622,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_u_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_u_64(BigInt self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_8(int self, SseSerializer serializer);

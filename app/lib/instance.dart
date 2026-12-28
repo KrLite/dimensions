@@ -8,11 +8,10 @@ extension InstanceLoader on Instance {
     return revision == null || revision.isEmpty ? label : '$label $revision';
   }
 
-  bool get supportsFabricRepair =>
-      loader == 'Fabric' && loaderVersion == '0.20.1';
-  bool get supportsMods =>
-      supportsFabricRepair ||
-      (loader == 'NeoForge' &&
-          version == '26.3' &&
-          loaderVersion == '26.3.0.119');
+  bool get supportsFabricRepair => loader == 'Fabric' && loaderVersion != null;
+  bool get supportsMods {
+    if (loader != 'NeoForge') return supportsFabricRepair;
+    final prefix = version.split('.').length == 2 ? '$version.0.' : '$version.';
+    return loaderVersion?.startsWith(prefix) ?? false;
+  }
 }

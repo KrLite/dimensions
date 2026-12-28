@@ -223,7 +223,12 @@ pub fn import_launcher(
             return Err("Source changed. Review it again.".into());
         }
         let _lock = runtime::lock(&root)?;
-        reuse::reuse(&root, launcher, &review.version, review.fabric)?;
+        reuse::reuse(
+            &root,
+            launcher,
+            &review.version,
+            review.fabric.then_some(review.loader.as_str()),
+        )?;
     }
     migration::import(&root, source, name, &fingerprint).map(|row| instance(&root, row))
 }
@@ -348,26 +353,52 @@ fn instances_by_kind(preview: bool, development: bool) -> Result<Vec<Instance>, 
         })
         .collect())
 }
-pub fn loader_versions(game: String, loader: String) -> Result<Vec<String>, String> {
-    dimensions_core::loader_catalog::versions(&game, &loader)
+pub struct GameVersion {
+    pub id: String,
+    pub kind: String,
+    pub supported: bool,
+}
+pub fn game_versions(preview: bool, refresh: bool) -> Result<Vec<GameVersion>, String> {
+    use dimensions_core::manifest;
+    let cache = data(preview)?.join("runtime");
+    let rows = if refresh {
+        manifest::catalog(&cache, true)?
+    } else {
+        let local = manifest::catalog(&cache, false)?;
+        if local.len() <= 3 {
+            manifest::catalog(&cache, true).unwrap_or(local)
+        } else {
+            local
+        }
+    };
+    Ok(rows
+        .into_iter()
+        .map(|v| GameVersion {
+            id: v.id,
+            kind: v.kind,
+            supported: v.supported,
+        })
+        .collect())
+}
+pub fn loader_versions(preview: bool, game: String, loader: String) -> Result<Vec<String>, String> {
+    dimensions_core::loader_versions(&data(preview)?.join("runtime"), &game, &loader)
 }
 pub fn create_instance(
     name: String,
     version: String,
     loader: String,
+    loader_version: Option<String>,
     preview: bool,
 ) -> Result<Instance, String> {
     let root = data(preview)?;
-    let game = version.as_str();
-    let loader = match loader.as_str() {
-        "Vanilla" => library::Loader::Vanilla,
-        "Fabric" => library::Loader::Fabric("0.20.1".into()),
-        "NeoForge" if game == "26.3" => {
-            library::Loader::NeoForge(dimensions_core::neo::VERSION.into())
-        }
-        "Quilt" if game == "26.3" => library::Loader::Quilt(dimensions_core::quilt::VERSION.into()),
-        _ => return Err("Unsupported loader".into()),
+    let loader = match (loader.as_str(), loader_version) {
+        ("Vanilla", None) => library::Loader::Vanilla,
+        ("Fabric", Some(v)) => library::Loader::Fabric(v),
+        ("NeoForge", Some(v)) => library::Loader::NeoForge(v),
+        ("Quilt", Some(v)) => library::Loader::Quilt(v),
+        _ => return Err("Select a compatible loader version".into()),
     };
+    dimensions_core::prepare_instance(&root.join("runtime"), &version, &loader)?;
     library::create_with_memory(
         &root.join("instances"),
         name,
@@ -481,7 +512,7 @@ pub struct Progress {
 static PREPARING: Mutex<Option<(String, std::sync::Arc<AtomicBool>)>> = Mutex::new(None);
 
 pub fn panorama(version: String, preview: bool) -> Result<Vec<String>, String> {
-    dimensions_core::panorama::extract(&data(preview)?, &version)
+    dimensions_core::panorama::load(&data(preview)?, &version)
 }
 
 pub fn cancel_launch(id: String) -> bool {
@@ -856,43 +887,56 @@ pub struct GameMod {
     pub enabled: bool,
     pub issues: Vec<ModIssue>,
 }
-fn mod_game(preview: bool, id: &str) -> Result<(PathBuf, String, mods::Target), String> {
+fn mod_game(
+    preview: bool,
+    id: &str,
+) -> Result<(PathBuf, String, mods::Target, library::Loader), String> {
     let root = data(preview)?;
     let row = runtime::instance(&root, id)?;
     let target = mods::Target::for_instance(&row)?;
-    Ok((runtime::game_dir(&root, id)?, row.version, target))
+    Ok((
+        runtime::game_dir(&root, id)?,
+        row.version,
+        target,
+        row.loader,
+    ))
 }
 pub fn list_mods(id: String, preview: bool) -> Result<Vec<GameMod>, String> {
-    let (folder, version, target) = mod_game(preview, &id)?;
-    Ok(mods::list(&folder, target, &version)?
-        .into_iter()
-        .map(|m| GameMod {
-            filename: m.filename,
-            name: m.name,
-            version: m.version,
-            enabled: m.enabled,
-            issues: m
-                .issues
-                .into_iter()
-                .map(|issue| ModIssue {
-                    id: issue.id,
-                    constraint: issue.constraint,
-                    installed: issue.installed,
-                    disabled: issue.disabled,
-                })
-                .collect(),
-        })
-        .collect())
+    let (folder, version, target, loader) = mod_game(preview, &id)?;
+    Ok(mods::list(
+        &folder,
+        target,
+        &version,
+        loader.version().unwrap_or_default(),
+    )?
+    .into_iter()
+    .map(|m| GameMod {
+        filename: m.filename,
+        name: m.name,
+        version: m.version,
+        enabled: m.enabled,
+        issues: m
+            .issues
+            .into_iter()
+            .map(|issue| ModIssue {
+                id: issue.id,
+                constraint: issue.constraint,
+                installed: issue.installed,
+                disabled: issue.disabled,
+            })
+            .collect(),
+    })
+    .collect())
 }
 pub fn import_mod(id: String, preview: bool, path: String) -> Result<(), String> {
     let _stable = storage(&data(preview)?, false)?;
     let _lock = runtime::instance_lock(&data(preview)?, &id)?;
-    let (folder, _, target) = mod_game(preview, &id)?;
+    let (folder, _, target, _) = mod_game(preview, &id)?;
     mods::import(&folder, Path::new(&path), target)
 }
 pub fn can_undo_mod(id: String, preview: bool) -> Result<bool, String> {
     let _stable = storage(&data(preview)?, false)?;
-    let (folder, _, target) = mod_game(preview, &id)?;
+    let (folder, _, target, _) = mod_game(preview, &id)?;
     Ok(target == mods::Target::Fabric && modrinth::can_undo(&folder))
 }
 
@@ -900,7 +944,7 @@ pub fn undo_mod(id: String, preview: bool) -> Result<(), String> {
     let root = data(preview)?;
     let _stable = storage(&root, false)?;
     let _lock = runtime::instance_lock(&root, &id)?;
-    let (folder, _, target) = mod_game(preview, &id)?;
+    let (folder, _, target, _) = mod_game(preview, &id)?;
     if target != mods::Target::Fabric {
         return Err("No Fabric replacement to undo".into());
     }
@@ -910,7 +954,7 @@ pub fn undo_mod(id: String, preview: bool) -> Result<(), String> {
 pub fn toggle_mod(id: String, preview: bool, filename: String) -> Result<(), String> {
     let _stable = storage(&data(preview)?, false)?;
     let _lock = runtime::instance_lock(&data(preview)?, &id)?;
-    let (folder, _, target) = mod_game(preview, &id)?;
+    let (folder, _, target, _) = mod_game(preview, &id)?;
     mods::toggle(&folder, &filename, target)
 }
 pub fn enable_dependency(
@@ -922,11 +966,17 @@ pub fn enable_dependency(
     let root = data(preview)?;
     let _stable = storage(&root, false)?;
     let _lock = runtime::instance_lock(&root, &id)?;
-    let (folder, version, target) = mod_game(preview, &id)?;
+    let (folder, version, target, loader) = mod_game(preview, &id)?;
     if target != mods::Target::Fabric {
         return Err("Select a Fabric instance".into());
     }
-    mods::enable_dependency(&folder, &version, &dependency, &filename)
+    mods::enable_dependency(
+        &folder,
+        &version,
+        &dependency,
+        &filename,
+        loader.version().unwrap_or_default(),
+    )
 }
 
 pub struct Project {
@@ -950,7 +1000,7 @@ pub struct ModPlan {
     pub digest: String,
 }
 pub fn search_mods(id: String, preview: bool, query: String) -> Result<Vec<Project>, String> {
-    let (_, mc, target) = mod_game(preview, &id)?;
+    let (_, mc, target, _) = mod_game(preview, &id)?;
     Ok(modrinth::search(&query, &mc, target)?
         .into_iter()
         .map(|p| Project {
@@ -967,7 +1017,7 @@ pub fn plan_mod(
     repair: Option<String>,
 ) -> Result<ModPlan, String> {
     let _stable = storage(&data(preview)?, false)?;
-    let (folder, mc, target) = mod_game(preview, &id)?;
+    let (folder, mc, target, _) = mod_game(preview, &id)?;
     let plan = modrinth::plan(&folder, &project, &mc, repair.as_deref(), target)?;
     Ok(ModPlan {
         replacing: plan.replacing,
@@ -994,7 +1044,7 @@ pub fn install_mod(
 ) -> Result<(), String> {
     let _stable = storage(&data(preview)?, false)?;
     let _lock = runtime::instance_lock(&data(preview)?, &id)?;
-    let (folder, mc, target) = mod_game(preview, &id)?;
+    let (folder, mc, target, _) = mod_game(preview, &id)?;
     modrinth::install(&folder, &project, &mc, &digest, repair.as_deref(), target)
 }
 
@@ -1042,10 +1092,54 @@ pub fn open_packs(id: String, preview: bool, shaders: bool) -> Result<(), String
     open::that(dir).map_err(|e| e.to_string())
 }
 
+pub struct PackProject {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub author: String,
+    pub downloads: u64,
+}
+pub struct PackRelease {
+    pub id: String,
+    pub name: String,
+    pub number: String,
+    pub games: Vec<String>,
+    pub loaders: Vec<String>,
+}
+pub fn search_packs(query: String, offset: u32) -> Result<Vec<PackProject>, String> {
+    Ok(pack::search(&query, offset)?
+        .into_iter()
+        .map(|v| PackProject {
+            id: v.id,
+            title: v.title,
+            description: v.description,
+            author: v.author,
+            downloads: v.downloads,
+        })
+        .collect())
+}
+pub fn pack_releases(project: String) -> Result<Vec<PackRelease>, String> {
+    Ok(pack::releases(&project)?
+        .into_iter()
+        .map(|v| PackRelease {
+            id: v.id,
+            name: v.name,
+            number: v.number,
+            games: v.games,
+            loaders: v.loaders,
+        })
+        .collect())
+}
+pub fn fetch_pack(preview: bool, project: String, version: String) -> Result<String, String> {
+    pack::fetch(&data(preview)?.join("runtime"), &project, &version)?
+        .into_os_string()
+        .into_string()
+        .map_err(|_| "Invalid pack path".into())
+}
 pub struct PackReview {
     pub name: String,
     pub version: String,
-    pub fabric: bool,
+    pub loader: String,
     pub required_files: Vec<String>,
     pub optional: Vec<String>,
     pub overrides: Vec<String>,
@@ -1063,7 +1157,10 @@ pub fn inspect_pack(path: String) -> Result<PackReview, String> {
     Ok(PackReview {
         name: value.name,
         version: value.version,
-        fabric: value.fabric,
+        loader: match value.loader.version() {
+            Some(v) => format!("{} {v}", value.loader.name()),
+            None => value.loader.name().into(),
+        },
         required_files: value.required,
         optional: value.optional,
         overrides: value.overrides,

@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `data`, `game`, `instance`, `instances_by_kind`, `launch_mode`, `mod_game`, `profiles`, `run`, `sample`, `storage`
+// These functions are ignored because they are not marked as `pub`: `data`, `game`, `instance`, `instances_by_kind`, `launch_mode`, `mod_game`, `profiles`, `run`, `sample`, `storage`, `world_game`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Meter`
 
 Future<List<RecentProject>> recentProjects({required bool preview}) =>
@@ -126,20 +126,35 @@ Future<void> discardDevelopment({required String id, required bool preview}) =>
 Future<int> physicalMemoryMb() =>
     RustLib.instance.api.crateApiPhysicalMemoryMb();
 
+Future<List<GameVersion>> gameVersions({
+  required bool preview,
+  required bool refresh,
+}) => RustLib.instance.api.crateApiGameVersions(
+  preview: preview,
+  refresh: refresh,
+);
+
 Future<List<String>> loaderVersions({
+  required bool preview,
   required String game,
   required String loader,
-}) => RustLib.instance.api.crateApiLoaderVersions(game: game, loader: loader);
+}) => RustLib.instance.api.crateApiLoaderVersions(
+  preview: preview,
+  game: game,
+  loader: loader,
+);
 
 Future<Instance> createInstance({
   required String name,
   required String version,
   required String loader,
+  String? loaderVersion,
   required bool preview,
 }) => RustLib.instance.api.crateApiCreateInstance(
   name: name,
   version: version,
   loader: loader,
+  loaderVersion: loaderVersion,
   preview: preview,
 );
 
@@ -390,6 +405,24 @@ Future<void> openPacks({
   shaders: shaders,
 );
 
+Future<List<PackProject>> searchPacks({
+  required String query,
+  required int offset,
+}) => RustLib.instance.api.crateApiSearchPacks(query: query, offset: offset);
+
+Future<List<PackRelease>> packReleases({required String project}) =>
+    RustLib.instance.api.crateApiPackReleases(project: project);
+
+Future<String> fetchPack({
+  required bool preview,
+  required String project,
+  required String version,
+}) => RustLib.instance.api.crateApiFetchPack(
+  preview: preview,
+  project: project,
+  version: version,
+);
+
 Future<PackReview> inspectPack({required String path}) =>
     RustLib.instance.api.crateApiInspectPack(path: path);
 
@@ -528,6 +561,30 @@ class GameMod {
           version == other.version &&
           enabled == other.enabled &&
           issues == other.issues;
+}
+
+class GameVersion {
+  final String id;
+  final String kind;
+  final bool supported;
+
+  const GameVersion({
+    required this.id,
+    required this.kind,
+    required this.supported,
+  });
+
+  @override
+  int get hashCode => id.hashCode ^ kind.hashCode ^ supported.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GameVersion &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          kind == other.kind &&
+          supported == other.supported;
 }
 
 class GradleProject {
@@ -842,10 +899,80 @@ class PackEvent {
           instance == other.instance;
 }
 
+class PackProject {
+  final String id;
+  final String title;
+  final String description;
+  final String author;
+  final BigInt downloads;
+
+  const PackProject({
+    required this.id,
+    required this.title,
+    required this.description,
+    required this.author,
+    required this.downloads,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      title.hashCode ^
+      description.hashCode ^
+      author.hashCode ^
+      downloads.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PackProject &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          title == other.title &&
+          description == other.description &&
+          author == other.author &&
+          downloads == other.downloads;
+}
+
+class PackRelease {
+  final String id;
+  final String name;
+  final String number;
+  final List<String> games;
+  final List<String> loaders;
+
+  const PackRelease({
+    required this.id,
+    required this.name,
+    required this.number,
+    required this.games,
+    required this.loaders,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      number.hashCode ^
+      games.hashCode ^
+      loaders.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PackRelease &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          number == other.number &&
+          games == other.games &&
+          loaders == other.loaders;
+}
+
 class PackReview {
   final String name;
   final String version;
-  final bool fabric;
+  final String loader;
   final List<String> requiredFiles;
   final List<String> optional;
   final List<String> overrides;
@@ -854,7 +981,7 @@ class PackReview {
   const PackReview({
     required this.name,
     required this.version,
-    required this.fabric,
+    required this.loader,
     required this.requiredFiles,
     required this.optional,
     required this.overrides,
@@ -865,7 +992,7 @@ class PackReview {
   int get hashCode =>
       name.hashCode ^
       version.hashCode ^
-      fabric.hashCode ^
+      loader.hashCode ^
       requiredFiles.hashCode ^
       optional.hashCode ^
       overrides.hashCode ^
@@ -878,7 +1005,7 @@ class PackReview {
           runtimeType == other.runtimeType &&
           name == other.name &&
           version == other.version &&
-          fabric == other.fabric &&
+          loader == other.loader &&
           requiredFiles == other.requiredFiles &&
           optional == other.optional &&
           overrides == other.overrides &&

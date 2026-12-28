@@ -40,13 +40,13 @@ void main() {
       expect(neo.supportsMods, isTrue);
       expect(neo.supportsFabricRepair, isFalse);
       expect(instance('NeoForge', '26.3.0.119').supportsMods, isFalse);
-      expect(instance('NeoForge', '26.3.0.118', '26.3').supportsMods, isFalse);
+      expect(instance('NeoForge', '26.3.0.118', '26.3').supportsMods, isTrue);
+      expect(instance('Fabric', '0.20.0').supportsFabricRepair, isTrue);
       expect(instance('Quilt', '0.30.2', '26.3').supportsMods, isFalse);
       expect(instance('Fabric', '0.20.1').supportsMods, isTrue);
       for (final row in [
         instance('Vanilla', null),
         instance('Fabric', null),
-        instance('Fabric', '0.20.0'),
         for (final loader in ['Forge', 'NeoForge', 'Quilt'])
           instance(loader, '0.20.1'),
       ]) {

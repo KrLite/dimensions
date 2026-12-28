@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart'
     show AnyhowException;
+import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import 'src/rust/api.dart';
@@ -33,6 +36,314 @@ Future<Instance?> importPack(BuildContext context, bool preview) async {
     child: _PackDialog(path: file.path, preview: preview),
   );
 }
+
+Future<Instance?> browsePacks(BuildContext context, bool preview) =>
+    showFloatingDialog<Instance>(
+      context: context,
+      dismissible: false,
+      child: _PackBrowser(preview: preview),
+    );
+
+Widget _packPanel(BuildContext context, Widget child) => Center(
+  child: Padding(
+    padding: const EdgeInsets.all(24),
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 480, maxHeight: 560),
+      child: Surface(
+        color: context.surfaceLevel.colorOf(context.colorScheme),
+        shape: AppShape.all(AppCorner.alert),
+        child: Padding(padding: const EdgeInsets.all(20), child: child),
+      ),
+    ),
+  ),
+);
+
+class _PackBrowser extends StatefulWidget {
+  const _PackBrowser({required this.preview});
+  final bool preview;
+
+  @override
+  State<_PackBrowser> createState() => _PackBrowserState();
+}
+
+class _PackBrowserState extends State<_PackBrowser> {
+  final query = TextEditingController();
+  final projects = <PackProject>[];
+  bool more = false;
+  PackProject? project;
+  List<PackRelease> releases = const [];
+  String? path;
+  Timer? debounce;
+  int request = 0;
+  String? activity;
+  String? error;
+
+  @override
+  void initState() {
+    super.initState();
+    search();
+  }
+
+  @override
+  void dispose() {
+    debounce?.cancel();
+    query.dispose();
+    super.dispose();
+  }
+
+  Future<void> load<T>(
+    String label,
+    Future<T> Function() task,
+    ValueChanged<T> apply,
+  ) async {
+    final current = ++request;
+    setState(() {
+      activity = label;
+      error = null;
+    });
+    final T result;
+    try {
+      result = await task();
+    } on Object catch (e) {
+      if (e is! String && e is! AnyhowException) rethrow;
+      if (!mounted || current != request) return;
+      setState(() {
+        activity = null;
+        error = e is AnyhowException ? e.message : e.toString();
+      });
+      return;
+    }
+    if (!mounted || current != request) return;
+    setState(() {
+      activity = null;
+      apply(result);
+    });
+  }
+
+  void changeQuery(String _) {
+    debounce?.cancel();
+    setState(() {
+      request++;
+      projects.clear();
+      more = false;
+      activity = error = null;
+      debounce = Timer(const Duration(milliseconds: 300), search);
+    });
+  }
+
+  void search() {
+    debounce?.cancel();
+    if (activity != null || project != null) return;
+    projects.clear();
+    loadPage();
+  }
+
+  void loadPage() {
+    if (activity != null) return;
+    load(
+      tr('Searching Modrinth', '正在搜索 Modrinth'),
+      () => searchPacks(query: query.text.trim(), offset: projects.length),
+      (page) {
+        projects.addAll(page);
+        more = page.length == 30; // Modrinth catalog page size.
+      },
+    );
+  }
+
+  void versions(PackProject item) {
+    project = item;
+    load(
+      tr('Loading versions', '正在加载版本'),
+      () => packReleases(project: item.id),
+      (items) => releases = items,
+    );
+  }
+
+  void back() => setState(() {
+    request++;
+    project = null;
+    releases = const [];
+    activity = error = null;
+  });
+
+  void review(PackRelease release) {
+    if (activity != null) return;
+    load(
+      tr('Downloading modpack', '正在下载整合包'),
+      () => fetchPack(
+        preview: widget.preview,
+        project: project!.id,
+        version: release.id,
+      ),
+      (file) => path = file,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (path case final file?) {
+      return _PackDialog(path: file, preview: widget.preview);
+    }
+    final item = project;
+    return _packPanel(
+      context,
+      Column(
+        spacing: 12,
+        children: [
+          Row(
+            spacing: 8,
+            children: [
+              if (item == null)
+                Expanded(
+                  child: SearchField(
+                    controller: query,
+                    autofocus: true,
+                    autocorrect: false,
+                    hintText: tr('Search Modrinth modpacks', '搜索 Modrinth 整合包'),
+                    fill: context.colorScheme.surfaceContainerHigh,
+                    onChanged: changeQuery,
+                    onSubmitted: search,
+                  ),
+                )
+              else ...[
+                IconButton(
+                  tooltip: tr('Back', '返回'),
+                  onPressed: back,
+                  icon: const GlyphIcon(Glyphs.chevronBack, size: 18),
+                ),
+                Expanded(
+                  child: Text(
+                    item.title,
+                    style: AppTextStyle.headline.of(context),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+              IconButton(
+                tooltip: tr('Close', '关闭'),
+                onPressed: () => Navigator.pop(context),
+                icon: const GlyphIcon(Glyphs.close, size: 18),
+              ),
+            ],
+          ),
+          if (error case final message?)
+            Row(
+              children: [
+                Expanded(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 80),
+                    child: SingleChildScrollView(
+                      child: _problem(context, message),
+                    ),
+                  ),
+                ),
+                if (releases.isEmpty)
+                  TextButton(
+                    onPressed: item == null ? loadPage : () => versions(item),
+                    child: Text(tr('Retry', '重试')),
+                  ),
+              ],
+            ),
+          Expanded(child: item == null ? results() : versionList()),
+        ],
+      ),
+    );
+  }
+
+  Widget status(String empty) {
+    if (error != null || debounce?.isActive == true) {
+      return const SizedBox.shrink();
+    }
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 8,
+        children: [
+          if (activity != null) const ActivityIndicator(size: 20),
+          Semantics(
+            liveRegion: true,
+            child: Text(activity ?? empty, style: context.listSubtitleStyle),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget results() {
+    if (projects.isEmpty) return status(tr('No matching modpacks', '没有匹配的整合包'));
+    return ListView.builder(
+      key: PageStorageKey(query.text.trim()),
+      itemCount: projects.length + (more && error == null ? 1 : 0),
+      itemBuilder: (context, index) {
+        if (index == projects.length) {
+          return activity == null
+              ? TextButton(
+                  onPressed: loadPage,
+                  child: Text(tr('Load more', '加载更多')),
+                )
+              : Center(
+                  child: ActivityIndicator(size: 20, semanticLabel: activity),
+                );
+        }
+        final item = projects[index];
+        return Card(
+          onPressed: () => versions(item),
+          child: ListRow(
+            title: Text(
+              item.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            subtitle: Text(
+              '${item.author} · ${tr('${item.downloads} downloads', '${item.downloads} 次下载')}\n${item.description}',
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+            ),
+            trailing: const GlyphIcon(Glyphs.chevronForward, size: 14),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget versionList() {
+    if (releases.isEmpty || activity != null) {
+      return status(tr('No versions available', '暂无可用版本'));
+    }
+    return ListView.builder(
+      key: PageStorageKey(('versions', project!.id)),
+      itemCount: releases.length,
+      itemBuilder: (context, index) {
+        final release = releases[index];
+        final title = release.name.isEmpty
+            ? release.number
+            : release.name.endsWith(release.number)
+            ? release.name
+            : '${release.name} · ${release.number}';
+        return ListRow(
+          title: Text(title),
+          subtitle: Text(
+            [
+              if (release.games.isNotEmpty)
+                'Minecraft ${release.games.join(', ')}',
+              ...release.loaders,
+            ].join(' · '),
+          ),
+          trailing: TextButton(
+            onPressed: () => review(release),
+            child: Text(tr('Review', '查看详情')),
+          ),
+        );
+      },
+    );
+  }
+}
+
+Widget _problem(BuildContext context, String message) => Semantics(
+  liveRegion: true,
+  child: Text(message, style: TextStyle(color: context.colorScheme.error)),
+);
 
 class _ImportError extends StatelessWidget {
   const _ImportError(this.message);
@@ -154,43 +465,31 @@ class _PackDialogState extends State<_PackDialog> {
     if (pack == null && error != null) return _ImportError(error!);
     if (pack == null || installing) return progressDialog();
 
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 480, maxHeight: 560),
-          child: Surface(
-            color: context.surfaceLevel.colorOf(context.colorScheme),
-            shape: AppShape.all(AppCorner.alert),
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                spacing: 16,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Flexible(child: contents(pack)),
-                  ListenableBuilder(
-                    listenable: name,
-                    builder: (context, _) => AlertActions(
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.pop(context),
-                          child: Text(tr('Cancel', '取消')),
-                        ),
-                        TextButton(
-                          key: ValueKey(name.text.trim().isEmpty),
-                          onPressed: name.text.trim().isEmpty ? null : install,
-                          child: Text(tr('Install', '安装')),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
+    return _packPanel(
+      context,
+      Column(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 16,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Flexible(child: contents(pack)),
+          ListenableBuilder(
+            listenable: name,
+            builder: (context, _) => AlertActions(
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: Text(tr('Cancel', '取消')),
+                ),
+                TextButton(
+                  key: ValueKey(name.text.trim().isEmpty),
+                  onPressed: name.text.trim().isEmpty ? null : install,
+                  child: Text(tr('Install', '安装')),
+                ),
+              ],
             ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -225,7 +524,7 @@ class _PackDialogState extends State<_PackDialog> {
               Text('${event.done} ${tr('of', '/')} ${event.total}'),
             ] else
               const LinearProgressIndicator(),
-            if (error != null) problem(),
+            if (error != null) _problem(context, error!),
           ],
         ),
       ),
@@ -244,7 +543,7 @@ class _PackDialogState extends State<_PackDialog> {
               tr('Import Modpack', '导入整合包'),
               style: AppTextStyle.headline.of(context),
             ),
-            if (error != null) problem(),
+            if (error != null) _problem(context, error!),
             FilledInputTheme(
               child: Semantics(
                 label: tr('Instance name', '实例名称'),
@@ -256,9 +555,7 @@ class _PackDialogState extends State<_PackDialog> {
                 ),
               ),
             ),
-            Text(
-              'Minecraft ${pack.version} · ${pack.fabric ? 'Fabric' : tr('Vanilla', '原版')}',
-            ),
+            Text('Minecraft ${pack.version} · ${pack.loader}'),
             Text(
               tr(
                 'Modpacks can run code on your computer. Only install packs you trust.',
@@ -272,11 +569,6 @@ class _PackDialogState extends State<_PackDialog> {
       ...files(tr('Required files', '必需文件'), pack.requiredFiles),
       ...files(tr('Included files', '内置文件'), pack.overrides),
     ],
-  );
-
-  Widget problem() => Semantics(
-    liveRegion: true,
-    child: Text(error!, style: TextStyle(color: context.colorScheme.error)),
   );
 
   Iterable<Widget> files(

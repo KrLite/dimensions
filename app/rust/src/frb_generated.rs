@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1996840379;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1854557620;
 
 // Section: executor
 
@@ -498,6 +498,7 @@ fn wire__crate__api__create_instance_impl(
             let api_name = <String>::sse_decode(&mut deserializer);
             let api_version = <String>::sse_decode(&mut deserializer);
             let api_loader = <String>::sse_decode(&mut deserializer);
+            let api_loader_version = <Option<String>>::sse_decode(&mut deserializer);
             let api_preview = <bool>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
@@ -506,6 +507,7 @@ fn wire__crate__api__create_instance_impl(
                         api_name,
                         api_version,
                         api_loader,
+                        api_loader_version,
                         api_preview,
                     )?;
                     std::result::Result::Ok(output_ok)
@@ -691,6 +693,41 @@ fn wire__crate__api__enable_dependency_impl(
         },
     )
 }
+fn wire__crate__api__fetch_pack_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "fetch_pack",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_preview = <bool>::sse_decode(&mut deserializer);
+            let api_project = <String>::sse_decode(&mut deserializer);
+            let api_version = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::fetch_pack(api_preview, api_project, api_version)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__forget_project_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -719,6 +756,40 @@ fn wire__crate__api__forget_project_impl(
             move |context| {
                 transform_result_sse::<_, String>((move || {
                     let output_ok = crate::api::forget_project(api_preview, api_root)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__game_versions_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "game_versions",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_preview = <bool>::sse_decode(&mut deserializer);
+            let api_refresh = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::game_versions(api_preview, api_refresh)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -1311,12 +1382,13 @@ fn wire__crate__api__loader_versions_impl(
             };
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_preview = <bool>::sse_decode(&mut deserializer);
             let api_game = <String>::sse_decode(&mut deserializer);
             let api_loader = <String>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, String>((move || {
-                    let output_ok = crate::api::loader_versions(api_game, api_loader)?;
+                    let output_ok = crate::api::loader_versions(api_preview, api_game, api_loader)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -1420,6 +1492,39 @@ fn wire__crate__api__open_packs_impl(
             move |context| {
                 transform_result_sse::<_, String>((move || {
                     let output_ok = crate::api::open_packs(api_id, api_preview, api_shaders)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__pack_releases_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "pack_releases",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_project = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::pack_releases(api_project)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -1665,6 +1770,40 @@ fn wire__crate__api__search_mods_impl(
             move |context| {
                 transform_result_sse::<_, String>((move || {
                     let output_ok = crate::api::search_mods(api_id, api_preview, api_query)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__search_packs_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "search_packs",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_query = <String>::sse_decode(&mut deserializer);
+            let api_offset = <u32>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::search_packs(api_query, api_offset)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -2166,6 +2305,20 @@ impl SseDecode for crate::api::GameMod {
     }
 }
 
+impl SseDecode for crate::api::GameVersion {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <String>::sse_decode(deserializer);
+        let mut var_kind = <String>::sse_decode(deserializer);
+        let mut var_supported = <bool>::sse_decode(deserializer);
+        return crate::api::GameVersion {
+            id: var_id,
+            kind: var_kind,
+            supported: var_supported,
+        };
+    }
+}
+
 impl SseDecode for crate::api::GradleProject {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2284,6 +2437,18 @@ impl SseDecode for Vec<crate::api::GameMod> {
     }
 }
 
+impl SseDecode for Vec<crate::api::GameVersion> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::GameVersion>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::Instance> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2327,6 +2492,30 @@ impl SseDecode for Vec<crate::api::ModRelease> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::ModRelease>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::PackProject> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::PackProject>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::PackRelease> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::PackRelease>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -2560,12 +2749,48 @@ impl SseDecode for crate::api::PackEvent {
     }
 }
 
+impl SseDecode for crate::api::PackProject {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <String>::sse_decode(deserializer);
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_description = <String>::sse_decode(deserializer);
+        let mut var_author = <String>::sse_decode(deserializer);
+        let mut var_downloads = <u64>::sse_decode(deserializer);
+        return crate::api::PackProject {
+            id: var_id,
+            title: var_title,
+            description: var_description,
+            author: var_author,
+            downloads: var_downloads,
+        };
+    }
+}
+
+impl SseDecode for crate::api::PackRelease {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <String>::sse_decode(deserializer);
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_number = <String>::sse_decode(deserializer);
+        let mut var_games = <Vec<String>>::sse_decode(deserializer);
+        let mut var_loaders = <Vec<String>>::sse_decode(deserializer);
+        return crate::api::PackRelease {
+            id: var_id,
+            name: var_name,
+            number: var_number,
+            games: var_games,
+            loaders: var_loaders,
+        };
+    }
+}
+
 impl SseDecode for crate::api::PackReview {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_name = <String>::sse_decode(deserializer);
         let mut var_version = <String>::sse_decode(deserializer);
-        let mut var_fabric = <bool>::sse_decode(deserializer);
+        let mut var_loader = <String>::sse_decode(deserializer);
         let mut var_requiredFiles = <Vec<String>>::sse_decode(deserializer);
         let mut var_optional = <Vec<String>>::sse_decode(deserializer);
         let mut var_overrides = <Vec<String>>::sse_decode(deserializer);
@@ -2573,7 +2798,7 @@ impl SseDecode for crate::api::PackReview {
         return crate::api::PackReview {
             name: var_name,
             version: var_version,
-            fabric: var_fabric,
+            loader: var_loader,
             required_files: var_requiredFiles,
             optional: var_optional,
             overrides: var_overrides,
@@ -2714,6 +2939,13 @@ impl SseDecode for u32 {
     }
 }
 
+impl SseDecode for u64 {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        deserializer.cursor.read_u64::<NativeEndian>().unwrap()
+    }
+}
+
 impl SseDecode for u8 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2777,44 +3009,48 @@ fn pde_ffi_dispatcher_primary_impl(
         16 => wire__crate__api__discard_development_impl(port, ptr, rust_vec_len, data_len),
         17 => wire__crate__api__duplicate_instance_impl(port, ptr, rust_vec_len, data_len),
         18 => wire__crate__api__enable_dependency_impl(port, ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__forget_project_impl(port, ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__gradle_status_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__import_launcher_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__import_mod_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__import_pack_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__inspect_launcher_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__inspect_pack_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__inspect_project_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__install_mod_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__install_pack_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__launch_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__list_instances_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__list_mods_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__list_packs_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__list_screenshots_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__list_worlds_impl(port, ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__loader_versions_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__mirror_enabled_impl(port, ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__open_folder_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__open_packs_impl(port, ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__panorama_impl(port, ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__physical_memory_mb_impl(port, ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__plan_mod_impl(port, ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__recent_projects_impl(port, ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__remember_project_impl(port, ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__running_games_impl(port, ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__search_mods_impl(port, ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__session_log_impl(port, ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__set_cover_impl(port, ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__set_mirror_impl(port, ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__settings_get_impl(port, ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__settings_save_impl(port, ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__sign_in_impl(port, ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__start_gradle_impl(port, ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__toggle_mod_impl(port, ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__toggle_pack_impl(port, ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__undo_mod_impl(port, ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__update_instance_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__fetch_pack_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__forget_project_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__game_versions_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__gradle_status_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__import_launcher_impl(port, ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__import_mod_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__import_pack_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__inspect_launcher_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__inspect_pack_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__inspect_project_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__install_mod_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__install_pack_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__launch_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__list_instances_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__list_mods_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__list_packs_impl(port, ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__list_screenshots_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__list_worlds_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__loader_versions_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__mirror_enabled_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__open_folder_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__open_packs_impl(port, ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__pack_releases_impl(port, ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__panorama_impl(port, ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__physical_memory_mb_impl(port, ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__plan_mod_impl(port, ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__recent_projects_impl(port, ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__remember_project_impl(port, ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__running_games_impl(port, ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__search_mods_impl(port, ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__search_packs_impl(port, ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__session_log_impl(port, ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__set_cover_impl(port, ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__set_mirror_impl(port, ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__settings_get_impl(port, ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__settings_save_impl(port, ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__sign_in_impl(port, ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__start_gradle_impl(port, ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__toggle_mod_impl(port, ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__toggle_pack_impl(port, ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__undo_mod_impl(port, ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__update_instance_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -2893,6 +3129,23 @@ impl flutter_rust_bridge::IntoDart for crate::api::GameMod {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::GameMod {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::GameMod> for crate::api::GameMod {
     fn into_into_dart(self) -> crate::api::GameMod {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::GameVersion {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.kind.into_into_dart().into_dart(),
+            self.supported.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::GameVersion {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::GameVersion> for crate::api::GameVersion {
+    fn into_into_dart(self) -> crate::api::GameVersion {
         self
     }
 }
@@ -3073,12 +3326,50 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::PackEvent> for crate::api::Pa
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::PackProject {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
+            self.description.into_into_dart().into_dart(),
+            self.author.into_into_dart().into_dart(),
+            self.downloads.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::PackProject {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::PackProject> for crate::api::PackProject {
+    fn into_into_dart(self) -> crate::api::PackProject {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::PackRelease {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.name.into_into_dart().into_dart(),
+            self.number.into_into_dart().into_dart(),
+            self.games.into_into_dart().into_dart(),
+            self.loaders.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::PackRelease {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::PackRelease> for crate::api::PackRelease {
+    fn into_into_dart(self) -> crate::api::PackRelease {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::PackReview {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.name.into_into_dart().into_dart(),
             self.version.into_into_dart().into_dart(),
-            self.fabric.into_into_dart().into_dart(),
+            self.loader.into_into_dart().into_dart(),
             self.required_files.into_into_dart().into_dart(),
             self.optional.into_into_dart().into_dart(),
             self.overrides.into_into_dart().into_dart(),
@@ -3333,6 +3624,15 @@ impl SseEncode for crate::api::GameMod {
     }
 }
 
+impl SseEncode for crate::api::GameVersion {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.id, serializer);
+        <String>::sse_encode(self.kind, serializer);
+        <bool>::sse_encode(self.supported, serializer);
+    }
+}
+
 impl SseEncode for crate::api::GradleProject {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -3417,6 +3717,16 @@ impl SseEncode for Vec<crate::api::GameMod> {
     }
 }
 
+impl SseEncode for Vec<crate::api::GameVersion> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::GameVersion>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::Instance> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -3453,6 +3763,26 @@ impl SseEncode for Vec<crate::api::ModRelease> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::ModRelease>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::PackProject> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::PackProject>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::PackRelease> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::PackRelease>::sse_encode(item, serializer);
         }
     }
 }
@@ -3629,12 +3959,34 @@ impl SseEncode for crate::api::PackEvent {
     }
 }
 
+impl SseEncode for crate::api::PackProject {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.id, serializer);
+        <String>::sse_encode(self.title, serializer);
+        <String>::sse_encode(self.description, serializer);
+        <String>::sse_encode(self.author, serializer);
+        <u64>::sse_encode(self.downloads, serializer);
+    }
+}
+
+impl SseEncode for crate::api::PackRelease {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.id, serializer);
+        <String>::sse_encode(self.name, serializer);
+        <String>::sse_encode(self.number, serializer);
+        <Vec<String>>::sse_encode(self.games, serializer);
+        <Vec<String>>::sse_encode(self.loaders, serializer);
+    }
+}
+
 impl SseEncode for crate::api::PackReview {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.name, serializer);
         <String>::sse_encode(self.version, serializer);
-        <bool>::sse_encode(self.fabric, serializer);
+        <String>::sse_encode(self.loader, serializer);
         <Vec<String>>::sse_encode(self.required_files, serializer);
         <Vec<String>>::sse_encode(self.optional, serializer);
         <Vec<String>>::sse_encode(self.overrides, serializer);
@@ -3735,6 +4087,13 @@ impl SseEncode for u32 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         serializer.cursor.write_u32::<NativeEndian>(self).unwrap();
+    }
+}
+
+impl SseEncode for u64 {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        serializer.cursor.write_u64::<NativeEndian>(self).unwrap();
     }
 }
 

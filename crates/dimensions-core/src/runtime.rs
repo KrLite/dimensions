@@ -638,6 +638,30 @@ pub fn run(
     Ok(())
 }
 
+#[cfg(all(test, unix))]
+fn in_lock_test_child() -> bool {
+    // pre_exec forces fork, which holds parallel tests' lock descriptors until
+    // exec even with CLOEXEC. Run each spawn_locked test alone in a fresh process.
+    const CHILD: &str = "DIMENSIONS_LOCK_TEST";
+    let thread = std::thread::current();
+    let name = thread.name().unwrap();
+    if env::var(CHILD).as_deref() == Ok(name) {
+        return true;
+    }
+    let output = Command::new(env::current_exe().unwrap())
+        .args(["--exact", name])
+        .env(CHILD, name)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains(name),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -668,6 +692,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn concurrent_children_have_private_game_directories_and_locks() {
+        if !in_lock_test_child() {
+            return;
+        }
         let root = tempfile::tempdir().unwrap();
         let start = || {
             let id = create_instance(root.path());

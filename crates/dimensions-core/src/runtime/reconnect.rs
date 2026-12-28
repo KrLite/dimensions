@@ -176,6 +176,9 @@ mod tests {
     use std::process::{Command, Stdio};
     #[test]
     fn detached_child_requires_unchanged_identity_log_and_lock() {
+        if !super::super::in_lock_test_child() {
+            return;
+        }
         let root = tempfile::tempdir().unwrap();
         let root = root.path();
         let id = uuid::Uuid::now_v7().to_string();

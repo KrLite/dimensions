@@ -38,19 +38,25 @@ Future<Instance?> importPack(BuildContext context, bool preview) async {
   );
 }
 
-Widget _packPanel(BuildContext context, Widget child) => Center(
-  child: Padding(
-    padding: const EdgeInsets.all(24),
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 480, maxHeight: 560),
-      child: Surface(
-        color: context.surfaceLevel.colorOf(context.colorScheme),
-        shape: AppShape.all(AppCorner.alert),
-        child: Padding(padding: const EdgeInsets.all(20), child: child),
+Widget _packPanel(BuildContext context, Widget child, {bool wide = false}) =>
+    Center(
+      widthFactor: 1,
+      heightFactor: 1,
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: wide ? 880 : 540,
+            maxHeight: 560,
+          ),
+          child: Surface(
+            color: context.surfaceLevel.colorOf(context.colorScheme),
+            shape: AppShape.all(AppCorner.alert),
+            child: Padding(padding: const EdgeInsets.all(20), child: child),
+          ),
+        ),
       ),
-    ),
-  ),
-);
+    );
 
 class PackBrowser extends StatefulWidget {
   const PackBrowser({
@@ -71,6 +77,7 @@ class _PackBrowserState extends State<PackBrowser> {
   final projects = <PackProject>[];
   bool more = false;
   PackProject? project;
+  PackProject? preview;
   List<PackRelease> releases = const [];
   String? path;
   Timer? debounce;
@@ -125,6 +132,7 @@ class _PackBrowserState extends State<PackBrowser> {
     setState(() {
       request++;
       projects.clear();
+      preview = null;
       more = false;
       activity = error = null;
       debounce = Timer(const Duration(milliseconds: 300), search);
@@ -135,6 +143,7 @@ class _PackBrowserState extends State<PackBrowser> {
     debounce?.cancel();
     if (activity != null || project != null) return;
     projects.clear();
+    preview = null;
     loadPage();
   }
 
@@ -153,8 +162,8 @@ class _PackBrowserState extends State<PackBrowser> {
         }
         if (!await curseforgeConfigured()) {
           throw tr(
-            'This build has no CurseForge API key. Import a local ZIP instead.',
-            '未配置 CurseForge API 密钥。可通过“导入”选择本地 ZIP。',
+            'CurseForge search is unavailable. Import a local ZIP from the library.',
+            '暂时无法在线浏览 CurseForge。可从资源库导入本地 ZIP 整合包。',
           );
         }
         return searchCurseforge(
@@ -166,6 +175,7 @@ class _PackBrowserState extends State<PackBrowser> {
       },
       (page) {
         projects.addAll(page);
+        preview ??= projects.firstOrNull;
         more = page.length == 30;
       },
     );
@@ -214,7 +224,16 @@ class _PackBrowserState extends State<PackBrowser> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => CreationTransition(
+    step: path != null
+        ? 4
+        : project != null
+        ? 3
+        : 2,
+    child: page(context),
+  );
+
+  Widget page(BuildContext context) {
     if (path case final file?) {
       return _PackDialog(
         path: file,
@@ -270,6 +289,7 @@ class _PackBrowserState extends State<PackBrowser> {
                     ),
                   ),
                 ],
+                CreationProgress(item == null ? 2 : 3, 4),
                 IconButton(
                   tooltip: tr('Close', '关闭'),
                   onPressed: () => Navigator.pop(context),
@@ -298,6 +318,7 @@ class _PackBrowserState extends State<PackBrowser> {
             Expanded(child: item == null ? results() : versionList()),
           ],
         ),
+        wide: item == null,
       ),
     );
   }
@@ -321,10 +342,40 @@ class _PackBrowserState extends State<PackBrowser> {
     );
   }
 
+  Widget projectIcon(PackProject item, double size) {
+    final url = item.iconUrl;
+    Widget fallback() => Image.asset(
+      widget.curseforge
+          ? 'assets/icons/curseforge.png'
+          : 'assets/icons/book.png',
+      width: size,
+      height: size,
+      fit: BoxFit.contain,
+      color: widget.curseforge ? const Color(0xfff16436) : null,
+    );
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(size * .2),
+      child: url == null
+          ? fallback()
+          : Image.network(
+              url,
+              width: size,
+              height: size,
+              cacheWidth: 192,
+              fit: BoxFit.contain,
+              excludeFromSemantics: true,
+              errorBuilder: (_, _, _) => fallback(),
+            ),
+    );
+  }
+
   Widget results() {
-    if (projects.isEmpty) return status(tr('No matching modpacks', '没有匹配的整合包'));
-    return ListView.builder(
+    final selected = preview;
+    if (selected == null) return status(tr('No matching modpacks', '没有匹配的整合包'));
+    final list = ListView.separated(
       key: PageStorageKey(query.text.trim()),
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
       itemCount: projects.length + (more && error == null ? 1 : 0),
       itemBuilder: (context, index) {
         if (index == projects.length) {
@@ -339,22 +390,94 @@ class _PackBrowserState extends State<PackBrowser> {
         }
         final item = projects[index];
         return Card(
-          onPressed: () => versions(item),
+          isSelected: selected == item,
+          fill: selected == item ? context.colorScheme.primaryContainer : null,
+          onPressed: () => setState(() => preview = item),
           child: ListRow(
+            leading: projectIcon(item, 40),
             title: Text(
               item.title,
-              maxLines: 1,
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
             subtitle: Text(
-              '${tr('By ${item.author} (${item.downloads} downloads)', '作者：${item.author}（下载 ${item.downloads} 次）')}\n${item.description}',
-              maxLines: 3,
+              item.author,
+              maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
-            trailing: const GlyphIcon(Glyphs.chevronForward, size: 14),
           ),
         );
       },
+    );
+    final detail = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 12,
+      children: [
+        Expanded(
+          child: ListView(
+            key: ValueKey(selected.id),
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            children: [
+              Row(
+                spacing: 14,
+                children: [
+                  projectIcon(selected, 64),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 4,
+                      children: [
+                        Text(
+                          selected.title,
+                          style: AppTextStyle.title2.of(
+                            context,
+                            emphasized: true,
+                          ),
+                        ),
+                        Text(selected.author, style: context.listSubtitleStyle),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Text(selected.description),
+              const SizedBox(height: 12),
+              Text(
+                tr(
+                  '${selected.downloads} downloads',
+                  '下载 ${selected.downloads} 次',
+                ),
+                style: context.listSubtitleStyle,
+              ),
+            ],
+          ),
+        ),
+        Align(
+          alignment: Alignment.centerRight,
+          child: FilledButton(
+            onPressed: activity == null ? () => versions(selected) : null,
+            child: Text(tr('Choose Version', '选择版本')),
+          ),
+        ),
+      ],
+    );
+    return LayoutBuilder(
+      builder: (context, size) => size.maxWidth < 480
+          ? Column(
+              spacing: 12,
+              children: [
+                Expanded(child: list),
+                Expanded(child: detail),
+              ],
+            )
+          : Row(
+              spacing: 20,
+              children: [
+                Expanded(flex: 4, child: list),
+                Expanded(flex: 5, child: detail),
+              ],
+            ),
     );
   }
 
@@ -362,7 +485,8 @@ class _PackBrowserState extends State<PackBrowser> {
     if (releases.isEmpty || activity != null) {
       return status(tr('No versions available', '暂无可用版本'));
     }
-    return ListView.builder(
+    return ListView.separated(
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
       key: PageStorageKey(('versions', project!.id)),
       itemCount: releases.length,
       itemBuilder: (context, index) {
@@ -534,6 +658,11 @@ class _PackDialogState extends State<_PackDialog> {
         spacing: 16,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (widget.onBack != null)
+            const Align(
+              alignment: Alignment.centerRight,
+              child: CreationProgress(4, 4),
+            ),
           Flexible(child: contents(pack)),
           ListenableBuilder(
             listenable: name,

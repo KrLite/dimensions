@@ -23,6 +23,7 @@ class _NewInstanceState extends State<_NewInstance> {
   String? loadError;
   bool busy = false;
   bool gameVisible = true;
+  final kinds = <String>{'release'};
   bool buildVisible = true;
   String? error;
 
@@ -66,12 +67,20 @@ class _NewInstanceState extends State<_NewInstance> {
     try {
       final versions = await gameVersions(preview: _preview, refresh: refresh);
       if (!mounted || request != current) return;
-      final supported = versions.where((v) => v.supported);
+      // Prism's experimental builds are absent from Mojang's install manifest.
+      final experiments = await rootBundle.loadString('assets/experiments.txt');
+      if (!mounted || request != current) return;
       setState(() {
-        games = versions;
-        game =
-            supported.where((v) => v.kind == 'release').firstOrNull ??
-            supported.firstOrNull;
+        games = [
+          ...versions,
+          for (final id in experiments.split('\n'))
+            if (id.isNotEmpty)
+              GameVersion(id: id, kind: 'experiment', supported: false),
+        ];
+        game = versions
+            .where((v) => v.supported && kinds.contains(v.kind))
+            .firstOrNull;
+        gameVisible = game != null;
         if (game == null) {
           loadError = tr(
             'No supported Minecraft versions',
@@ -150,12 +159,13 @@ class _NewInstanceState extends State<_NewInstance> {
     }
   }
 
-  String gameKind(GameVersion v) => switch (v.kind) {
+  String gameKind(String kind) => switch (kind) {
     'release' => tr('Release', '正式版'),
     'snapshot' => tr('Snapshot', '快照'),
     'old_alpha' => 'Alpha',
     'old_beta' => 'Beta',
-    _ => v.kind,
+    'experiment' => tr('Experiments', '实验性版本'),
+    _ => kind,
   };
 
   Widget status(VoidCallback retry) => loadError == null
@@ -208,13 +218,32 @@ class _NewInstanceState extends State<_NewInstance> {
                             skipTraversal: true,
                             child: InstanceIcon('grass', size: 52),
                           )
+                        else if (const {
+                          'modrinth',
+                          'quilt',
+                          'forge',
+                        }.contains(key))
+                          SvgPicture.asset(
+                            'assets/icons/$key.svg',
+                            width: 50,
+                            height: 50,
+                            excludeFromSemantics: true,
+                            colorFilter: key == 'modrinth'
+                                ? const ColorFilter.mode(
+                                    Color(0xff1bd96a),
+                                    BlendMode.srcIn,
+                                  )
+                                : null,
+                          )
                         else
                           Image.asset(
                             'assets/icons/$key.png',
                             width: 50,
                             height: 50,
                             fit: BoxFit.contain,
-                            filterQuality: FilterQuality.low,
+                            filterQuality: key == 'neoforge' || key == 'fabric'
+                                ? FilterQuality.none
+                                : FilterQuality.medium,
                             excludeFromSemantics: true,
                             color: key == 'curseforge'
                                 ? const Color(0xfff16436)
@@ -250,7 +279,12 @@ class _NewInstanceState extends State<_NewInstance> {
   ]);
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => CreationTransition(
+    step: step == _CreationStep.packs ? 1 : step.index,
+    child: page(context),
+  );
+
+  Widget page(BuildContext context) {
     if (step == _CreationStep.packs) {
       return modpack.PackBrowser(
         preview: _preview,
@@ -288,7 +322,60 @@ class _NewInstanceState extends State<_NewInstance> {
                 items: games,
                 selected: game,
                 label: (v) => v.id,
-                detail: gameKind,
+                detail: (v) => gameKind(v.kind),
+                matchesKind: (v) => kinds.contains(v.kind),
+                filters: (refresh) => Wrap(
+                  spacing: 10,
+                  runSpacing: 4,
+                  children: [
+                    for (final kind in [
+                      'release',
+                      'snapshot',
+                      'old_beta',
+                      'old_alpha',
+                      'experiment',
+                    ])
+                      Builder(
+                        builder: (context) {
+                          void toggle() {
+                            if (!kinds.remove(kind)) kinds.add(kind);
+                            refresh();
+                          }
+
+                          return PressSurface(
+                            onPressed: toggle,
+                            fill: const Color(0x00000000),
+                            selected: kinds.contains(kind),
+                            shape: AppShape.all(8),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                ExcludeFocus(
+                                  child: ExcludeSemantics(
+                                    child: IgnorePointer(
+                                      child: SizedBox.square(
+                                        dimension: 32,
+                                        child: OverflowBox(
+                                          maxHeight: 48,
+                                          maxWidth: 48,
+                                          child: Checkbox(
+                                            value: kinds.contains(kind),
+                                            onChanged: (_) => toggle(),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                Text(gameKind(kind)),
+                                const SizedBox(width: 4),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                  ],
+                ),
                 canSelect: (v) => v.supported,
                 hint: tr('Search Minecraft versions', '搜索 Minecraft 版本'),
                 onVisibility: (v) => setState(() => gameVisible = v),
@@ -349,6 +436,8 @@ class _NewInstanceState extends State<_NewInstance> {
         key: ValueKey(step),
         back: busy || step == _CreationStep.source ? null : back,
         child: Center(
+          widthFactor: 1,
+          heightFactor: 1,
           child: Padding(
             padding: const EdgeInsets.all(20),
             child: ConstrainedBox(
@@ -381,6 +470,17 @@ class _NewInstanceState extends State<_NewInstance> {
                                 emphasized: true,
                               ),
                             ),
+                          ),
+                          CreationProgress(
+                            step == _CreationStep.identity &&
+                                    loader == 'Vanilla'
+                                ? 4
+                                : step.index + 1,
+                            step == _CreationStep.build ||
+                                    step == _CreationStep.identity &&
+                                        loader != 'Vanilla'
+                                ? 5
+                                : 4,
                           ),
                           if (!busy)
                             _DismissButton(
@@ -447,6 +547,8 @@ class _VersionList<T extends Object> extends StatefulWidget {
     required this.hint,
     this.detail,
     this.canSelect,
+    this.filters,
+    this.matchesKind,
   });
   final List<T> items;
   final T? selected;
@@ -454,6 +556,8 @@ class _VersionList<T extends Object> extends StatefulWidget {
   final String Function(T) label;
   final String Function(T)? detail;
   final bool Function(T)? canSelect;
+  final bool Function(T)? matchesKind;
+  final Widget Function(VoidCallback)? filters;
   final ValueChanged<T> onSelect;
   final VoidCallback onConfirm;
   final ValueChanged<bool> onVisibility;
@@ -474,16 +578,17 @@ class _VersionListState<T extends Object> extends State<_VersionList<T>> {
 
   List<T> filtered(String value) {
     final query = value.trim().toLowerCase();
-    return query.isEmpty
-        ? widget.items
-        : widget.items
-              .where(
-                (item) =>
-                    widget.label(item).toLowerCase().contains(query) ||
-                    (widget.detail?.call(item).toLowerCase().contains(query) ??
-                        false),
-              )
-              .toList(growable: false);
+    if (query.isEmpty && widget.matchesKind == null) return widget.items;
+    return widget.items
+        .where(
+          (item) =>
+              (widget.matchesKind?.call(item) ?? true) &&
+              (query.isEmpty ||
+                  widget.label(item).toLowerCase().contains(query) ||
+                  (widget.detail?.call(item).toLowerCase().contains(query) ??
+                      false)),
+        )
+        .toList(growable: false);
   }
 
   void search(String value) {
@@ -549,6 +654,11 @@ class _VersionListState<T extends Object> extends State<_VersionList<T>> {
             },
           ),
         ),
+        if (widget.filters case final filters?)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: filters(() => search(widget.controller.text)),
+          ),
         Expanded(
           child: matches.isEmpty
               ? Center(child: Text(tr('No matches', '没有匹配的版本')))

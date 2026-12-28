@@ -42,73 +42,106 @@ class InstanceIcon extends StatelessWidget {
   final double size;
   @override
   Widget build(BuildContext context) {
-    Widget texture(String key, {Color? tint}) => Image.asset(
-      'assets/icons/$key.png',
+    return Image.asset(
+      'assets/icons/$icon.png',
       width: size,
       height: size,
       fit: BoxFit.contain,
       excludeFromSemantics: true,
-      color: tint,
-      colorBlendMode: BlendMode.modulate,
-      filterQuality: FilterQuality.none,
+      filterQuality: icon == 'grass'
+          ? FilterQuality.medium
+          : FilterQuality.none,
     );
-    if (icon != 'grass') return texture(icon);
-    Widget face(
-      String name,
-      double x,
-      double y,
-      double a,
-      double b,
-      double c,
-      double d,
-      Color tint,
-    ) => Transform(
-      transform: Matrix4.identity()
-        ..setEntry(0, 0, a)
-        ..setEntry(1, 0, b)
-        ..setEntry(0, 1, c)
-        ..setEntry(1, 1, d)
-        ..setTranslationRaw(size * x, size * y, 0),
-      child: texture(name, tint: tint),
-    );
-    return SizedBox.square(
-      dimension: size,
-      child: Stack(
-        children: [
-          face(
-            'grass_block_side',
-            0,
-            .25,
-            .5,
-            .25,
-            0,
-            .5,
-            const Color(0xffffffff),
+  }
+}
+
+class CreationTransition extends StatefulWidget {
+  const CreationTransition({
+    super.key,
+    required this.step,
+    required this.child,
+  });
+  final int step;
+  final Widget child;
+  @override
+  State<CreationTransition> createState() => _CreationTransitionState();
+}
+
+class _CreationTransitionState extends State<CreationTransition> {
+  double direction = 1;
+  @override
+  void didUpdateWidget(CreationTransition oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.step != widget.step) {
+      direction = widget.step > oldWidget.step ? 1 : -1;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = context.motionDuration(const Duration(milliseconds: 240));
+    return Center(
+      widthFactor: 1,
+      heightFactor: 1,
+      child: ClipRect(
+        child: AnimatedSize(
+          duration: duration,
+          curve: Curves.easeOutCubic,
+          child: AnimatedSwitcher(
+            duration: duration,
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            layoutBuilder: (current, previous) => Stack(
+              alignment: Alignment.center,
+              children: [
+                for (final old in previous)
+                  Positioned.fill(
+                    child: ExcludeFocus(
+                      child: IgnorePointer(
+                        child: ExcludeSemantics(
+                          child: OverflowBox(maxHeight: 560, child: old),
+                        ),
+                      ),
+                    ),
+                  ),
+                ?current,
+              ],
+            ),
+            transitionBuilder: (child, animation) => AnimatedBuilder(
+              animation: animation,
+              child: child,
+              builder: (context, content) {
+                final offset =
+                    (1 - animation.value) *
+                    direction *
+                    (animation.status == AnimationStatus.reverse ? -1 : 1);
+                return FractionalTranslation(
+                  translation: Offset(offset, 0),
+                  child: content,
+                );
+              },
+            ),
+            child: KeyedSubtree(
+              key: ValueKey(widget.step),
+              child: widget.child,
+            ),
           ),
-          face(
-            'grass_block_side',
-            .5,
-            .5,
-            .5,
-            -.25,
-            0,
-            .5,
-            const Color(0xffc6c6c6),
-          ),
-          face(
-            'grass_block_top',
-            .5,
-            0,
-            .5,
-            .25,
-            -.5,
-            .25,
-            const Color(0xff98d663),
-          ),
-        ],
+        ),
       ),
     );
   }
+}
+
+class CreationProgress extends StatelessWidget {
+  const CreationProgress(this.current, this.total, {super.key});
+  final int current, total;
+  @override
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    label: tr('Step $current of $total', '第 $current 步，共 $total 步'),
+    excludeSemantics: true,
+    child: Text('$current / $total', style: context.listSubtitleStyle),
+  );
 }
 
 class InstanceDraft {

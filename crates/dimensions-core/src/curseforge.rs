@@ -121,6 +121,7 @@ struct Project {
     id: u32,
     game_id: u32,
     class_id: Option<u32>,
+    status: u32,
     is_available: bool,
     allow_mod_distribution: Option<bool>,
     name: String,
@@ -139,8 +140,9 @@ impl Project {
         if self.id != project || project == 0 || self.game_id != MINECRAFT {
             return Err(INVALID.into());
         }
-        // A null preference delegates to the API's file-level download permission.
-        if !self.is_available || self.allow_mod_distribution == Some(false) {
+        // Project isAvailable controls search visibility, not access to a pinned file.
+        // Require Approved and still enforce the file-level permission and URL.
+        if self.status != 4 || self.allow_mod_distribution == Some(false) {
             return Err(format!("Project {project}: {RESTRICTED}"));
         }
         self.class_id.ok_or_else(|| INVALID.into())

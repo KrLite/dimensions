@@ -8,7 +8,7 @@ fn body(data: Value) -> Body {
 }
 
 fn project(class: u32) -> Value {
-    json!({"id": 7, "gameId": 432, "classId": class, "isAvailable": true,
+    json!({"id": 7, "gameId": 432, "classId": class, "status": 4, "isAvailable": true,
         "allowModDistribution": true, "name": "Snow", "summary": "Winter",
         "authors": [{"name":"Ice"}], "downloadCount": 5_000_000_000u64})
 }
@@ -91,6 +91,21 @@ fn search_scopes_minecraft_and_releases_retain_loader_and_game() {
             loaders: vec!["Fabric".into()]
         }]
     );
+}
+
+#[test]
+fn unlisted_approved_project_still_requires_an_authorized_file() {
+    let mut p = project(MOD);
+    p["isAvailable"] = json!(false);
+    assert_eq!(
+        releases_with(&catalog(p.clone(), file()), MOD, 7).unwrap()[0].id,
+        "20"
+    );
+    let mut blocked = file();
+    blocked["downloadUrl"] = Value::Null;
+    assert!(releases_with(&catalog(p.clone(), blocked), MOD, 7).is_err());
+    p["status"] = json!(9);
+    assert!(releases_with(&catalog(p, file()), MOD, 7).is_err());
 }
 
 #[test]

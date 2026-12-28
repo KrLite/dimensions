@@ -60,6 +60,8 @@ struct Dependencies {
     quilt: Option<String>,
     #[serde(default, deserialize_with = "loader_version")]
     forge: Option<String>,
+    #[serde(default, deserialize_with = "loader_version")]
+    neoforge: Option<String>,
 }
 
 // A missing loader means vanilla; an explicit null is not a version.
@@ -72,11 +74,14 @@ impl Dependencies {
         if !crate::manifest::supported_id(&self.minecraft) {
             return Err(io::Error::other("Unsupported Minecraft version"));
         }
-        let loader = match (self.fabric, self.quilt, self.forge) {
-            (None, None, None) => Loader::Vanilla,
-            (Some(v), None, None) if crate::fabric::valid_loader(&v) => Loader::Fabric(v),
-            (None, Some(v), None) if crate::quilt::valid_loader(&v) => Loader::Quilt(v),
-            (None, None, Some(v)) => {
+        let loader = match (self.fabric, self.quilt, self.forge, self.neoforge) {
+            (None, None, None, None) => Loader::Vanilla,
+            (Some(v), None, None, None) if crate::fabric::valid_loader(&v) => Loader::Fabric(v),
+            (None, Some(v), None, None) if crate::quilt::valid_loader(&v) => Loader::Quilt(v),
+            (None, None, None, Some(v)) if crate::neo::valid_version(&self.minecraft, &v) => {
+                Loader::NeoForge(v)
+            }
+            (None, None, Some(v), None) => {
                 let coordinate = format!("{}-{v}", self.minecraft);
                 if !crate::forge::pinned(&self.minecraft, &coordinate) {
                     return Err(io::Error::other("Unsupported Forge version"));
@@ -1043,12 +1048,41 @@ mod tests {
             json!({"minecraft":"1.20.1", "forge":"47.4.32", "fabric-loader":"0.19.0"}),
             json!({"minecraft":"1.20.1", "forge":"47.4.999"}),
             json!({"minecraft":"1.21.11", "forge":"47.4.32"}),
+            json!({"minecraft":"1.21.11", "neoforge":"26.3.0.119"}),
+            json!({"minecraft":"26.3", "neoforge":"26.3.0.119", "quilt-loader":"0.30.1"}),
         ] {
             let mut manifest = index(vec![]);
             manifest["dependencies"] = dependencies;
             pack(&path, manifest, &[]);
             assert!(inspect(&path).is_err());
         }
+    }
+
+    #[test]
+    fn exported_modrinth_neoforge_profile_keeps_the_pinned_loader() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.join("export.mrpack");
+        let mut manifest = index(vec![]);
+        manifest["dependencies"] = json!({"minecraft":"26.3", "neoforge":crate::neo::VERSION});
+        pack(&path, manifest, &[("overrides/mods/example.jar", "item")]);
+        let review = inspect(&path).unwrap();
+        let instance = crate::download::cache_only(true, || {
+            install(
+                root,
+                &path,
+                &review.digest,
+                review.name,
+                vec![],
+                &AtomicBool::new(false),
+                &|_, _| {},
+            )
+        })
+        .unwrap();
+        assert_eq!(
+            instance.loader,
+            Loader::NeoForge(crate::neo::VERSION.into())
+        );
     }
 
     #[test]

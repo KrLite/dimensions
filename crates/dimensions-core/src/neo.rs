@@ -75,14 +75,17 @@ pub fn versions(cache: &Path, game: &str) -> Result<Vec<String>, String> {
     Err(error)
 }
 
+pub(crate) fn valid_version(game: &str, version: &str) -> bool {
+    neo_prefix(game)
+        .and_then(|prefix| build(prefix, version))
+        .is_some()
+}
+
 fn selected(row: &Instance) -> Result<Option<&str>, String> {
     let Loader::NeoForge(version) = &row.loader else {
         return Ok(None);
     };
-    if neo_prefix(&row.version)
-        .and_then(|prefix| build(prefix, version))
-        .is_none()
-    {
+    if !valid_version(&row.version, version) {
         return Err(format!(
             "Unsupported NeoForge {version} for Minecraft {}",
             row.version

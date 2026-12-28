@@ -1,6 +1,58 @@
 part of 'main.dart';
 
-String _description(Instance row) => '${row.version} · ${row.loaderLabel}';
+String _description(Instance row) => row.loader == 'Vanilla'
+    ? 'Minecraft ${row.version}'
+    : '${row.version} (${row.loaderLabel})';
+
+enum _SourceAction { create, pack, browse }
+
+class _AddActions extends StatelessWidget {
+  const _AddActions({required this.add, required this.importFolder});
+  final ValueChanged<_SourceAction> add;
+  final VoidCallback importFolder;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    spacing: 8,
+    children: [
+      Expanded(
+        child: FilledButton(
+          onPressed: () => add(_SourceAction.create),
+          child: Text(tr('New Instance', '新建实例')),
+        ),
+      ),
+      PopupAnchor(
+        targetBuilder: (open) => TextButton(
+          onPressed: open,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 4,
+            children: [
+              Text(tr('Add', '添加')),
+              const GlyphIcon(Glyphs.chevronDown, size: 14),
+            ],
+          ),
+        ),
+        popupBuilder: (_) => PopupMenu(
+          items: [
+            PopupMenuItem(
+              label: tr('Browse Modpacks…', '浏览整合包…'),
+              onPressed: () => add(_SourceAction.browse),
+            ),
+            PopupMenuItem(
+              label: tr('Import Modpack…', '导入整合包…'),
+              onPressed: () => add(_SourceAction.pack),
+            ),
+            PopupMenuItem(
+              label: tr('Import Instance Folder…', '导入实例文件夹…'),
+              onPressed: importFolder,
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
+}
 
 typedef _Guard = Future<void> Function(Future<void> Function());
 
@@ -32,7 +84,7 @@ class _Library extends StatefulWidget {
   final ValueChanged<Instance> onDevelop;
   final Future<void> Function([String?]) onChange;
   final void Function(Instance, {_LaunchMode mode, String? server}) onPlay;
-  final void Function({bool pack}) onAdd;
+  final ValueChanged<_SourceAction> onAdd;
   final _Guard guard;
   @override
   State<_Library> createState() => _LibraryState();
@@ -279,10 +331,14 @@ class _LibraryState extends State<_Library> {
                   },
                 ),
         ),
-        Wrap(
-          alignment: WrapAlignment.center,
-          children: [
-            if (selected != null) ...[
+        if (selected == null)
+          _AddActions(add: widget.onAdd, importFolder: importInstance)
+        else
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 8,
+            runSpacing: 6,
+            children: [
               if (visible.isNotEmpty)
                 TextButton(
                   onPressed: () => setState(() {
@@ -310,24 +366,8 @@ class _LibraryState extends State<_Library> {
                   '${archived ? tr('Restore', '恢复') : tr('Archive', '归档')} (${selected.length})',
                 ),
               ),
-            ] else ...[
-              TextButton(
-                onPressed: () => widget.onAdd(),
-                child: Text(tr('New Instance', '新建实例')),
-              ),
-              TextButton(
-                onPressed: () => widget.onAdd(pack: true),
-                child: Text(tr('Import Pack…', '导入整合包…')),
-              ),
-              TextButton(
-                onPressed: importInstance,
-                child: Text(
-                  tr('Import from Prism or Fjord…', '从 Prism 或 Fjord 导入…'),
-                ),
-              ),
             ],
-          ],
-        ),
+          ),
       ],
     );
   }
@@ -345,19 +385,7 @@ class _LibraryState extends State<_Library> {
       key: ValueKey(row.id),
       child: detail(row, compact, narrow: narrow),
     );
-    if (context.disableAnimations) return child;
-    return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 160),
-      layoutBuilder: (current, previous) => Stack(
-        fit: StackFit.expand,
-        children: [
-          for (final old in previous)
-            ExcludeFocus(child: IgnorePointer(child: old)),
-          ?current,
-        ],
-      ),
-      child: child,
-    );
+    return child;
   }
 
   Future<void> joinServer(Instance row) async {
@@ -725,10 +753,10 @@ class _LauncherReviewState extends State<_LauncherReview> {
           ),
           Text(
             review.fabric
-                ? 'Minecraft ${review.version} · Fabric $loader'
-                : 'Minecraft ${review.version} · ${tr('Vanilla', '原版')}',
+                ? 'Minecraft ${review.version} (Fabric $loader)'
+                : 'Minecraft ${review.version}',
           ),
-          Text('$files · ${fileSize(review.bytes)}'),
+          Text('$files (${fileSize(review.bytes)})'),
           MergeSemantics(
             child: PressRegion(
               onTap: toggle,
@@ -828,130 +856,166 @@ class _EditorState extends State<_Editor> {
   Widget build(BuildContext context) {
     final row = widget.row;
     final locked = widget.locked;
-    return ListView(
-      children: [
-        TextField(
-          controller: name,
-          decoration: InputDecoration(hintText: tr('Instance name', '实例名称')),
-          onChanged: (_) => setState(() {}),
-        ),
-        const SizedBox(height: 10),
-        Row(
+    final dirty =
+        name.text.trim().isNotEmpty &&
+        (name.text.trim() != row.name || memory != row.memoryMb);
+    Widget group(List<Widget> rows) => DecoratedBox(
+      decoration: BoxDecoration(
+        color: context.colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: rows,
+      ),
+    );
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 560),
+        child: ListView(
+          padding: const EdgeInsets.only(bottom: 12),
           children: [
-            Text('${tr('Memory', '内存')} · ${memory.round()} MB'),
-            Expanded(
-              child: Slider(
-                value: memory,
-                min: 1024,
-                max: 32768,
-                divisions: 62,
-                onChanged: (value) => setState(() => memory = value),
-              ),
-            ),
-            FilledButton(
-              key: ValueKey(
-                locked ||
-                    name.text.trim().isEmpty ||
-                    (name.text == row.name && memory == row.memoryMb),
-              ),
-              onPressed:
-                  locked ||
-                      name.text.trim().isEmpty ||
-                      (name.text == row.name && memory == row.memoryMb)
-                  ? null
-                  : () => widget.onSave(name.text, memory.round()),
-              child: Text(tr('Save', '保存')),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        ListRow(
-          title: Text(tr('Pin to Home', '固定到首页')),
-          trailing: Switch(
-            key: ValueKey(locked),
-            value: row.pinned,
-            onChanged: locked ? null : (_) => widget.onPin(),
-          ),
-        ),
-        ListRow(
-          title: Text(tr('Cover', '封面')),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (row.coverPath != null)
-                TextButton(
-                  onPressed: () => cover(true),
-                  child: Text(tr('Reset', '重置')),
-                ),
-              TextButton(
-                onPressed: () => cover(false),
-                child: Text(tr('Choose Image…', '选取图片…')),
-              ),
-            ],
-          ),
-        ),
-        ListRow(
-          title: Text(row.version == '1.21.11' ? 'Java 21' : 'Java 25'),
-          trailing: TextButton(
-            key: ValueKey(locked),
-            onPressed: locked ? null : widget.verify,
-            child: Text(tr('Install or Repair', '安装或修复')),
-          ),
-        ),
-        Wrap(
-          spacing: 4,
-          children: [
-            for (final screenshots in [false, true])
-              TextButton(
-                onPressed: () => widget.guard(() async {
-                  if (!screenshots) {
-                    await openFolder(
-                      preview: _preview,
-                      id: row.id,
-                      screenshots: false,
-                    );
-                    return;
-                  }
-                  await showFloatingDialog<void>(
-                    context: context,
-                    child: _Gallery(
-                      row: row,
-                      onCover: (path) async {
-                        await applyCover(row, path);
-                        if (mounted) widget.onCover();
-                      },
+            group([
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: Row(
+                  spacing: 12,
+                  children: [
+                    Expanded(
+                      child: FilledInputTheme(
+                        fillColor: context.colorScheme.surfaceContainerHighest,
+                        child: TextField(
+                          controller: name,
+                          decoration: InputDecoration(
+                            hintText: tr('Instance name', '实例名称'),
+                          ),
+                          onChanged: (_) => setState(() {}),
+                        ),
+                      ),
                     ),
-                  );
-                }),
-                child: Text(
-                  screenshots
-                      ? tr('Screenshots', '游戏截图')
-                      : tr('Open Folder', '打开文件夹'),
+                    FilledButton(
+                      key: ValueKey(locked || !dirty),
+                      onPressed: locked || !dirty
+                          ? null
+                          : () =>
+                                widget.onSave(name.text.trim(), memory.round()),
+                      child: Text(tr('Save', '保存')),
+                    ),
+                  ],
                 ),
               ),
-            TextButton(
-              key: ValueKey(('develop', locked)),
-              onPressed: locked ? null : widget.onDevelop,
-              child: Text(tr('Developer Session…', '启动开发会话…')),
-            ),
-            TextButton(
-              key: ValueKey(('copy', locked)),
-              onPressed: locked ? null : widget.onCopySettings,
-              child: Text(tr('Copy Settings', '复制设置')),
-            ),
-            TextButton(
-              key: ValueKey(('duplicate', locked)),
-              onPressed: locked ? null : widget.onDuplicate,
-              child: Text(tr('Duplicate Instance', '完整复制实例')),
-            ),
-            TextButton(
-              key: ValueKey(('archive', locked)),
-              onPressed: locked ? null : widget.onArchive,
-              child: Text(tr('Archive', '归档')),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+                child: _MemorySlider(
+                  title: tr('Maximum memory', '最大内存'),
+                  value: memory,
+                  onChanged: (v) => setState(() => memory = v),
+                ),
+              ),
+            ]),
+            const SizedBox(height: 12),
+            group([
+              ListRow(
+                title: Text(tr('Pin to Home', '固定到首页')),
+                trailing: Switch(
+                  key: ValueKey(locked),
+                  value: row.pinned,
+                  onChanged: locked ? null : (_) => widget.onPin(),
+                ),
+              ),
+              ListRow(
+                title: Text(tr('Cover', '封面')),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 8,
+                  children: [
+                    if (row.coverPath != null)
+                      TextButton(
+                        onPressed: () => cover(true),
+                        child: Text(tr('Reset', '重置')),
+                      ),
+                    TextButton(
+                      onPressed: () => cover(false),
+                      child: Text(tr('Choose Image…', '选取图片…')),
+                    ),
+                  ],
+                ),
+              ),
+              ListRow(
+                title: Text(tr('Game files', '游戏文件')),
+                trailing: TextButton(
+                  key: ValueKey(locked),
+                  onPressed: locked ? null : widget.verify,
+                  child: Text(tr('Install or Repair', '安装或修复')),
+                ),
+              ),
+            ]),
+            const SizedBox(height: 12),
+            Row(
+              spacing: 8,
+              children: [
+                for (final screenshots in [false, true])
+                  Expanded(
+                    child: TextButton(
+                      onPressed: () => widget.guard(() async {
+                        if (!screenshots) {
+                          await openFolder(
+                            preview: _preview,
+                            id: row.id,
+                            screenshots: false,
+                          );
+                          return;
+                        }
+                        await showFloatingDialog<void>(
+                          context: context,
+                          child: _Gallery(
+                            row: row,
+                            onCover: (path) async {
+                              await applyCover(row, path);
+                              if (mounted) widget.onCover();
+                            },
+                          ),
+                        );
+                      }),
+                      child: Text(
+                        screenshots
+                            ? tr('Screenshots', '游戏截图')
+                            : tr('Open Folder', '打开文件夹'),
+                      ),
+                    ),
+                  ),
+                PopupAnchor(
+                  targetBuilder: (open) => TextButton(
+                    onPressed: locked ? null : open,
+                    child: Text(tr('More', '更多')),
+                  ),
+                  popupBuilder: (_) => PopupMenu(
+                    items: [
+                      PopupMenuItem(
+                        label: tr('Copy Settings', '仅复制设置'),
+                        onPressed: widget.onCopySettings,
+                      ),
+                      PopupMenuItem(
+                        label: tr('Duplicate Instance', '完整复制实例'),
+                        onPressed: widget.onDuplicate,
+                      ),
+                      PopupMenuItem(
+                        label: tr('Start Developer Session…', '启动开发会话…'),
+                        onPressed: widget.onDevelop,
+                      ),
+                      PopupMenuItem(
+                        label: tr('Archive Instance', '归档实例'),
+                        onPressed: widget.onArchive,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ],
         ),
-      ],
+      ),
     );
   }
 }

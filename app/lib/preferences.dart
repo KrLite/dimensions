@@ -1,5 +1,106 @@
 part of 'main.dart';
 
+class _MemorySlider extends StatelessWidget {
+  const _MemorySlider({
+    required this.title,
+    required this.value,
+    required this.onChanged,
+    this.onEnd,
+  });
+  final String title;
+  final double value;
+  final ValueChanged<double> onChanged;
+  final ValueChanged<double>? onEnd;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      Row(
+        children: [
+          Expanded(child: Text(title, style: context.listTitleStyle)),
+          Text('${value.round()} MB', style: context.listSubtitleStyle),
+        ],
+      ),
+      Semantics(
+        label: title,
+        child: Slider(
+          min: 1024,
+          max: 32768,
+          divisions: 62,
+          value: value,
+          shape: _MemoryTrack(context.colorScheme),
+          onChanged: onChanged,
+          onChangeEnd: onEnd,
+        ),
+      ),
+    ],
+  );
+}
+
+// Preserve 512 MB keyboard and drag increments without squeezing 63 dots
+// into a desktop row. Both stops sit inside the rounded caps.
+class _MemoryTrack extends SliderShape {
+  const _MemoryTrack(this.colors);
+  final ColorScheme colors;
+  @override
+  double get height => 36;
+  @override
+  double get thumbInset => 9;
+  @override
+  void paint(
+    Canvas canvas,
+    Size size, {
+    required double value,
+    required double activation,
+    required bool enabled,
+    required int? divisions,
+    required TextDirection textDirection,
+  }) {
+    if (size.width <= 2 * thumbInset) return;
+    final rtl = textDirection == TextDirection.rtl;
+    final y = size.height / 2;
+    final x =
+        thumbInset + (size.width - 2 * thumbInset) * (rtl ? 1 - value : value);
+    final paint = Paint();
+    final track = RRect.fromRectAndRadius(
+      Rect.fromLTWH(0, y - 6, size.width, 12),
+      const Radius.circular(6),
+    );
+    canvas.drawRRect(track, paint..color = colors.secondaryContainer);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTRB(rtl ? x : 0, y - 6, rtl ? size.width : x, y + 6),
+        const Radius.circular(6),
+      ),
+      paint..color = colors.primary,
+    );
+    for (final right in [false, true]) {
+      final stop = right ? size.width - thumbInset : thumbInset;
+      if ((stop - x).abs() > 7) {
+        canvas.drawCircle(
+          Offset(stop, y),
+          2,
+          paint
+            ..color = (right == rtl
+                ? colors.onPrimary
+                : colors.onSecondaryContainer),
+        );
+      }
+    }
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(
+          center: Offset(x, y),
+          width: 5 - activation,
+          height: 26,
+        ),
+        const Radius.circular(3),
+      ),
+      paint..color = colors.primary,
+    );
+  }
+}
+
 class _PreferencesPanel extends StatefulWidget {
   const _PreferencesPanel({
     required this.config,
@@ -170,19 +271,11 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
             ],
             onChanged: (value) => save(appearance: value),
           ),
-          Text(
-            tr(
-              'New instance memory · ${memory.round()} MB',
-              '新实例内存 · ${memory.round()} MB',
-            ),
-          ),
-          Slider(
-            min: 1024,
-            max: 32768,
-            divisions: 62,
+          _MemorySlider(
+            title: tr('Memory for new instances', '新实例默认内存'),
             value: memory,
             onChanged: (value) => setState(() => editing = value),
-            onChangeEnd: (value) => save(memory: value.round()),
+            onEnd: (value) => save(memory: value.round()),
           ),
           location('Java 21', config.java21, java: 21),
           location('Java 25', config.java25, java: 25),

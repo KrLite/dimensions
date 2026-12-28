@@ -26,7 +26,7 @@ class _MemorySlider extends StatelessWidget {
         child: Slider(
           min: 1024,
           max: 32768,
-          divisions: 62,
+          divisions: 31,
           value: value,
           label: '${value.round()} MB',
           onChanged: onChanged,

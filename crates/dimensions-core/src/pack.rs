@@ -284,7 +284,18 @@ pub(crate) fn transfer(
     let mut buffer = [0; 64 * 1024];
     loop {
         check(cancel)?;
-        let count = input.read(&mut buffer)?;
+        let count = input.read(&mut buffer).map_err(|err| {
+            if err.kind() == io::ErrorKind::TimedOut
+                || matches!(
+                    err.get_ref().and_then(|e| e.downcast_ref::<ureq::Error>()),
+                    Some(ureq::Error::Timeout(_))
+                )
+            {
+                io::Error::new(io::ErrorKind::TimedOut, "Modpack file read timed out")
+            } else {
+                err
+            }
+        })?;
         if count == 0 && remaining == 0 {
             return Ok(());
         }
@@ -602,11 +613,29 @@ pub(crate) fn agent() -> Agent {
         crate::network::builder()
             .timeout_resolve(timeout)
             .timeout_connect(timeout)
-            .timeout_per_read(timeout)
+            // Like game downloads, limit stalls, not the size of a progressing archive.
+            .timeout_per_read(Some(Duration::from_secs(30)))
             .timeout_per_write(timeout)
-            .timeout_global(Some(Duration::from_secs(300)))
+            .timeout_recv_response(Some(Duration::from_secs(30)))
             .build(),
     )
+}
+
+fn request_error(provider: &str, error: ureq::Error) -> String {
+    use ureq::{Error, Timeout};
+    match error {
+        Error::StatusCode(code) => format!("{provider} request failed (HTTP {code})"),
+        Error::HostNotFound => format!("Could not resolve {provider} host"),
+        Error::Timeout(Timeout::Resolve) => format!("{provider} DNS lookup timed out"),
+        Error::Timeout(Timeout::Connect) => format!("{provider} connection timed out"),
+        Error::Timeout(Timeout::PerRead | Timeout::RecvResponse) => {
+            format!("{provider} response timed out")
+        }
+        Error::Timeout(_) => format!("{provider} request timed out"),
+        Error::Tls(_) | Error::Rustls(_) => format!("{provider} TLS connection failed"),
+        Error::Io(err) => format!("{provider} network error: {}", err.kind()),
+        _ => format!("Could not reach {provider}"),
+    }
 }
 
 pub(crate) fn client(provider: &'static str) -> impl Fn(&str) -> Result<Body, String> {
@@ -624,10 +653,7 @@ pub(crate) fn client(provider: &'static str) -> impl Fn(&str) -> Result<Body, St
                 ),
             )
             .call()
-            .map_err(|e| match e {
-                ureq::Error::StatusCode(code) => format!("{provider} request failed (HTTP {code})"),
-                _ => format!("Could not reach {provider}"),
-            })?;
+            .map_err(|e| request_error(provider, e))?;
         if response.status() != 200 {
             return Err(format!(
                 "{provider} request failed (HTTP {})",
@@ -821,6 +847,31 @@ mod tests {
     use super::*;
     use serde_json::{Value, json};
     use zip::{ZipWriter, write::SimpleFileOptions};
+
+    #[test]
+    fn distinguish_connection_response_and_stalled_payload() {
+        use ureq::{Error, Timeout};
+        for (stage, expected) in [(Timeout::Connect, "connection"), (Timeout::PerRead, "response")] {
+            let message = request_error("Modrinth", Error::Timeout(stage));
+            assert!(message.contains(expected) && message.contains("timed out"));
+        }
+        struct Stalled;
+        impl Read for Stalled {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(Error::Timeout(Timeout::PerRead).into_io())
+            }
+        }
+        let input = &b"partial"[..];
+        let mut bytes = Vec::new();
+        let err = transfer(input.chain(Stalled), 100, &AtomicBool::new(false), |chunk| {
+            bytes.extend_from_slice(chunk);
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(bytes, b"partial");
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(err.to_string(), "Modpack file read timed out");
+    }
 
     fn index(files: Vec<Value>) -> Value {
         json!({

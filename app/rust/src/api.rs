@@ -1166,6 +1166,10 @@ pub fn cancel_launch(id: String) -> bool {
     false
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "FRB exposes individual launch options as Dart named arguments"
+)]
 pub fn launch(
     id: String,
     preview: bool,
@@ -1934,7 +1938,10 @@ pub fn modpack_filters(preview: bool, curseforge: bool) -> Result<PackFilterOpti
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "FRB exposes individual search filters as Dart named arguments"
+)]
 pub fn search_modpacks(
     preview: bool,
     curseforge: bool,
@@ -2116,6 +2123,10 @@ pub fn inspect_pack(path: String) -> Result<PackReview, String> {
 pub fn cancel_pack() {
     PACK_CANCEL.store(true, Ordering::Release);
 }
+#[expect(
+    clippy::too_many_arguments,
+    reason = "FRB exposes optional install layout fields as Dart named arguments"
+)]
 pub fn install_pack(
     preview: bool,
     path: String,

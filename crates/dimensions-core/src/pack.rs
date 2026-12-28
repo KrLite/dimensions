@@ -854,7 +854,10 @@ mod tests {
     #[test]
     fn distinguish_connection_response_and_stalled_payload() {
         use ureq::{Error, Timeout};
-        for (stage, expected) in [(Timeout::Connect, "connection"), (Timeout::PerRead, "response")] {
+        for (stage, expected) in [
+            (Timeout::Connect, "connection"),
+            (Timeout::PerRead, "response"),
+        ] {
             let message = request_error("Modrinth", Error::Timeout(stage));
             assert!(message.contains(expected) && message.contains("timed out"));
         }
@@ -866,10 +869,15 @@ mod tests {
         }
         let input = &b"partial"[..];
         let mut bytes = Vec::new();
-        let err = transfer(input.chain(Stalled), 100, &AtomicBool::new(false), |chunk| {
-            bytes.extend_from_slice(chunk);
-            Ok(())
-        })
+        let err = transfer(
+            input.chain(Stalled),
+            100,
+            &AtomicBool::new(false),
+            |chunk| {
+                bytes.extend_from_slice(chunk);
+                Ok(())
+            },
+        )
         .unwrap_err();
         assert_eq!(bytes, b"partial");
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);

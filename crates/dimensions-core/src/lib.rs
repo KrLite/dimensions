@@ -90,10 +90,7 @@ pub fn prepare_instance(
         Loader::NeoForge(v)
             if download::cache_only(true, || neo::versions(cache, game))
                 .is_ok_and(|versions| versions.contains(v))
-                || neo::versions(cache, game)?.contains(v) =>
-        {
-            ()
-        }
+                || neo::versions(cache, game)?.contains(v) => {}
         _ => {
             return Err(format!(
                 "Unsupported {} version for Minecraft {game}",

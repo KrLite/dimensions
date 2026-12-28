@@ -11,10 +11,16 @@ mod relocation;
 pub struct Preferences {
     pub language: String,
     pub appearance: String,
+    #[serde(default = "default_app_icon")]
+    pub app_icon: String,
     pub memory_mb: u32,
     pub java21: String,
     pub java25: String,
     pub games: String,
+}
+
+fn default_app_icon() -> String {
+    "obsidian".into()
 }
 
 impl Default for Preferences {
@@ -22,6 +28,7 @@ impl Default for Preferences {
         Self {
             language: "system".into(),
             appearance: "system".into(),
+            app_icon: default_app_icon(),
             memory_mb: 2048,
             java21: String::new(),
             java25: String::new(),
@@ -37,6 +44,19 @@ impl Preferences {
         }
         if !matches!(self.appearance.as_str(), "system" | "light" | "dark") {
             return Err(io::Error::other("Invalid appearance"));
+        }
+        if !matches!(
+            self.app_icon.as_str(),
+            "obsidian"
+                | "calcite"
+                | "andesite"
+                | "diorite"
+                | "blackstone"
+                | "bedrock"
+                | "white_wool"
+                | "black_wool"
+        ) {
+            return Err(io::Error::other("Invalid application icon"));
         }
         if !(1024..=32768).contains(&self.memory_mb) {
             return Err(io::Error::other("Memory must be 1024–32768 MB"));
@@ -306,6 +326,48 @@ mod tests {
         Preferences {
             games: path.to_str().unwrap().into(),
             ..Preferences::default()
+        }
+    }
+
+    #[test]
+    fn legacy_preferences_and_unrelated_changes_preserve_the_selected_icon() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("preferences.json"), br#"{"language":"zh","appearance":"dark","memory_mb":4096,"java21":"","java25":"","games":""}"#).unwrap();
+        let mut prefs = load(root).unwrap();
+        assert_eq!(prefs.app_icon, "obsidian");
+        for icon in [
+            "obsidian",
+            "calcite",
+            "andesite",
+            "diorite",
+            "blackstone",
+            "bedrock",
+            "white_wool",
+            "black_wool",
+        ] {
+            prefs.app_icon = icon.into();
+            save(root, prefs.clone()).unwrap();
+            prefs = load(root).unwrap();
+            assert_eq!(prefs.app_icon, icon);
+            prefs.memory_mb += 1;
+            save(root, prefs.clone()).unwrap();
+            assert_eq!(load(root).unwrap(), prefs);
+        }
+        assert_eq!(prefs.language, "zh");
+        assert_eq!(prefs.appearance, "dark");
+        for invalid in ["", "../obsidian", "unknown"] {
+            assert!(
+                save(
+                    root,
+                    Preferences {
+                        app_icon: invalid.into(),
+                        ..prefs.clone()
+                    }
+                )
+                .is_err()
+            );
+            assert_eq!(load(root).unwrap(), prefs);
         }
     }
 

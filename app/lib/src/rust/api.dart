@@ -894,6 +894,7 @@ Stream<PackEvent> installPack({
 );
 
 class AppSettings {
+  final String appIcon;
   final String language;
   final String appearance;
   final int memoryMb;
@@ -902,6 +903,7 @@ class AppSettings {
   final String games;
 
   const AppSettings({
+    required this.appIcon,
     required this.language,
     required this.appearance,
     required this.memoryMb,
@@ -912,6 +914,7 @@ class AppSettings {
 
   @override
   int get hashCode =>
+      appIcon.hashCode ^
       language.hashCode ^
       appearance.hashCode ^
       memoryMb.hashCode ^
@@ -924,6 +927,7 @@ class AppSettings {
       identical(this, other) ||
       other is AppSettings &&
           runtimeType == other.runtimeType &&
+          appIcon == other.appIcon &&
           language == other.language &&
           appearance == other.appearance &&
           memoryMb == other.memoryMb &&

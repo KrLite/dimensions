@@ -4021,6 +4021,7 @@ impl SseDecode for String {
 impl SseDecode for crate::api::AppSettings {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_appIcon = <String>::sse_decode(deserializer);
         let mut var_language = <String>::sse_decode(deserializer);
         let mut var_appearance = <String>::sse_decode(deserializer);
         let mut var_memoryMb = <u32>::sse_decode(deserializer);
@@ -4028,6 +4029,7 @@ impl SseDecode for crate::api::AppSettings {
         let mut var_java25 = <String>::sse_decode(deserializer);
         let mut var_games = <String>::sse_decode(deserializer);
         return crate::api::AppSettings {
+            app_icon: var_appIcon,
             language: var_language,
             appearance: var_appearance,
             memory_mb: var_memoryMb,
@@ -5281,6 +5283,7 @@ fn pde_ffi_dispatcher_sync_impl(
 impl flutter_rust_bridge::IntoDart for crate::api::AppSettings {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.app_icon.into_into_dart().into_dart(),
             self.language.into_into_dart().into_dart(),
             self.appearance.into_into_dart().into_dart(),
             self.memory_mb.into_into_dart().into_dart(),
@@ -6092,6 +6095,7 @@ impl SseEncode for String {
 impl SseEncode for crate::api::AppSettings {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.app_icon, serializer);
         <String>::sse_encode(self.language, serializer);
         <String>::sse_encode(self.appearance, serializer);
         <u32>::sse_encode(self.memory_mb, serializer);

@@ -4517,15 +4517,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   AppSettings dco_decode_app_settings(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return AppSettings(
-      language: dco_decode_String(arr[0]),
-      appearance: dco_decode_String(arr[1]),
-      memoryMb: dco_decode_u_32(arr[2]),
-      java21: dco_decode_String(arr[3]),
-      java25: dco_decode_String(arr[4]),
-      games: dco_decode_String(arr[5]),
+      appIcon: dco_decode_String(arr[0]),
+      language: dco_decode_String(arr[1]),
+      appearance: dco_decode_String(arr[2]),
+      memoryMb: dco_decode_u_32(arr[3]),
+      java21: dco_decode_String(arr[4]),
+      java25: dco_decode_String(arr[5]),
+      games: dco_decode_String(arr[6]),
     );
   }
 
@@ -5414,6 +5415,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   AppSettings sse_decode_app_settings(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_appIcon = sse_decode_String(deserializer);
     var var_language = sse_decode_String(deserializer);
     var var_appearance = sse_decode_String(deserializer);
     var var_memoryMb = sse_decode_u_32(deserializer);
@@ -5421,6 +5423,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_java25 = sse_decode_String(deserializer);
     var var_games = sse_decode_String(deserializer);
     return AppSettings(
+      appIcon: var_appIcon,
       language: var_language,
       appearance: var_appearance,
       memoryMb: var_memoryMb,
@@ -6573,6 +6576,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_app_settings(AppSettings self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.appIcon, serializer);
     sse_encode_String(self.language, serializer);
     sse_encode_String(self.appearance, serializer);
     sse_encode_u_32(self.memoryMb, serializer);

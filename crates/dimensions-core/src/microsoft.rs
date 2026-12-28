@@ -9,10 +9,16 @@ use std::{
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use rand::{RngCore, rngs::OsRng};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use ureq::{Agent, Body, http::Response};
+use ureq::{Agent, config::ConfigBuilder, typestate::AgentScope};
 use url::{Url, form_urlencoded};
+
+mod diagnostics;
+use diagnostics::{Stage, fetch};
+
+#[cfg(test)]
+mod http_tests;
 
 pub const CLIENT_ID: &str = "a775a992-a0ef-4c07-8779-e5dc309d16fb";
 const AUTHORIZE: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize";
@@ -40,7 +46,7 @@ pub fn login(cancel: &AtomicBool) -> Result<Tokens, String> {
         webbrowser::open(url).is_ok()
     })?;
     check_cancel(cancel)?;
-    let tokens = exchange(Grant::Login(grant));
+    let tokens = exchange(&agent(), Grant::Login(grant));
     check_cancel(cancel)?;
     tokens
 }
@@ -49,7 +55,7 @@ pub fn refresh(refresh: &str) -> Result<Tokens, String> {
     if refresh.is_empty() {
         return Err("Missing Microsoft refresh token. Sign in again.".into());
     }
-    exchange(Grant::Refresh(refresh))
+    exchange(&agent(), Grant::Refresh(refresh))
 }
 
 fn check_cancel(cancel: &AtomicBool) -> Result<(), String> {
@@ -261,6 +267,13 @@ enum Grant<'a> {
 }
 
 impl Grant<'_> {
+    fn stage(&self) -> Stage {
+        match self {
+            Self::Login(_) => Stage::Code,
+            Self::Refresh(_) => Stage::Refresh,
+        }
+    }
+
     fn form(&self) -> String {
         let mut form = form_urlencoded::Serializer::new(String::new());
         form.append_pair("client_id", CLIENT_ID)
@@ -279,84 +292,25 @@ impl Grant<'_> {
     }
 }
 
-const MICROSOFT: &str = "Microsoft";
-const XBOX: &str = "Xbox Live";
-const XSTS: &str = "Xbox authorization";
-const MINECRAFT: &str = "Minecraft sign-in";
-const OWNERSHIP: &str = "Java Edition entitlement";
 pub(crate) const NO_ENTITLEMENT: &str =
     "Minecraft: Java Edition wasn’t found for this account. Check the account or subscription.";
-const PROFILE: &str = "Player profile";
+
+fn agent_config() -> ConfigBuilder<AgentScope> {
+    let timeout = Some(Duration::from_secs(25));
+    Agent::config_builder()
+        .https_only(true)
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .user_agent(concat!("Dimensions/", env!("CARGO_PKG_VERSION")))
+        .timeout_resolve(timeout)
+        .timeout_connect(timeout)
+        .timeout_per_read(timeout)
+        .timeout_per_write(timeout)
+        .timeout_global(Some(Duration::from_secs(60)))
+}
 
 fn agent() -> Agent {
-    let timeout = Some(Duration::from_secs(25));
-    Agent::new_with_config(
-        Agent::config_builder()
-            .https_only(true)
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .timeout_resolve(timeout)
-            .timeout_connect(timeout)
-            .timeout_per_read(timeout)
-            .timeout_per_write(timeout)
-            .timeout_global(Some(Duration::from_secs(60)))
-            .build(),
-    )
-}
-
-fn malformed(stage: &str) -> String {
-    format!("{stage} returned incomplete data.")
-}
-
-#[derive(Deserialize, Default)]
-struct ServiceError {
-    error: Option<String>,
-    #[serde(rename = "XErr")]
-    xbox: Option<u64>,
-}
-
-fn failure(stage: &str, status: u16, body: ServiceError) -> String {
-    match (stage, status, body.error.as_deref(), body.xbox) {
-        (MICROSOFT, _, Some("invalid_grant" | "interaction_required" | "login_required"), _) => {
-            "Microsoft authorization expired or was revoked. Sign in again."
-        }
-        (MICROSOFT, _, Some("invalid_client" | "unauthorized_client" | "invalid_scope"), _) => {
-            REGISTRATION
-        }
-        (MICROSOFT, _, Some("access_denied"), _) => DECLINED,
-        (XBOX | XSTS, _, _, Some(2148916233)) => "Create an Xbox profile, then sign in again.",
-        (XBOX | XSTS, _, _, Some(2148916235)) => {
-            "Xbox services aren’t available for this account’s region."
-        }
-        (XBOX | XSTS, _, _, Some(2148916236 | 2148916237)) => {
-            "Complete age verification with Xbox, then try again."
-        }
-        (XBOX | XSTS, _, _, Some(2148916238)) => {
-            "Ask your family organizer to check Xbox permissions."
-        }
-        (MINECRAFT, 403, _, _) => {
-            "Minecraft refused access (403). Try again later or contact support."
-        }
-        (PROFILE, 404, _, _) => {
-            "No Java Edition profile was found. Finish profile setup in the official launcher."
-        }
-        _ => return format!("{stage} request failed (HTTP {status})."),
-    }
-    .into()
-}
-
-fn fetch<T: DeserializeOwned>(
-    stage: &str,
-    response: Result<Response<Body>, ureq::Error>,
-) -> Result<T, String> {
-    // Never propagate HTTP diagnostics, provider descriptions or response bodies.
-    let mut response = response.map_err(|_| format!("Couldn’t connect to {stage}. Try again."))?;
-    let status = response.status().as_u16();
-    let body = response.body_mut().with_config().limit(1024 * 1024);
-    if status != 200 {
-        return Err(failure(stage, status, body.read_json().unwrap_or_default()));
-    }
-    body.read_json().map_err(|_| malformed(stage))
+    Agent::new_with_config(agent_config().build())
 }
 
 #[derive(Deserialize)]
@@ -369,13 +323,13 @@ struct TokenResponse {
 
 impl TokenResponse {
     fn microsoft(self, grant: Grant<'_>) -> Result<Tokens, String> {
-        let refresh = match (self.refresh_token, grant) {
+        let refresh = match (self.refresh_token, &grant) {
             (Some(token), _) => token,
-            (None, Grant::Refresh(previous)) => previous.to_owned(),
-            (None, Grant::Login(_)) => return Err(malformed(MICROSOFT)),
+            (None, Grant::Refresh(previous)) => (*previous).to_owned(),
+            (None, Grant::Login(_)) => return Err(Stage::Code.malformed()),
         };
         if self.access_token.is_empty() || refresh.is_empty() {
-            return Err(malformed(MICROSOFT));
+            return Err(grant.stage().malformed());
         }
         Ok(Tokens {
             access: self.access_token,
@@ -384,12 +338,13 @@ impl TokenResponse {
     }
 }
 
-fn exchange(grant: Grant<'_>) -> Result<Tokens, String> {
-    let response = agent()
+fn exchange(agent: &Agent, grant: Grant<'_>) -> Result<Tokens, String> {
+    let response = agent
         .post(TOKEN)
+        .header("Accept", "application/json")
         .header("Content-Type", "application/x-www-form-urlencoded")
         .send(grant.form().as_str());
-    fetch::<TokenResponse>(MICROSOFT, response)?.microsoft(grant)
+    fetch::<TokenResponse>(grant.stage(), response)?.microsoft(grant)
 }
 
 #[derive(Serialize)]
@@ -438,40 +393,25 @@ struct User {
     uhs: String,
 }
 
-fn post<T: DeserializeOwned>(
-    agent: &Agent,
-    stage: &str,
-    url: &str,
-    body: impl Serialize,
-) -> Result<T, String> {
-    fetch(
-        stage,
-        agent
-            .post(url)
-            .header("Accept", "application/json")
-            .send_json(body),
-    )
-}
-
 fn xbox(
     agent: &Agent,
-    stage: &str,
+    stage: Stage,
     url: &str,
     relying_party: &'static str,
     properties: XboxProperties,
 ) -> Result<Xbox, String> {
-    let xbox: Xbox = post(
-        agent,
-        stage,
-        url,
-        XboxRequest {
+    let response = agent
+        .post(url)
+        .header("Accept", "application/json")
+        .header("x-xbl-contract-version", "1")
+        .send_json(XboxRequest {
             properties,
             relying_party,
             token_type: "JWT",
-        },
-    )?;
+        });
+    let xbox: Xbox = fetch(stage, response)?;
     if xbox.token.is_empty() || xbox.claims.xui[0].uhs.is_empty() {
-        return Err(malformed(stage));
+        return Err(stage.malformed());
     }
     Ok(xbox)
 }
@@ -512,7 +452,7 @@ impl Profile {
             || !self.id.bytes().all(|b| b.is_ascii_hexdigit())
             || self.name.is_empty()
         {
-            return Err(malformed(PROFILE));
+            return Err(Stage::Profile.malformed());
         }
         Ok(Identity {
             id: self.id,
@@ -524,12 +464,15 @@ impl Profile {
 
 pub fn verify(access: &str) -> Result<Identity, String> {
     if access.is_empty() {
-        return Err(malformed(MICROSOFT));
+        return Err("Missing Microsoft access token. Sign in again.".into());
     }
-    let agent = agent();
+    verify_with(&agent(), access)
+}
+
+fn verify_with(agent: &Agent, access: &str) -> Result<Identity, String> {
     let user = xbox(
-        &agent,
-        XBOX,
+        agent,
+        Stage::Xbox,
         "https://user.auth.xboxlive.com/user/authenticate",
         "http://auth.xboxlive.com",
         XboxProperties::User {
@@ -539,8 +482,8 @@ pub fn verify(access: &str) -> Result<Identity, String> {
         },
     )?;
     let xsts = xbox(
-        &agent,
-        XSTS,
+        agent,
+        Stage::Xsts,
         "https://xsts.auth.xboxlive.com/xsts/authorize",
         "rp://api.minecraftservices.com/",
         XboxProperties::Xsts {
@@ -548,33 +491,33 @@ pub fn verify(access: &str) -> Result<Identity, String> {
             user_tokens: [user.token],
         },
     )?;
-    let game: TokenResponse = post(
-        &agent,
-        MINECRAFT,
-        "https://api.minecraftservices.com/authentication/login_with_xbox",
-        MinecraftLogin {
+    let response = agent
+        .post("https://api.minecraftservices.com/authentication/login_with_xbox")
+        .header("Accept", "application/json")
+        .send_json(MinecraftLogin {
             identity_token: format!("XBL3.0 x={};{}", xsts.claims.xui[0].uhs, xsts.token),
-        },
-    )?;
+        });
+    let game: TokenResponse = fetch(Stage::Minecraft, response)?;
     if game.access_token.is_empty() {
-        return Err(malformed(MINECRAFT));
+        return Err(Stage::Minecraft.malformed());
     }
     let bearer = format!("Bearer {}", game.access_token);
     let get = |url: &str| {
         agent
             .get(url)
+            .header("Accept", "application/json")
             .header("Authorization", bearer.as_str())
             .call()
     };
     let entitlements: Entitlements = fetch(
-        OWNERSHIP,
+        Stage::Entitlements,
         get("https://api.minecraftservices.com/entitlements/mcstore"),
     )?;
     if !entitlements.java() {
         return Err(NO_ENTITLEMENT.into());
     }
     let profile: Profile = fetch(
-        PROFILE,
+        Stage::Profile,
         get("https://api.minecraftservices.com/minecraft/profile"),
     )?;
     profile.identity(game.access_token)
@@ -727,18 +670,6 @@ mod tests {
             serde_json::from_str::<TokenResponse>(r#"{"access_token":"a","expires_in":0}"#)
                 .is_err()
         );
-    }
-
-    #[test]
-    fn stage_errors_do_not_disclose_provider_details() {
-        let xbox = serde_json::from_str(r#"{"XErr":2148916238,"Message":"private"}"#).unwrap();
-        let message = failure(XSTS, 401, xbox);
-        assert!(message.contains("family"));
-        assert!(!message.contains("private"));
-        let revoked = serde_json::from_str(r#"{"error":"invalid_grant"}"#).unwrap();
-        assert!(failure(MICROSOFT, 400, revoked).contains("revoked"));
-        assert!(failure(PROFILE, 404, ServiceError::default()).contains("profile setup"));
-        assert!(failure(OWNERSHIP, 403, ServiceError::default()).contains("HTTP 403"));
     }
 
     #[test]

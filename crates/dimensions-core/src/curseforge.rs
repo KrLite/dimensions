@@ -1,0 +1,506 @@
+use std::{
+    collections::{HashMap, HashSet},
+    fs::File,
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
+};
+
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use sha1::{Digest, Sha1};
+use tempfile::NamedTempFile;
+use ureq::{Body, http::HeaderValue};
+use url::Url;
+
+use crate::pack::{self, MAX_ARCHIVE, MIB, PackProject, PackRelease, Request};
+
+#[cfg(test)]
+pub(crate) mod tests;
+
+const KEY: &str = "DIMENSIONS_CURSEFORGE_API_KEY";
+const INVALID: &str = "CurseForge returned invalid Minecraft content information";
+const RESTRICTED: &str =
+    "CurseForge has not authorized this download. Use the official CurseForge app.";
+const MINECRAFT: u32 = 432;
+const MOD: u32 = 6;
+const MODPACK: u32 = 4471;
+const RESOURCE_PACK: u32 = 12;
+const SHADER: u32 = 6552;
+
+fn class(kind: &str) -> Result<u32, String> {
+    match kind {
+        "mod" => Ok(MOD),
+        "modpack" => Ok(MODPACK),
+        "resourcepack" => Ok(RESOURCE_PACK),
+        "shader" => Ok(SHADER),
+        _ => Err("Unsupported CurseForge content type".into()),
+    }
+}
+
+fn id(s: &str) -> Result<u32, String> {
+    crate::loader_catalog::number(s)
+        .filter(|_| !s.starts_with('0'))
+        .ok_or_else(|| "Invalid CurseForge ID".into())
+}
+
+fn credential(value: Option<String>) -> Result<HeaderValue, String> {
+    let mut key = value
+        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_graphic()))
+        .and_then(|s| HeaderValue::from_str(&s).ok())
+        .ok_or_else(|| format!("CurseForge requires an operator-provided {KEY}."))?;
+    key.set_sensitive(true);
+    Ok(key)
+}
+
+pub fn configured() -> bool {
+    credential(std::env::var(KEY).ok()).is_ok()
+}
+
+type Api<'a> = dyn Fn(&str, Option<&Value>) -> Result<Body, String> + 'a;
+
+fn api() -> Result<impl Fn(&str, Option<&Value>) -> Result<Body, String>, String> {
+    let key = credential(std::env::var(KEY).ok())?;
+    let agent = pack::agent();
+    // Only this client receives the credential. No redirects, including to download hosts.
+    Ok(move |path: &str, body: Option<&Value>| {
+        let url = format!("https://api.curseforge.com/v1/{path}");
+        let result = match body {
+            Some(data) => agent
+                .post(&url)
+                .header("x-api-key", key.clone())
+                .send_json(data),
+            None => agent.get(&url).header("x-api-key", key.clone()).call(),
+        };
+        match result {
+            Ok(response) if response.status() == 200 => Ok(response.into_body()),
+            Err(ureq::Error::StatusCode(401 | 403)) => Err(
+                "CurseForge denied access. Check API authorization and distribution permissions."
+                    .into(),
+            ),
+            Err(ureq::Error::StatusCode(404)) => Err(RESTRICTED.into()),
+            Err(ureq::Error::StatusCode(429)) => {
+                Err("CurseForge request limit reached. Try again later.".into())
+            }
+            Err(ureq::Error::StatusCode(code)) => {
+                Err(format!("CurseForge request failed (HTTP {code})"))
+            }
+            _ => Err("Could not reach the CurseForge API".into()),
+        }
+    })
+}
+
+#[derive(Deserialize)]
+struct Response<T> {
+    data: T,
+    pagination: Option<Pagination>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Pagination {
+    index: usize,
+    total_count: usize,
+}
+
+fn request<T: DeserializeOwned>(
+    api: &Api<'_>,
+    path: &str,
+    body: Option<&Value>,
+) -> Result<Response<T>, String> {
+    api(path, body)?
+        .with_config()
+        .limit(16 * MIB)
+        .read_json()
+        .map_err(|_| INVALID.into())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Project {
+    id: u32,
+    game_id: u32,
+    class_id: Option<u32>,
+    is_available: bool,
+    allow_mod_distribution: Option<bool>,
+    name: String,
+    summary: String,
+    authors: Vec<Author>,
+    download_count: u64,
+}
+
+#[derive(Deserialize)]
+struct Author {
+    name: String,
+}
+
+impl Project {
+    fn authorize(&self, project: u32) -> Result<u32, String> {
+        if self.id != project || project == 0 || self.game_id != MINECRAFT {
+            return Err(INVALID.into());
+        }
+        // A null preference delegates to the API's file-level download permission.
+        if !self.is_available || self.allow_mod_distribution == Some(false) {
+            return Err(format!("Project {project}: {RESTRICTED}"));
+        }
+        self.class_id.ok_or_else(|| INVALID.into())
+    }
+}
+
+pub fn search(kind: &str, query: &str, offset: u32) -> Result<Vec<PackProject>, String> {
+    search_with(&api()?, class(kind)?, query, offset)
+}
+
+fn search_with(
+    api: &Api<'_>,
+    class: u32,
+    query: &str,
+    offset: u32,
+) -> Result<Vec<PackProject>, String> {
+    if offset >= 10_000 {
+        return Ok(Vec::new());
+    }
+    let size = 30.min(10_000 - offset);
+    let params = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("gameId", &MINECRAFT.to_string())
+        .append_pair("classId", &class.to_string())
+        .append_pair("searchFilter", query)
+        .append_pair("index", &offset.to_string())
+        .append_pair("pageSize", &size.to_string())
+        .finish();
+    let rows: Vec<Project> = request(api, &format!("mods/search?{params}"), None)?.data;
+    let mut seen = HashSet::new();
+    Ok(rows
+        .into_iter()
+        .filter(|p| {
+            p.game_id == MINECRAFT
+                && p.class_id == Some(class)
+                && p.id != 0
+                && p.is_available
+                && seen.insert(p.id)
+        })
+        .take(size as usize)
+        .map(|p| PackProject {
+            id: p.id.to_string(),
+            title: p.name,
+            description: p.summary,
+            author: p
+                .authors
+                .into_iter()
+                .next()
+                .map(|a| a.name)
+                .unwrap_or_default(),
+            downloads: p.download_count,
+        })
+        .collect())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Record {
+    id: u32,
+    mod_id: u32,
+    game_id: u32,
+    is_available: bool,
+    is_server_pack: Option<bool>,
+    is_early_access_content: Option<bool>,
+    file_status: u32,
+    file_name: String,
+    display_name: String,
+    game_versions: Vec<String>,
+    file_length: u64,
+    hashes: Vec<Hash>,
+    download_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Hash {
+    algo: u32,
+    value: String,
+}
+
+fn allowed(url: &str) -> bool {
+    let Some((host, path)) = url.strip_prefix("https://").and_then(|s| s.split_once('/')) else {
+        return false;
+    };
+    matches!(
+        host,
+        "mediafilez.forgecdn.net" | "media.forgecdn.net" | "edge.forgecdn.net"
+    ) && !path.is_empty()
+        && !url.contains(['\\', '#'])
+        && url.bytes().all(|b| b.is_ascii_graphic())
+        && Url::parse(url).is_ok()
+}
+
+impl Record {
+    fn authorize(&self, project: u32, file: u32, class: u32) -> Result<&str, String> {
+        if self.id != file || file == 0 || self.mod_id != project || self.game_id != MINECRAFT {
+            return Err(INVALID.into());
+        }
+        if !self.is_available
+            || !matches!(self.file_status, 4 | 10)
+            || self.is_early_access_content == Some(true)
+            || self.download_url.as_deref().is_none_or(str::is_empty)
+        {
+            return Err(format!("File {project}/{file}: {RESTRICTED}"));
+        }
+        let (suffix, limit) = match class {
+            MOD => (".jar", 256 * MIB),
+            MODPACK => (".zip", MAX_ARCHIVE),
+            RESOURCE_PACK | SHADER => (".zip", 1024 * MIB),
+            _ => return Err(INVALID.into()),
+        };
+        let mut hashes = self.hashes.iter().filter(|h| h.algo == 1);
+        let hash = hashes.next().ok_or(INVALID)?;
+        if self.is_server_pack == Some(true)
+            || !self.file_name.ends_with(suffix)
+            || self.file_name.starts_with('.')
+            || pack::validate_path(&self.file_name, 1).is_err()
+            || !(1..=limit).contains(&self.file_length)
+            || !pack::hex(&hash.value, 40)
+            || hashes.next().is_some()
+            || !self.download_url.as_deref().is_some_and(allowed)
+        {
+            return Err(INVALID.into());
+        }
+        Ok(&hash.value)
+    }
+
+    fn artifact(self, project: u32, file: u32, class: u32) -> Result<Artifact, String> {
+        let sha1 = self.authorize(project, file, class)?.to_ascii_lowercase();
+        Ok(Artifact {
+            path: self.file_name,
+            size: self.file_length,
+            sha1,
+            url: self.download_url.ok_or(RESTRICTED)?,
+        })
+    }
+}
+
+fn require_project(api: &Api<'_>, class: u32, project: u32) -> Result<(), String> {
+    let record: Project = request(api, &format!("mods/{project}"), None)?.data;
+    if record.authorize(project)? != class {
+        return Err(INVALID.into());
+    }
+    Ok(())
+}
+
+pub fn releases(kind: &str, project: &str) -> Result<Vec<PackRelease>, String> {
+    releases_with(&api()?, class(kind)?, id(project)?)
+}
+
+fn releases_with(api: &Api<'_>, class: u32, project: u32) -> Result<Vec<PackRelease>, String> {
+    require_project(api, class, project)?;
+    let mut index = 0;
+    let mut releases = Vec::new();
+    let mut seen = HashSet::new();
+    let mut blocked = None;
+    loop {
+        let path = format!("mods/{project}/files?index={index}&pageSize=50");
+        let page: Response<Vec<Record>> = request(api, &path, None)?;
+        if page.data.len() > 50 || page.pagination.as_ref().is_some_and(|p| p.index != index) {
+            return Err(INVALID.into());
+        }
+        let count = page.data.len();
+        for row in page.data {
+            if row.is_server_pack == Some(true) {
+                continue;
+            }
+            if let Err(error) = row.authorize(project, row.id, class) {
+                blocked = Some(error);
+                continue;
+            }
+            if !seen.insert(row.id) {
+                continue;
+            }
+            let (loaders, games) = row.game_versions.into_iter().partition(|v| {
+                matches!(
+                    v.as_str(),
+                    "Fabric" | "Quilt" | "Forge" | "NeoForge" | "Rift" | "LiteLoader"
+                )
+            });
+            releases.push(PackRelease {
+                id: row.id.to_string(),
+                name: row.display_name,
+                number: row.file_name,
+                games,
+                loaders,
+            });
+        }
+        index += count;
+        if count < 50 || index > 9950 || page.pagination.is_none_or(|p| index >= p.total_count) {
+            break;
+        }
+    }
+    if releases.is_empty()
+        && let Some(error) = blocked
+    {
+        return Err(error);
+    }
+    Ok(releases)
+}
+
+pub fn fetch(cache: &Path, kind: &str, project: &str, version: &str) -> Result<PathBuf, String> {
+    fetch_with(
+        &api()?,
+        &pack::client("CurseForge"),
+        cache,
+        class(kind)?,
+        id(project)?,
+        id(version)?,
+    )
+}
+
+fn fetch_with(
+    api: &Api<'_>,
+    get: &Request<'_>,
+    cache: &Path,
+    class: u32,
+    project: u32,
+    file: u32,
+) -> Result<PathBuf, String> {
+    require_project(api, class, project)?;
+    let record: Record = request(api, &format!("mods/{project}/files/{file}"), None)?.data;
+    let artifact = record.artifact(project, file, class)?;
+    artifact
+        .cache(cache, get, class == MODPACK)
+        .map_err(|e| e.to_string())
+}
+
+pub(crate) struct Artifact {
+    path: String,
+    size: u64,
+    sha1: String,
+    url: String,
+}
+
+impl Artifact {
+    fn verify(
+        &self,
+        input: impl Read,
+        mut output: impl Write,
+        cancel: &AtomicBool,
+    ) -> io::Result<()> {
+        let mut hash = Sha1::new();
+        pack::transfer(input, self.size, cancel, |chunk| {
+            hash.update(chunk);
+            output.write_all(chunk)
+        })?;
+        if format!("{:x}", hash.finalize()) != self.sha1 {
+            return Err(io::Error::other("CurseForge download checksum mismatch"));
+        }
+        Ok(())
+    }
+
+    fn cache(&self, cache: &Path, get: &Request<'_>, modpack: bool) -> io::Result<PathBuf> {
+        let verify = |input: &mut dyn Read, output: &mut dyn Write| -> io::Result<()> {
+            let cancel = AtomicBool::new(false);
+            if !modpack {
+                return self.verify(input, output, &cancel);
+            }
+            let mut bytes = Vec::with_capacity(self.size as usize);
+            self.verify(input, &mut bytes, &cancel)?;
+            pack::check_curseforge(&bytes)?;
+            output.write_all(&bytes)
+        };
+        pack::directory(cache)?;
+        let folder = cache.join("curseforge");
+        pack::directory(&folder)?;
+        let folder = folder.join(&self.sha1);
+        pack::directory(&folder)?;
+        let path = folder.join(&self.path);
+        match path.symlink_metadata() {
+            Ok(meta) if meta.is_file() => verify(&mut File::open(&path)?, &mut io::sink())?,
+            Ok(_) => return Err(io::Error::other("Unsafe CurseForge cache entry")),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let mut staged = NamedTempFile::new_in(folder)?;
+                let body = get(&self.url).map_err(io::Error::other)?;
+                verify(&mut body.into_reader(), &mut staged)?;
+                staged.persist_noclobber(&path).map_err(|e| e.error)?;
+            }
+            Err(e) => return Err(e),
+        }
+        Ok(path)
+    }
+}
+
+impl pack::Payload for Artifact {
+    fn path(&self) -> &str {
+        &self.path
+    }
+    fn size(&self) -> u64 {
+        self.size
+    }
+    fn fetch(&self, get: &Request<'_>, output: File, cancel: &AtomicBool) -> io::Result<()> {
+        let body = get(&self.url).map_err(io::Error::other)?;
+        self.verify(body.into_reader(), output, cancel)
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Reference {
+    #[serde(rename = "projectID")]
+    pub project: u32,
+    #[serde(rename = "fileID")]
+    pub file: u32,
+    pub required: bool,
+}
+
+impl Reference {
+    pub fn label(&self) -> String {
+        format!("CurseForge {}/{}", self.project, self.file)
+    }
+}
+
+pub(crate) fn resolve(files: &[Reference], cancel: &AtomicBool) -> Result<Vec<Artifact>, String> {
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+    resolve_with(&api()?, files, cancel)
+}
+
+fn resolve_with(
+    api: &Api<'_>,
+    files: &[Reference],
+    cancel: &AtomicBool,
+) -> Result<Vec<Artifact>, String> {
+    let mut artifacts = Vec::with_capacity(files.len());
+    for batch in files.chunks(50) {
+        pack::check(cancel).map_err(|e| e.to_string())?;
+        let projects = json!({"modIds": batch.iter().map(|f| f.project).collect::<Vec<_>>()});
+        let data: Vec<Project> = request(api, "mods", Some(&projects))?.data;
+        let mut classes = HashMap::new();
+        for p in data {
+            if classes.insert(p.id, p.authorize(p.id)?).is_some() {
+                return Err(INVALID.into());
+            }
+        }
+        pack::check(cancel).map_err(|e| e.to_string())?;
+        let ids = json!({"fileIds": batch.iter().map(|f| f.file).collect::<Vec<_>>()});
+        let data: Vec<Record> = request(api, "mods/files", Some(&ids))?.data;
+        let mut records = HashMap::new();
+        for row in data {
+            if records.insert(row.id, row).is_some() {
+                return Err(INVALID.into());
+            }
+        }
+        for reference in batch {
+            let missing = || format!("{}: {RESTRICTED}", reference.label());
+            let class = classes.remove(&reference.project).ok_or_else(missing)?;
+            let folder = match class {
+                MOD => "mods",
+                RESOURCE_PACK => "resourcepacks",
+                SHADER => "shaderpacks",
+                _ => return Err("Unsupported project in CurseForge modpack".into()),
+            };
+            let row = records.remove(&reference.file).ok_or_else(missing)?;
+            let mut artifact = row.artifact(reference.project, reference.file, class)?;
+            artifact.path = format!("{folder}/{}", artifact.path);
+            artifacts.push(artifact);
+        }
+        if !classes.is_empty() || !records.is_empty() {
+            return Err(INVALID.into());
+        }
+    }
+    Ok(artifacts)
+}

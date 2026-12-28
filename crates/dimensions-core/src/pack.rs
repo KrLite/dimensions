@@ -14,13 +14,17 @@ use tempfile::{Builder, TempPath};
 use ureq::{Agent, Body};
 use zip::ZipArchive;
 
+use crate::curseforge::{self, Reference};
 use crate::library::{self, Instance, Loader};
 
 mod catalog;
+mod manifest;
+#[cfg(test)]
+mod manifest_tests;
 pub use catalog::{PackProject, PackRelease, fetch, releases, search};
 
-const MIB: u64 = 1024 * 1024;
-const MAX_ARCHIVE: u64 = 256 * MIB;
+pub(crate) const MIB: u64 = 1024 * 1024;
+pub(crate) const MAX_ARCHIVE: u64 = 256 * MIB;
 const INDEX: &str = "modrinth.index.json";
 
 #[derive(Debug)]
@@ -112,14 +116,29 @@ struct Plan<'a> {
     name: String,
     version: String,
     loader: Loader,
-    files: Vec<Download>,
     overrides: BTreeMap<&'a str, usize>,
+    // CurseForge target names are only known after authorization at install time.
+    unresolved: Option<Names<'a>>,
+}
+
+enum Files {
+    Modrinth(Vec<Download>),
+    CurseForge {
+        files: Vec<Reference>,
+        overrides: String,
+    },
+}
+
+pub(crate) trait Payload {
+    fn path(&self) -> &str;
+    fn size(&self) -> u64;
+    fn fetch(&self, get: &Request<'_>, output: File, cancel: &AtomicBool) -> io::Result<()>;
 }
 
 pub fn inspect(path: &Path) -> Result<Review, String> {
     let cancel = AtomicBool::new(false);
     let (bytes, digest) = snapshot(path, &cancel).map_err(|e| e.to_string())?;
-    let plan = plan(&bytes, &cancel).map_err(|e| e.to_string())?;
+    let (plan, files) = plan(&bytes, &cancel).map_err(|e| e.to_string())?;
     let mut review = Review {
         name: plan.name,
         version: plan.version,
@@ -129,11 +148,24 @@ pub fn inspect(path: &Path) -> Result<Review, String> {
         overrides: plan.overrides.into_keys().map(str::to_owned).collect(),
         digest,
     };
-    for file in plan.files {
-        if file.optional() {
-            review.optional.push(file.path);
+    let mut add = |optional, name| {
+        if optional {
+            review.optional.push(name);
         } else {
-            review.required.push(file.path);
+            review.required.push(name);
+        }
+    };
+    match files {
+        Files::Modrinth(files) => {
+            for file in files {
+                add(file.optional(), file.path);
+            }
+        }
+        // Local review stays offline. The reviewed project/file pairs are immutable pins.
+        Files::CurseForge { files, .. } => {
+            for file in files {
+                add(!file.required, file.label());
+            }
         }
     }
     Ok(review)
@@ -172,12 +204,37 @@ fn install_with(
     if digest != actual {
         return Err("The modpack changed. Review it again before importing.".into());
     }
-    let plan = plan(&bytes, cancel).map_err(|e| e.to_string())?;
-    plan.publish(root, name, selected, cancel, progress, prepare)
-        .map_err(|e| e.to_string())
+    let (plan, files) = plan(&bytes, cancel).map_err(|e| e.to_string())?;
+    let selected: HashSet<_> = selected.into_iter().collect();
+    match files {
+        Files::Modrinth(mut files) => {
+            files.retain(|f| !f.optional() || selected.contains(&f.path));
+            plan.publish(
+                root,
+                name,
+                (files, &client("Modrinth")),
+                cancel,
+                progress,
+                prepare,
+            )
+        }
+        Files::CurseForge { mut files, .. } => {
+            files.retain(|f| f.required || selected.contains(&f.label()));
+            let downloads = curseforge::resolve(&files, cancel)?;
+            plan.publish(
+                root,
+                name,
+                (downloads, &client("CurseForge")),
+                cancel,
+                progress,
+                prepare,
+            )
+        }
+    }
+    .map_err(|e| e.to_string())
 }
 
-fn check(cancel: &AtomicBool) -> io::Result<()> {
+pub(crate) fn check(cancel: &AtomicBool) -> io::Result<()> {
     if cancel.load(Ordering::Relaxed) {
         return Err(io::Error::other("Import cancelled"));
     }
@@ -185,7 +242,7 @@ fn check(cancel: &AtomicBool) -> io::Result<()> {
 }
 
 // Read through EOF (including the ZIP CRC check), never trusting a declared size alone.
-fn transfer(
+pub(crate) fn transfer(
     mut input: impl Read,
     mut remaining: u64,
     cancel: &AtomicBool,
@@ -249,15 +306,24 @@ fn entry_count(bytes: &[u8]) -> io::Result<usize> {
     Err(io::Error::other("Invalid or oversized ZIP directory"))
 }
 
-fn plan<'a>(bytes: &'a [u8], cancel: &AtomicBool) -> io::Result<Plan<'a>> {
+pub(crate) fn check_curseforge(bytes: &[u8]) -> io::Result<()> {
+    if !matches!(
+        plan(bytes, &AtomicBool::new(false))?.1,
+        Files::CurseForge { .. }
+    ) {
+        return Err(io::Error::other("Expected a CurseForge manifest ZIP"));
+    }
+    Ok(())
+}
+
+fn plan<'a>(bytes: &'a [u8], cancel: &AtomicBool) -> io::Result<(Plan<'a>, Files)> {
     let count = entry_count(bytes)?;
     let mut archive = ZipArchive::new(Cursor::new(bytes))?;
     if archive.len() != count {
         return Err(io::Error::other("Duplicate ZIP entries"));
     }
     let mut members = Names::default();
-    let mut targets = Names::default();
-    let mut overrides = BTreeMap::new();
+    let mut entries = Vec::new();
     let mut index = None;
     let mut total = 0;
     for i in 0..count {
@@ -292,7 +358,7 @@ fn plan<'a>(bytes: &'a [u8], cancel: &AtomicBool) -> io::Result<Plan<'a>> {
         let path = name.strip_suffix('/').unwrap_or(name);
         validate_path(path, 33)?;
         members.register(path, directory)?;
-        if name == INDEX {
+        if matches!(name, INDEX | manifest::INDEX) {
             if size > 4 * MIB || index.is_some() {
                 return Err(io::Error::other("Invalid modpack index size or count"));
             }
@@ -301,72 +367,122 @@ fn plan<'a>(bytes: &'a [u8], cancel: &AtomicBool) -> io::Result<Plan<'a>> {
                 data.extend_from_slice(chunk);
                 Ok(())
             })?;
-            index = Some(serde_json::from_slice::<Index>(&data)?);
-        } else if let Some((layer @ ("overrides" | "client-overrides"), target)) =
-            path.split_once('/')
-        {
-            targets.register(target, directory)?;
-            if !directory {
-                if layer == "client-overrides" {
-                    overrides.insert(target, i);
-                } else {
-                    overrides.entry(target).or_insert(i);
-                }
-            }
+            index = Some((name, data));
+        } else if let Some((layer, target)) = path.split_once('/') {
+            entries.push((layer, target, directory, i));
         }
     }
     drop(members);
-    let mut index = index.ok_or_else(|| io::Error::other("Missing modrinth.index.json"))?;
-    if index.format_version != 1
-        || index.game != "minecraft"
-        || index.files.len() > 10_000
-        || index.name.trim().is_empty()
-        || index.name.chars().nth(256).is_some()
-        || index.version_id.is_empty()
-        || index.version_id.chars().nth(256).is_some()
-    {
-        return Err(io::Error::other("Invalid Modrinth modpack index"));
-    }
-    let (version, loader) = index.dependencies.resolve()?;
-    for path in overrides.keys() {
-        validate_target(path, &loader)?;
-    }
-    index.files.retain(|file| {
-        !file
-            .env
-            .as_ref()
-            .is_some_and(|env| env.client == Side::Unsupported)
-    });
-    let mut seen = HashSet::new();
-    let mut downloads = 0;
-    for file in &index.files {
-        check(cancel)?;
-        file.validate(&loader)?;
-        if !seen.insert(file.path.as_str()) {
-            return Err(io::Error::other("Duplicate modpack download"));
+    let (mut name, version, loader, mut files) = match index {
+        Some((INDEX, data)) => {
+            let index: Index = serde_json::from_slice(&data)?;
+            if index.format_version != 1
+                || index.game != "minecraft"
+                || index.version_id.is_empty()
+                || index.version_id.chars().nth(256).is_some()
+            {
+                return Err(io::Error::other("Invalid Modrinth modpack index"));
+            }
+            let (version, loader) = index.dependencies.resolve()?;
+            (index.name, version, loader, Files::Modrinth(index.files))
         }
-        if !overrides.contains_key(file.path.as_str()) {
-            targets.register(&file.path, false)?;
-            downloads += file.file_size;
-            if downloads > 8192 * MIB {
-                return Err(io::Error::other("Modpack downloads exceed the size limit"));
+        Some((manifest::INDEX, data)) => manifest::parse(&data)?,
+        _ => {
+            return Err(io::Error::other(
+                "Missing modrinth.index.json or CurseForge manifest.json",
+            ));
+        }
+    };
+    let count = match &files {
+        Files::Modrinth(files) => files.len(),
+        Files::CurseForge { files, .. } => files.len(),
+    };
+    if count > 10_000 || name.trim().is_empty() || name.chars().nth(256).is_some() {
+        return Err(io::Error::other("Invalid modpack name or file count"));
+    }
+    let mut targets = Names::default();
+    let mut overrides = BTreeMap::new();
+    for (layer, target, directory, i) in entries {
+        let client = match &files {
+            Files::Modrinth(_) if layer == "overrides" => false,
+            Files::Modrinth(_) if layer == "client-overrides" => true,
+            Files::CurseForge { overrides, .. } if overrides == layer => false,
+            _ => continue,
+        };
+        targets.register(target, directory)?;
+        if !directory {
+            if client {
+                overrides.insert(target, i);
+            } else {
+                overrides.entry(target).or_insert(i);
             }
         }
     }
-    index
-        .files
-        .retain(|file| !overrides.contains_key(file.path.as_str()));
-    let mut name = index.name;
+    for path in overrides.keys() {
+        validate_target(path, &loader)?;
+    }
+    let unresolved = if let Files::Modrinth(files) = &mut files {
+        files.retain(|file| {
+            !file
+                .env
+                .as_ref()
+                .is_some_and(|env| env.client == Side::Unsupported)
+        });
+        for file in files.iter() {
+            check(cancel)?;
+            file.validate()?;
+        }
+        validate_downloads(files, targets, &loader, &overrides, true)?;
+        files.retain(|file| !overrides.contains_key(file.path.as_str()));
+        None
+    } else {
+        Some(targets)
+    };
     name.truncate(name.trim_end().len());
     name.drain(..name.len() - name.trim_start().len());
-    Ok(Plan {
-        archive,
-        name,
-        version,
-        loader,
-        files: index.files,
-        overrides,
-    })
+    Ok((
+        Plan {
+            archive,
+            name,
+            version,
+            loader,
+            overrides,
+            unresolved,
+        },
+        files,
+    ))
+}
+
+fn validate_downloads<'a>(
+    files: &'a [impl Payload],
+    mut targets: Names<'a>,
+    loader: &Loader,
+    overrides: &BTreeMap<&str, usize>,
+    allow_override: bool,
+) -> io::Result<()> {
+    let mut seen = HashSet::new();
+    let mut bytes = 0;
+    for file in files {
+        let path = file.path();
+        validate_target(path, loader)?;
+        if !seen.insert(path) {
+            return Err(io::Error::other("Duplicate modpack download"));
+        }
+        if overrides.contains_key(path) {
+            if allow_override {
+                continue;
+            }
+            return Err(io::Error::other(format!(
+                "Override conflicts with CurseForge download: {path}"
+            )));
+        }
+        targets.register(path, false)?;
+        bytes += file.size();
+        if bytes > 8192 * MIB {
+            return Err(io::Error::other("Modpack downloads exceed the size limit"));
+        }
+    }
+    Ok(())
 }
 
 // Include implicit directories: config/A and Config/B alias on insensitive volumes.
@@ -396,7 +512,7 @@ impl<'a> Names<'a> {
     }
 }
 
-fn validate_path(path: &str, depth: usize) -> io::Result<()> {
+pub(crate) fn validate_path(path: &str, depth: usize) -> io::Result<()> {
     for (i, part) in path.split('/').enumerate() {
         let stem = part.split('.').next().unwrap().trim_end();
         if i >= depth
@@ -441,15 +557,15 @@ fn validate_target(path: &str, loader: &Loader) -> io::Result<()> {
     Ok(())
 }
 
-fn hex(s: &str, len: usize) -> bool {
+pub(crate) fn hex(s: &str, len: usize) -> bool {
     s.len() == len && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-type Request<'a> = dyn Fn(&str) -> Result<Body, String> + 'a;
+pub(crate) type Request<'a> = dyn Fn(&str) -> Result<Body, String> + 'a;
 
-fn client() -> impl Fn(&str) -> Result<Body, String> {
+pub(crate) fn agent() -> Agent {
     let timeout = Some(Duration::from_secs(10));
-    let agent = Agent::new_with_config(
+    Agent::new_with_config(
         Agent::config_builder()
             .https_only(true)
             .max_redirects(0)
@@ -459,7 +575,11 @@ fn client() -> impl Fn(&str) -> Result<Body, String> {
             .timeout_per_write(timeout)
             .timeout_global(Some(Duration::from_secs(300)))
             .build(),
-    );
+    )
+}
+
+pub(crate) fn client(provider: &'static str) -> impl Fn(&str) -> Result<Body, String> {
+    let agent = agent();
     move |url| {
         let response = agent
             .get(url)
@@ -474,12 +594,12 @@ fn client() -> impl Fn(&str) -> Result<Body, String> {
             )
             .call()
             .map_err(|e| match e {
-                ureq::Error::StatusCode(code) => format!("Modrinth request failed (HTTP {code})"),
-                _ => "Could not reach Modrinth".to_owned(),
+                ureq::Error::StatusCode(code) => format!("{provider} request failed (HTTP {code})"),
+                _ => format!("Could not reach {provider}"),
             })?;
         if response.status() != 200 {
             return Err(format!(
-                "Modrinth request failed (HTTP {})",
+                "{provider} request failed (HTTP {})",
                 response.status()
             ));
         }
@@ -494,9 +614,8 @@ impl Download {
             .is_some_and(|env| env.client == Side::Optional)
     }
 
-    fn validate(&self, loader: &Loader) -> io::Result<()> {
+    fn validate(&self) -> io::Result<()> {
         validate_path(&self.path, 32)?;
-        validate_target(&self.path, loader)?;
         if self.file_size > 1024 * MIB
             || !hex(&self.hashes.sha1, 40)
             || !hex(&self.hashes.sha512, 128)
@@ -533,6 +652,15 @@ impl Download {
             return Err(io::Error::other("Modpack download checksum mismatch"));
         }
         Ok(())
+    }
+}
+
+impl Payload for Download {
+    fn path(&self) -> &str {
+        &self.path
+    }
+    fn size(&self) -> u64 {
+        self.file_size
     }
 
     fn fetch(
@@ -572,7 +700,7 @@ fn allowed(url: &str) -> bool {
         && url::Url::parse(url).is_ok()
 }
 
-fn directory(path: &Path) -> io::Result<()> {
+pub(crate) fn directory(path: &Path) -> io::Result<()> {
     fs::create_dir_all(path)?;
     let meta = path.symlink_metadata()?;
     #[cfg(windows)]
@@ -599,12 +727,15 @@ impl Plan<'_> {
         mut self,
         root: &Path,
         name: String,
-        selected: Vec<String>,
+        (files, request): (Vec<impl Payload>, &Request<'_>),
         cancel: &AtomicBool,
         progress: &dyn Fn(usize, usize),
         prepare: impl FnOnce(&Path, &str, &Loader) -> Result<(), String>,
     ) -> io::Result<Instance> {
         check(cancel)?;
+        if let Some(targets) = self.unresolved {
+            validate_downloads(&files, targets, &self.loader, &self.overrides, false)?;
+        }
         let instances = root.join("instances");
         directory(root)?;
         let games = crate::runtime::games_root(root).map_err(io::Error::other)?;
@@ -626,20 +757,14 @@ impl Plan<'_> {
             .prefix(&instance.id)
             .rand_bytes(0)
             .tempdir_in(&games)?;
-        let selected: HashSet<_> = selected.into_iter().collect();
-        self.files
-            .retain(|file| !file.optional() || selected.contains(&file.path));
-        let total = self.files.len() + self.overrides.len();
+        let total = files.len() + self.overrides.len();
         progress(0, total);
         let mut done = 0;
-        if !self.files.is_empty() {
-            let request = client();
-            for file in self.files {
-                check(cancel)?;
-                file.fetch(&request, output(game.path(), &file.path)?, cancel)?;
-                done += 1;
-                progress(done, total);
-            }
+        for file in files {
+            check(cancel)?;
+            file.fetch(request, output(game.path(), file.path())?, cancel)?;
+            done += 1;
+            progress(done, total);
         }
         for (path, i) in self.overrides {
             check(cancel)?;

@@ -2,6 +2,7 @@
 
 pub mod accounts;
 pub mod assets;
+pub mod curseforge;
 mod diagnostics;
 mod download;
 mod fabric;

@@ -134,6 +134,7 @@ fn command(root: &Path, task: &str, java_home: &Path) -> Result<Command, String>
     } else {
         Command::new(exe)
     };
+    cmd.env_remove("DIMENSIONS_CURSEFORGE_API_KEY");
     cmd.current_dir(root).args([
         "-Dorg.gradle.appname=gradlew",
         "-classpath",

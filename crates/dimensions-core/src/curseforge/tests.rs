@@ -1,0 +1,280 @@
+use super::*;
+use std::fs;
+
+const URL: &str = "https://mediafilez.forgecdn.net/files/12/34/A.jar";
+
+fn body(data: Value) -> Body {
+    Body::builder().data(json!({"data": data}).to_string().as_bytes())
+}
+
+fn project(class: u32) -> Value {
+    json!({"id": 7, "gameId": 432, "classId": class, "isAvailable": true,
+        "allowModDistribution": true, "name": "Snow", "summary": "Winter",
+        "authors": [{"name":"Ice"}], "downloadCount": 5_000_000_000u64})
+}
+
+fn file() -> Value {
+    json!({"id": 20, "modId": 7, "gameId": 432, "fileStatus": 4, "isAvailable": true,
+        "fileName":"A.jar", "displayName":"Release", "fileLength":3, "downloadUrl": URL,
+        "hashes":[{"algo":1, "value":format!("{:X}",Sha1::digest(b"abc"))}],
+        "gameVersions":["1.21.1", "Fabric"]})
+}
+
+fn catalog(project: Value, file: Value) -> impl Fn(&str, Option<&Value>) -> Result<Body, String> {
+    move |path, data| {
+        assert!(data.is_none());
+        Ok(body(match path {
+            "mods/7" => project.clone(),
+            "mods/7/files/20" => file.clone(),
+            "mods/7/files?index=0&pageSize=50" => json!([file]),
+            _ => panic!("unexpected request: {path}"),
+        }))
+    }
+}
+
+#[test]
+fn missing_or_invalid_authorization_does_not_expose_input() {
+    for value in [None, Some(""), Some("  "), Some("never-print-this\r\n")] {
+        let error = credential(value.map(str::to_owned)).unwrap_err();
+        assert!(error.contains(KEY));
+        assert!(!error.contains("never-print-this"));
+    }
+    let header = credential(Some("synthetic-test-value".into())).unwrap();
+    assert!(header.is_sensitive());
+    assert!(!format!("{header:?}").contains("synthetic-test-value"));
+}
+
+#[test]
+fn search_scopes_minecraft_and_releases_retain_loader_and_game() {
+    let query = "a&gameId=1 +雪";
+    let rows = search_with(
+        &|path, _| {
+            let (endpoint, args) = path.split_once('?').unwrap();
+            assert_eq!(endpoint, "mods/search");
+            let params: HashMap<_, _> = url::form_urlencoded::parse(args.as_bytes()).collect();
+            assert_eq!(params["searchFilter"], query);
+            assert_eq!(params["gameId"], "432");
+            assert_eq!(params["classId"], "6");
+            assert_eq!(params["index"], "30");
+            let mut wrong = project(MOD);
+            wrong["gameId"] = json!(1);
+            Ok(body(json!([
+                wrong,
+                project(MODPACK),
+                project(MOD),
+                project(MOD)
+            ])))
+        },
+        MOD,
+        query,
+        30,
+    )
+    .unwrap();
+    assert_eq!(
+        rows,
+        [PackProject {
+            id: "7".into(),
+            title: "Snow".into(),
+            description: "Winter".into(),
+            author: "Ice".into(),
+            downloads: 5_000_000_000
+        }]
+    );
+    let versions = releases_with(&catalog(project(MOD), file()), MOD, 7).unwrap();
+    assert_eq!(
+        versions,
+        [PackRelease {
+            id: "20".into(),
+            name: "Release".into(),
+            number: "A.jar".into(),
+            games: vec!["1.21.1".into()],
+            loaders: vec!["Fabric".into()]
+        }]
+    );
+}
+
+#[test]
+fn denied_projects_and_files_block_even_a_cached_download() {
+    let cache = tempfile::tempdir().unwrap();
+    let path = fetch_with(
+        &catalog(project(MOD), file()),
+        &|url| {
+            assert_eq!(url, URL);
+            Ok(Body::builder().data(b"abc"))
+        },
+        cache.path(),
+        MOD,
+        7,
+        20,
+    )
+    .unwrap();
+    let mut denied = project(MOD);
+    denied["allowModDistribution"] = json!(false);
+    let mut cases = vec![(denied, file())];
+    for (field, value) in [
+        ("downloadUrl", Value::Null),
+        ("downloadUrl", json!("")),
+        ("isAvailable", json!(false)),
+        ("fileStatus", json!(7)),
+        ("isEarlyAccessContent", json!(true)),
+    ] {
+        let mut row = file();
+        row[field] = value;
+        cases.push((project(MOD), row));
+    }
+    for (p, row) in cases {
+        let api = catalog(p, row);
+        assert!(
+            releases_with(&api, MOD, 7)
+                .unwrap_err()
+                .contains(RESTRICTED)
+        );
+        let error = fetch_with(
+            &api,
+            &|_| panic!("unauthorized download"),
+            cache.path(),
+            MOD,
+            7,
+            20,
+        )
+        .unwrap_err();
+        assert!(error.contains(RESTRICTED));
+    }
+    assert_eq!(fs::read(path).unwrap(), b"abc");
+}
+
+#[test]
+fn rejects_wrong_project_file_type_hash_or_origin_before_download() {
+    let cache = tempfile::tempdir().unwrap();
+    let check = |p, row| {
+        assert!(
+            fetch_with(
+                &catalog(p, row),
+                &|_| panic!("untrusted download"),
+                cache.path(),
+                MOD,
+                7,
+                20
+            )
+            .is_err()
+        );
+    };
+    check(project(RESOURCE_PACK), file());
+    for (field, value) in [
+        ("modId", json!(5)),
+        ("id", json!(9)),
+        ("gameId", json!(1)),
+        ("fileName", json!("../A.jar")),
+        ("fileName", json!("A.zip")),
+        ("isServerPack", json!(true)),
+        ("fileLength", json!(0)),
+        ("hashes", json!([])),
+        ("hashes", json!([{"algo":2,"value":"0".repeat(32)}])),
+        (
+            "downloadUrl",
+            json!("https://mediafilez.forgecdn.net@evil.test/A.jar"),
+        ),
+        (
+            "downloadUrl",
+            json!("https://mediafilez.forgecdn.net.evil.test/A.jar"),
+        ),
+        ("downloadUrl", json!("http://mediafilez.forgecdn.net/A.jar")),
+    ] {
+        let mut row = file();
+        row[field] = value;
+        check(project(MOD), row);
+    }
+    assert!(fs::read_dir(cache.path()).unwrap().next().is_none());
+}
+
+#[test]
+fn malformed_body_and_cache_collision_never_replace_a_file() {
+    let cache = tempfile::tempdir().unwrap();
+    let api = catalog(project(MOD), file());
+    let fetch = |get: &Request<'_>| fetch_with(&api, get, cache.path(), MOD, 7, 20);
+    let path = cache
+        .path()
+        .join("curseforge")
+        .join(format!("{:x}", Sha1::digest(b"abc")))
+        .join("A.jar");
+    for data in ["ab", "abd", "abcd"] {
+        assert!(fetch(&|_| Ok(Body::builder().data(data.as_bytes()))).is_err());
+        assert!(!path.exists());
+    }
+    assert!(
+        fetch(&|_| {
+            fs::write(&path, b"existing").unwrap();
+            Ok(Body::builder().data(b"abc"))
+        })
+        .is_err()
+    );
+    assert!(fetch(&|_| panic!("should not overwrite")).is_err());
+    assert_eq!(fs::read(path).unwrap(), b"existing");
+}
+
+#[test]
+fn a_valid_checksum_does_not_turn_a_non_pack_into_a_modpack() {
+    let cache = tempfile::tempdir().unwrap();
+    let mut row = file();
+    row["fileName"] = json!("other.zip");
+    row["downloadUrl"] = json!("https://mediafilez.forgecdn.net/files/other.zip");
+    let error = fetch_with(
+        &catalog(project(MODPACK), row),
+        &|_| Ok(Body::builder().data(b"abc")),
+        cache.path(),
+        MODPACK,
+        7,
+        20,
+    )
+    .unwrap_err();
+    assert!(error.contains("ZIP"));
+}
+
+pub(crate) fn resolve_mod(files: &[Reference]) -> Vec<Artifact> {
+    resolve_with(
+        &|path, data| {
+            Ok(match path {
+                "mods" => {
+                    assert_eq!(data, Some(&json!({"modIds":[7]})));
+                    body(json!([project(MOD)]))
+                }
+                "mods/files" => {
+                    assert_eq!(data, Some(&json!({"fileIds":[20]})));
+                    body(json!([file()]))
+                }
+                _ => panic!("unexpected request"),
+            })
+        },
+        files,
+        &AtomicBool::new(false),
+    )
+    .unwrap()
+}
+
+#[test]
+fn missing_or_mismatched_batch_response_cannot_substitute_a_file() {
+    let pins = [Reference {
+        project: 7,
+        file: 20,
+        required: true,
+    }];
+    let mut wrong = file();
+    wrong["modId"] = json!(8);
+    let mut restricted = file();
+    restricted["downloadUrl"] = Value::Null;
+    for data in [
+        json!([]),
+        json!([wrong]),
+        json!([restricted]),
+        json!([file(), file()]),
+    ] {
+        let api = |path: &str, _: Option<&Value>| {
+            Ok(body(if path == "mods" {
+                json!([project(MOD)])
+            } else {
+                data.clone()
+            }))
+        };
+        assert!(resolve_with(&api, &pins, &AtomicBool::new(false)).is_err());
+    }
+}

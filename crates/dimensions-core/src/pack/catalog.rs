@@ -33,15 +33,15 @@ pub struct PackRelease {
 }
 
 pub fn search(query: &str, offset: u32) -> Result<Vec<PackProject>, String> {
-    search_with(&client(), query, offset)
+    search_with(&client("Modrinth"), query, offset)
 }
 
 pub fn releases(project: &str) -> Result<Vec<PackRelease>, String> {
-    releases_with(&client(), project)
+    releases_with(&client("Modrinth"), project)
 }
 
 pub fn fetch(cache: &Path, project: &str, version: &str) -> Result<PathBuf, String> {
-    fetch_with(&client(), cache, project, version)
+    fetch_with(&client("Modrinth"), cache, project, version)
 }
 
 fn valid_id(id: &str) -> bool {

@@ -219,6 +219,7 @@ fn game_process(program: &Path, game: &Path, temp: &Path) -> Command {
         .env_remove("JAVA_TOOL_OPTIONS")
         .env_remove("_JAVA_OPTIONS")
         .env_remove("JDK_JAVA_OPTIONS")
+        .env_remove("DIMENSIONS_CURSEFORGE_API_KEY")
         .stdin(Stdio::piped());
     cmd
 }

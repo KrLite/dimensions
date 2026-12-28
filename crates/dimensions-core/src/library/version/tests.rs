@@ -23,6 +23,26 @@ fn fabric() -> Loader {
 }
 
 #[test]
+fn incompatible_jvm_flags_block_switch_and_undo_before_publication() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let id = create(root);
+    let java = library::JavaSettings {
+        path: String::new(),
+        args: vec!["-XX:+UseZGC".into(), "-XX:+ZGenerational".into()],
+    };
+    assert!(library::save_java(root, &id, java.clone()).is_err());
+    change_version(root, &id, "1.21.11".into(), Loader::Vanilla).unwrap();
+    library::save_java(root, &id, java).unwrap();
+    let saved = bytes(root, &id);
+    assert!(change_version(root, &id, "26.3".into(), Loader::Vanilla).is_err());
+    assert!(undo_version(root, &id).is_err());
+    assert_eq!(bytes(root, &id), saved);
+    library::save_java(root, &id, library::JavaSettings::default()).unwrap();
+    assert_eq!(undo_version(root, &id).unwrap().version, "26.3");
+}
+
+#[test]
 fn changes_only_the_profile_even_across_concurrent_settings_edits() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

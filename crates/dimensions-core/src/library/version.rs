@@ -180,6 +180,9 @@ fn switch(
         {
             return Err("Clear the instance Java override before changing Java versions, or make an independent copy.".into());
         }
+        row.java.validate(
+            crate::manifest::java_major(&target.version).ok_or("Unsupported Minecraft version")?,
+        )?;
         // A later pin in another record supersedes this flag without rewriting it.
         if row.pinned {
             scan(&instances, |other| {

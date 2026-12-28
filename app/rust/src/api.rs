@@ -308,10 +308,10 @@ pub fn running_games(preview: bool) -> Result<Vec<RunningGame>, String> {
 }
 
 pub fn list_instances(preview: bool) -> Result<Vec<Instance>, String> {
-    instances_by_kind(preview, false)
+    instances_by_kind(&data(preview)?, false)
 }
 pub fn development_instances(preview: bool) -> Result<Vec<Instance>, String> {
-    instances_by_kind(preview, true)
+    instances_by_kind(&data(preview)?, true)
 }
 pub fn create_development(
     id: String,
@@ -340,15 +340,17 @@ pub fn discard_development(id: String, preview: bool) -> Result<(), String> {
 pub fn physical_memory_mb() -> u32 {
     dimensions_core::runtime_memory_mb()
 }
-fn instances_by_kind(preview: bool, development: bool) -> Result<Vec<Instance>, String> {
-    let root = data(preview)?;
+fn instances_by_kind(root: &Path, development: bool) -> Result<Vec<Instance>, String> {
     let mut rows = Vec::new();
     for row in library::list(&root.join("instances"))? {
-        let marker = migration::development(&root, &row)?;
+        // Quarantine an unreadable player without promoting it to the regular library.
+        let Ok(marker) = migration::development(root, &row) else {
+            continue;
+        };
         if marker.is_some() == development {
             rows.push(Instance {
                 server: marker.and_then(|(_, server)| server),
-                ..instance(&root, row)
+                ..instance(root, row)
             });
         }
     }
@@ -1349,6 +1351,33 @@ mod tests {
         assert_eq!(meter.sample(Phase::Libraries, 50, false), Some(0));
         assert_eq!(meter.sample(Phase::Libraries, 0, true), Some(0));
     }
+    #[test]
+    fn damaged_player_does_not_hide_other_instances_or_become_a_regular_game() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let base = library::create(
+            &root.join("instances"),
+            "Main".into(),
+            "26.3".into(),
+            library::Loader::Vanilla,
+        )
+        .unwrap();
+        let players = migration::develop(root, &base.id, 2, 2048, None).unwrap();
+        fs::write(
+            root.join("development")
+                .join(format!("{}.json", players[0].id)),
+            b"{",
+        )
+        .unwrap();
+        let normal = instances_by_kind(root, false).unwrap();
+        let dev = instances_by_kind(root, true).unwrap();
+        assert_eq!(normal.len(), 1);
+        assert_eq!(normal[0].id, base.id);
+        assert_eq!(dev.len(), 1);
+        assert_eq!(dev[0].id, players[1].id);
+        assert!(migration::discard(root, &players[0].id).is_err());
+    }
+
     #[test]
     fn relocation_excludes_publishers_without_serializing_clients() {
         let tmp = tempfile::tempdir().unwrap();

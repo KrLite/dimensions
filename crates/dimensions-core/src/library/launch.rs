@@ -14,14 +14,14 @@ impl JavaSettings {
         self.path.is_empty() && self.args.is_empty()
     }
 
-    fn validate(&self) -> Result<(), String> {
+    pub(super) fn validate(&self, major: u32) -> Result<(), String> {
         if self.args.len() > 128 || self.args.iter().map(|s| s.len() + 1).sum::<usize>() > 8192 {
             return Err("Too many JVM arguments (128 arguments or 8 KiB maximum)".into());
         }
         for (i, arg) in self.args.iter().enumerate() {
-            if arg.chars().any(char::is_control) || !allowed(arg) {
+            if arg.chars().any(char::is_control) || !allowed(arg, major) {
                 return Err(format!(
-                    "Unsupported or launcher-managed JVM argument #{}",
+                    "Unsupported or launcher-managed JVM argument #{} for Java {major}. Remove it or create a separate copy.",
                     i + 1
                 ));
             }
@@ -34,7 +34,7 @@ impl JavaSettings {
         major: u32,
         global: &preferences::Preferences,
     ) -> Result<Option<PathBuf>, String> {
-        self.validate()?;
+        self.validate(major)?;
         let path = if !self.path.is_empty() {
             &self.path
         } else {
@@ -53,7 +53,7 @@ impl JavaSettings {
 
 // Arguments are individual argv entries, never a shell command. Permit tuning,
 // not another entry point, launcher paths, agents, or VM command/file hooks.
-fn allowed(arg: &str) -> bool {
+fn allowed(arg: &str, major: u32) -> bool {
     if let Some(property) = arg.strip_prefix("-D") {
         let key = property.split_once('=').map_or(property, |(key, _)| key);
         return !key.is_empty()
@@ -82,13 +82,16 @@ fn allowed(arg: &str) -> bool {
     }
     if let Some(flag) = arg.strip_prefix("-XX:") {
         if let Some(toggle) = flag.strip_prefix(['+', '-']) {
+            match toggle {
+                "UseZGC" | "UseShenandoahGC" => return major >= 17,
+                "ZGenerational" => return major == 21,
+                _ => (),
+            }
             return matches!(
                 toggle,
                 "UseG1GC"
-                    | "UseZGC"
                     | "UseParallelGC"
                     | "UseSerialGC"
-                    | "UseShenandoahGC"
                     | "UseStringDeduplication"
                     | "AlwaysPreTouch"
                     | "ParallelRefProcEnabled"
@@ -98,7 +101,6 @@ fn allowed(arg: &str) -> bool {
                     | "UnlockExperimentalVMOptions"
                     | "PerfDisableSharedMem"
                     | "UseCompressedOops"
-                    | "ZGenerational"
             );
         }
         return flag.split_once('=').is_some_and(|(key, value)| {
@@ -139,15 +141,14 @@ fn quantity(value: &str) -> bool {
 }
 
 pub fn save_java(root: &Path, id: &str, settings: JavaSettings) -> Result<(), String> {
-    settings.validate()?;
     change(&root.join("instances"), id, |record| {
         let row = &mut record.instance;
         if row.archived || migration::development(root, row)?.is_some() {
             return Err("Select an active, non-development instance".into());
         }
+        let major = manifest::java_major(&row.version).ok_or("Unsupported Minecraft version")?;
+        settings.validate(major)?;
         if !settings.path.is_empty() {
-            let major =
-                manifest::java_major(&row.version).ok_or("Unsupported Minecraft version")?;
             java::configured(Path::new(&settings.path), major)?;
         }
         row.java = settings;
@@ -160,6 +161,20 @@ pub fn save_java(root: &Path, id: &str, settings: JavaSettings) -> Result<(), St
 mod tests {
     use super::*;
     use crate::{library, runtime};
+
+    #[test]
+    fn version_specific_gc_flags_cannot_break_the_target_runtime() {
+        let mut java = JavaSettings {
+            path: String::new(),
+            args: vec!["-XX:+UseZGC".into()],
+        };
+        assert!(java.validate(8).is_err());
+        assert!(java.validate(17).is_ok());
+        java.args.push("-XX:+ZGenerational".into());
+        assert!(java.validate(17).is_err());
+        assert!(java.validate(21).is_ok());
+        assert!(java.validate(25).is_err());
+    }
 
     #[test]
     fn override_is_atomic_and_snapshotted_by_copies_and_development_players() {

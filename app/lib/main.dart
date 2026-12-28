@@ -921,34 +921,38 @@ class _WorkspaceState extends State<Workspace> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              if (page == _Page.home)
-                if (loading)
-                  Center(
-                    child: error == null
-                        ? const ActivityIndicator.page()
-                        : TextButton(
-                            onPressed: load,
-                            child: Text(tr('Retry', '重试')),
-                          ),
-                  )
-                else if (current == null)
-                  Center(
-                    child: Wrap(
-                      spacing: 12,
-                      children: [
-                        FilledButton(
-                          onPressed: () => add(),
-                          child: Text(tr('New Instance', '新建实例')),
+              if (page == _Page.home && loading)
+                Center(
+                  child: error == null
+                      ? const ActivityIndicator.page()
+                      : TextButton(
+                          onPressed: load,
+                          child: Text(tr('Retry', '重试')),
                         ),
-                        TextButton(
-                          onPressed: () => add(pack: true),
-                          child: Text(tr('Import Modpack…', '导入整合包…')),
-                        ),
-                      ],
-                    ),
-                  )
-                else
-                  Home(
+                )
+              else if (current == null && page == _Page.home)
+                Center(
+                  child: Wrap(
+                    spacing: 12,
+                    children: [
+                      FilledButton(
+                        onPressed: () => add(),
+                        child: Text(tr('New Instance', '新建实例')),
+                      ),
+                      TextButton(
+                        onPressed: () => add(pack: true),
+                        child: Text(tr('Import Modpack…', '导入整合包…')),
+                      ),
+                    ],
+                  ),
+                )
+              else if (current != null)
+                // Keep the current cube ready when returning to Home. Visibility
+                // disables TickerMode while hidden, including the panorama timer.
+                Visibility(
+                  visible: page == _Page.home,
+                  maintainState: true,
+                  child: Home(
                     current: current,
                     recent: recent,
                     coverPath: current.coverPath,
@@ -964,6 +968,7 @@ class _WorkspaceState extends State<Workspace> {
                         ? null
                         : () => play(current),
                   ),
+                ),
               Positioned.fill(
                 key: const ValueKey('library'),
                 top: 64,
@@ -1026,7 +1031,12 @@ class _WorkspaceState extends State<Workspace> {
                 top: Platform.isMacOS ? 7 : 12,
                 left: 0,
                 right: 0,
-                child: _TitleBar(tabs: tabs, go: go, showTool: showTool),
+                child: _TitleBar(
+                  tabs: tabs,
+                  go: go,
+                  showTool: showTool,
+                  overArtwork: page == _Page.home && current != null,
+                ),
               ),
             ],
           ),

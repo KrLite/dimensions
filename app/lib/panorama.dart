@@ -106,17 +106,19 @@ class _PanoramaState extends State<Panorama> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _visible =
-        TickerMode.valuesOf(context).enabled &&
-        (ModalRoute.isCurrentOf(context) ?? true);
+    _visible = TickerMode.valuesOf(context).enabled;
     _reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     _sync();
   }
 
   void _sync() {
     final state = WidgetsBinding.instance.lifecycleState;
+    // On desktop an inactive window can still be fully visible.
     final active =
-        _visible && (state == null || state == AppLifecycleState.resumed);
+        _visible &&
+        (state == null ||
+            state == AppLifecycleState.resumed ||
+            state == AppLifecycleState.inactive);
     final load = active && _faces == null;
     if (load &&
         widget.transient &&
@@ -162,34 +164,37 @@ class _PanoramaState extends State<Panorama> {
       if (source.files == request) source.files = null;
       return;
     }
-    late final int edge;
-    late final local = Matrix4.diagonal3Values(2 / edge, 2 / edge, 1)
-      ..setTranslationRaw(-1, -1, 0);
-    for (final file in files) {
-      // List identity also rejects an old completion after A → B → A.
+    // Resolve all six streams together, preserving cube order even when a
+    // thumbnail is already decoded. Ignore stale completions after A → B → A.
+    if (!mounted || faces != _faces) return;
+    final frames = await Future.wait(files.map(_firstFrame));
+    try {
       if (!mounted || faces != _faces) return;
-      final info = await _firstFrame(file);
-      try {
-        if (!mounted || faces != _faces) return;
-        final image = info?.image;
-        if (image != null && faces.isEmpty) edge = image.width;
-        if (image == null || image.width != edge || image.height != edge) {
-          source.files = null;
-          source.thumbnail.value = null;
-          _releaseFaces();
-          return;
-        }
+      final edge = frames.first?.image.width;
+      if (edge == null ||
+          frames.any(
+            (f) => f == null || f.image.width != edge || f.image.height != edge,
+          )) {
+        source.files = null;
+        source.thumbnail.value = null;
+        return;
+      }
+      final local = Matrix4.diagonal3Values(2 / edge, 2 / edge, 1)
+        ..setTranslationRaw(-1, -1, 0);
+      for (final frame in frames) {
         faces.add(
           ui.ImageShader(
-            image,
+            frame!.image,
             TileMode.clamp,
             TileMode.clamp,
             local.storage,
             filterQuality: FilterQuality.low,
           ),
         );
-      } finally {
-        info?.dispose();
+      }
+    } finally {
+      for (final frame in frames) {
+        frame?.dispose();
       }
     }
     // The initial view looks closest to the center of the second face.
@@ -237,8 +242,21 @@ class _PanoramaState extends State<Panorama> {
   }
 
   @override
-  Widget build(BuildContext context) => CustomPaint(
-    foregroundPainter: _Shade(widget.raised),
+  Widget build(BuildContext context) => DecoratedBox(
+    position: DecorationPosition.foreground,
+    decoration: BoxDecoration(
+      gradient: LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: const [
+          Color(0x500c1020),
+          Color(0x000c1020),
+          Color(0x990b1020),
+          Color(0xcc070a17),
+        ],
+        stops: widget.raised ? const [0, .10, .32, 1] : const [0, .24, .55, 1],
+      ),
+    ),
     child: _painter == null
         ? widget.fallback
         : ClipRect(
@@ -252,70 +270,6 @@ class _PanoramaState extends State<Panorama> {
             ),
           ),
   );
-}
-
-class _Shade extends CustomPainter {
-  const _Shade(this.raised);
-  final bool raised;
-
-  // Bake one narrow strip per layout. The dither stays still over the moving
-  // view, and the repeated shader draws the entire gradient in one pass.
-  static const _height = 384;
-  static final _normal = _strip(false);
-  static final _high = _strip(true);
-
-  static Paint _strip(bool raised) {
-    const bayer = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
-    final recorder = ui.PictureRecorder();
-    final canvas = Canvas(recorder);
-    final paint = Paint()..isAntiAlias = false;
-    final clear = raised ? .10 : .24;
-    final text = raised ? .32 : .55;
-    for (var y = 0; y < _height; y++) {
-      final t = (y + .5) / _height;
-      final opacity = t < clear
-          ? .38 * (1 - t / clear)
-          : t < text
-          ? .64 * (t - clear) / (text - clear)
-          : .64 + .23 * (t - text) / (1 - text);
-      for (var x = 0; x < 4; x++) {
-        final threshold = bayer[(y % 4) * 4 + x];
-        final alpha = ((opacity * 255 + threshold + .5) ~/ 16) * 16;
-        canvas.drawRect(
-          Rect.fromLTWH(x.toDouble(), y.toDouble(), 1, 1),
-          paint..color = Color.fromARGB(alpha, 7, 10, 23),
-        );
-      }
-    }
-    final picture = recorder.endRecording();
-    final strip = picture.toImageSync(4, _height);
-    picture.dispose();
-    paint.shader = ui.ImageShader(
-      strip,
-      TileMode.repeated,
-      TileMode.clamp,
-      Matrix4.identity().storage,
-      filterQuality: FilterQuality.none,
-    );
-    strip.dispose();
-    return paint..color = const Color(0xffffffff);
-  }
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.isEmpty) return;
-    final scale = size.height / _height;
-    canvas.save();
-    canvas.scale(scale);
-    canvas.drawRect(
-      Rect.fromLTWH(0, 0, size.width / scale, _height.toDouble()),
-      raised ? _high : _normal,
-    );
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(_Shade oldDelegate) => raised != oldDelegate.raised;
 }
 
 class _PanoramaPainter extends CustomPainter {

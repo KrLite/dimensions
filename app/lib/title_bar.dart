@@ -141,14 +141,27 @@ class _TitleBar extends StatelessWidget {
     required this.tabs,
     required this.go,
     required this.showTool,
+    required this.overArtwork,
   });
+  final bool overArtwork;
   final ValueChanged<_Tool> showTool;
   final _SessionTabs tabs;
   final ValueChanged<_Destination> go;
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final navigation = overArtwork
+        ? theme.copyWith(
+            colorScheme: colors.copyWith(
+              primary: const Color(0xbdeceaff),
+              onPrimary: const Color(0xff18172b),
+              secondaryContainer: const Color(0x850e1020),
+              onSurfaceVariant: const Color(0xffffffff),
+            ),
+          )
+        : theme;
     final pages = [
       (_Page.home, tr('Home', '主页')),
       (_Page.library, tr('Library', '实例库')),
@@ -165,32 +178,38 @@ class _TitleBar extends StatelessWidget {
               child: Center(
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
-                  child: ConnectedButtonGroup(
-                    children: [
-                      for (final (page, label) in pages)
-                        ConnectedButton(
-                          selected: tabs.page == page,
-                          first: page == pages.first.$1,
-                          last: page == pages.last.$1,
-                          outer: 19,
-                          inner: 6,
-                          background: colors.secondaryContainer,
-                          semanticLabel: label,
-                          onTap: () => go(page),
-                          builder: (color) => Container(
-                            height: 38,
-                            constraints: const BoxConstraints(minWidth: 80),
-                            alignment: Alignment.center,
-                            padding: const EdgeInsets.symmetric(horizontal: 19),
-                            child: Text(
-                              label,
-                              style: AppTextStyle.subheadline
-                                  .of(context, emphasized: true)
-                                  .copyWith(color: color),
+                  child: Theme(
+                    data: navigation,
+                    child: ConnectedButtonGroup(
+                      children: [
+                        for (final (page, label) in pages)
+                          ConnectedButton(
+                            selected: tabs.page == page,
+                            first: page == pages.first.$1,
+                            last: page == pages.last.$1,
+                            outer: 19,
+                            inner: 6,
+                            background:
+                                navigation.colorScheme.secondaryContainer,
+                            semanticLabel: label,
+                            onTap: () => go(page),
+                            builder: (color) => Container(
+                              height: 38,
+                              constraints: const BoxConstraints(minWidth: 80),
+                              alignment: Alignment.center,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 19,
+                              ),
+                              child: Text(
+                                label,
+                                style: AppTextStyle.subheadline
+                                    .of(context, emphasized: true)
+                                    .copyWith(color: color),
+                              ),
                             ),
                           ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),

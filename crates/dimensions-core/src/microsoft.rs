@@ -58,8 +58,8 @@ pub fn refresh(refresh: &str) -> Result<Tokens, String> {
     exchange(&agent(), Grant::Refresh(refresh))
 }
 
-fn check_cancel(cancel: &AtomicBool) -> Result<(), String> {
-    if cancel.load(Ordering::Relaxed) {
+pub(crate) fn check_cancel(cancel: &AtomicBool) -> Result<(), String> {
+    if cancel.load(Ordering::Acquire) {
         return Err(CANCELLED.into());
     }
     Ok(())

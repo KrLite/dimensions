@@ -1,4 +1,4 @@
-use super::{Accounts, LOCAL, exclusive, is_local, list, local_id};
+use super::{Accounts, LOCAL, is_local, list, local_id, transaction};
 use crate::{download, network, preferences::checked_metadata};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
@@ -113,7 +113,7 @@ pub fn set_offline_skin(
     if !is_local(id) {
         return Err("Select an offline account".into());
     }
-    exclusive(|| {
+    transaction(root, || {
         let (mut accounts, path) = indexed(root, id)?;
         let stored = accounts.skins.remove(id);
         let migrating = stored.is_none();

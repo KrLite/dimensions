@@ -49,7 +49,7 @@ fn local_id(name: &str) -> Result<String, String> {
 }
 
 pub fn create_local(root: &Path, name: String) -> Result<Accounts, String> {
-    exclusive(|| {
+    transaction(root, || {
         let id = local_id(&name)?;
         let mut accounts = list(root)?;
         if accounts
@@ -125,6 +125,26 @@ fn exclusive<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     f()
 }
 
+// The index is replaced on save, so lock a stable sibling instead.
+fn lock_index(root: &Path) -> io::Result<fs::File> {
+    fs::create_dir_all(root)?;
+    let file = fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(root.join("accounts.lock"))?;
+    file.lock()?;
+    Ok(file)
+}
+
+fn transaction<T>(root: &Path, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    exclusive(|| {
+        let _lock = lock_index(root).map_err(|e| e.to_string())?;
+        f()
+    })
+}
+
 fn entry(root: &Path, id: &str) -> Result<keyring::Entry, String> {
     let service = if root.ends_with("Dimensions Preview") {
         "dev.krlite.dimensions.preview.microsoft"
@@ -149,6 +169,7 @@ impl Accounts {
         fs::create_dir_all(root).map_err(|e| e.to_string())?;
         let mut file = tempfile::NamedTempFile::new_in(root).map_err(|e| e.to_string())?;
         serde_json::to_writer(&mut file, self).map_err(|e| e.to_string())?;
+        file.as_file().sync_all().map_err(|e| e.to_string())?;
         file.persist(root.join("accounts.json"))
             .map_err(|e| e.to_string())?;
         Ok(())
@@ -171,7 +192,7 @@ impl Accounts {
 }
 
 pub fn select(root: &Path, id: &str, remove: bool) -> Result<Accounts, String> {
-    exclusive(|| {
+    transaction(root, || {
         let mut accounts = list(root)?;
         accounts.require(id)?;
         if remove {
@@ -198,15 +219,24 @@ pub fn cancel() {
     CANCEL.store(true, Ordering::Release);
 }
 
+fn verify_login(
+    access: &str,
+    cancel: &AtomicBool,
+    verify: impl FnOnce(&str) -> Result<Identity, String>,
+) -> Result<Identity, String> {
+    let result = verify(access);
+    microsoft::check_cancel(cancel)?;
+    result
+}
+
 pub fn sign_in(root: &Path) -> Result<Accounts, String> {
     exclusive(|| {
         CANCEL.store(false, Ordering::Release);
-        let mut accounts = list(root)?;
         let grant = microsoft::login(&CANCEL)?;
-        let identity = microsoft::verify(&grant.access)?;
-        if CANCEL.load(Ordering::Acquire) {
-            return Err("Sign-in cancelled".into());
-        }
+        let identity = verify_login(&grant.access, &CANCEL, microsoft::verify)?;
+        let _lock = lock_index(root).map_err(|e| e.to_string())?;
+        let mut accounts = list(root)?;
+        microsoft::check_cancel(&CANCEL)?;
         let Identity { id, name, .. } = identity;
         let credential = entry(root, &id)?;
         let previous = accounts.profiles.len();
@@ -237,7 +267,7 @@ fn offline_profile(selected: &Profile, credential: &keyring::Entry) -> Result<Pr
 }
 
 pub(crate) fn offline(root: &Path, id: &str) -> Result<Profile, String> {
-    exclusive(|| {
+    transaction(root, || {
         let accounts = list(root)?;
         let index = accounts.selected_index(id)?;
         let profile = &accounts.profiles[index];
@@ -294,7 +324,7 @@ fn authorize_with(
 }
 
 pub(crate) fn authorize(root: &Path, id: &str) -> Result<Identity, String> {
-    exclusive(|| {
+    transaction(root, || {
         let mut accounts = list(root)?;
         let index = accounts.selected_index(id)?;
         if is_local(id) {
@@ -494,6 +524,49 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(SavedGrant::load(&entry, ID).unwrap().refresh, "latest");
         assert!(offline_profile(&player(), &entry).is_err());
+    }
+
+    #[test]
+    fn cancellation_during_verification_takes_precedence() {
+        for result in [Ok(identity(ID, "Player")), Err("Unavailable".into())] {
+            let cancel = AtomicBool::new(false);
+            let outcome = verify_login("access", &cancel, |_| {
+                cancel.store(true, Ordering::Release);
+                result
+            });
+            assert_eq!(outcome.err().unwrap(), "Sign-in cancelled.");
+        }
+    }
+
+    #[test]
+    fn concurrent_processes_preserve_profiles() {
+        const WRITER: &str = "DIMENSIONS_TEST_ACCOUNT_WRITER";
+        if let Ok(name) = std::env::var(WRITER) {
+            create_local(Path::new("."), name).unwrap();
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let lock = lock_index(dir.path()).unwrap();
+        let names = ["Steve", "Alex", "Player"];
+        let writers = names.map(|name| {
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "accounts::tests::concurrent_processes_preserve_profiles",
+                ])
+                .current_dir(dir.path())
+                .env(WRITER, name)
+                .spawn()
+                .unwrap()
+        });
+        drop(lock);
+        for mut writer in writers {
+            assert!(writer.wait().unwrap().success());
+        }
+        let accounts = list(dir.path()).unwrap();
+        for name in names {
+            assert!(accounts.profiles.iter().any(|p| p.name == name));
+        }
     }
 
     #[test]

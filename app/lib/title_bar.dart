@@ -2,7 +2,7 @@ part of 'main.dart';
 
 ThemeData _theme(Brightness brightness) => ThemeData(
   colorScheme: seededColorScheme(
-    seedColor: const Color(0xff5444d6),
+    seedColor: const Color(0xff7c3cf4),
     brightness: brightness,
   ),
 );

@@ -29,6 +29,7 @@ part 'library.dart';
 part 'packs.dart';
 part 'worlds.dart';
 part 'sessions.dart';
+part 'title_bar.dart';
 part 'logs.dart';
 part 'gallery.dart';
 part 'preferences.dart';
@@ -51,8 +52,9 @@ Future<void> main() async {
         languageOverride = language == 'system' ? null : Locale(language);
         return PrismApp(
           locale: languageOverride,
-          theme: ThemeData(brightness: Brightness.light),
-          darkTheme: ThemeData(brightness: Brightness.dark),
+          liquidGlass: LiquidGlassQuality.standard,
+          theme: _theme(Brightness.light),
+          darkTheme: _theme(Brightness.dark),
           themeMode: ThemeMode.values.byName(config?.appearance ?? 'system'),
           title: _preview
               ? tr('Dimensions Preview', 'Dimensions 预览版')
@@ -109,6 +111,9 @@ class _WorkspaceState extends State<Workspace> {
   List<Instance> rows = [];
   List<Profile> profiles = [];
   late final tabs = _SessionTabs(start: run, discard: discard);
+  _Tool? drawer;
+
+  void showTool(_Tool? tool) => setState(() => drawer = tool);
   final completed = <String>[];
   final modRevision = <String, int>{};
   final libraryKey = GlobalKey<_LibraryState>();
@@ -116,16 +121,29 @@ class _WorkspaceState extends State<Workspace> {
   bool comparing = false;
   void repaired(String id) =>
       setState(() => modRevision[id] = (modRevision[id] ?? 0) + 1);
-  final tabScroll = ScrollController();
   String? selected, error, note;
   bool loading = true, mirror = false, signingIn = false;
   bool creatingDevelopment = false;
   late final AppLifecycleListener lifecycle;
   Timer? gameWatch;
+  static const _titlebar = MethodChannel('dev.krlite.dimensions/titlebar');
 
   @override
   void initState() {
     super.initState();
+    if (Platform.isMacOS) {
+      _titlebar.setMethodCallHandler((call) async {
+        if (ModalRoute.of(context)?.isCurrent != true) return;
+        switch (call.method) {
+          case 'settings':
+            showTool(_Tool.settings);
+          case 'newInstance':
+            if (drawer == null) add();
+          default:
+            throw MissingPluginException();
+        }
+      });
+    }
     lifecycle = AppLifecycleListener(
       onExitRequested: () async {
         final running = tabs.sessions.values.any((s) => s.running);
@@ -175,9 +193,9 @@ class _WorkspaceState extends State<Workspace> {
 
   @override
   void dispose() {
+    if (Platform.isMacOS) _titlebar.setMethodCallHandler(null);
     gameWatch?.cancel();
     lifecycle.dispose();
-    tabScroll.dispose();
     super.dispose();
   }
 
@@ -243,7 +261,6 @@ class _WorkspaceState extends State<Workspace> {
           }
           tabs.restore(rows, games);
         });
-        revealTab();
         await refresh();
       } catch (e) {
         if (mounted) setState(() => error = _message(e));
@@ -265,8 +282,10 @@ class _WorkspaceState extends State<Workspace> {
 
   void go(_Destination next, {bool showClient = false}) {
     if (!mounted || !tabs.select(next)) return;
-    setState(() => error = note = null);
-    revealTab();
+    setState(() {
+      drawer = null;
+      error = note = null;
+    });
     if (next case _Session(gamePid: final pid?)
         when !next.development || showClient) {
       windowAction(next, pid);
@@ -276,29 +295,6 @@ class _WorkspaceState extends State<Workspace> {
   void cycleGame({required bool reverse}) {
     final next = tabs.nextRunning(reverse: reverse);
     if (next != null) go(next, showClient: true);
-  }
-
-  void revealTab() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !tabScroll.hasClients) return;
-      final position = tabScroll.position;
-      if (position.maxScrollExtent == 0) return;
-      var index = tabs.launcher.index;
-      var count = _Page.values.length;
-      for (final session in tabs.topSessions) {
-        if (session == tabs.focused) index = count;
-        count++;
-      }
-      final width =
-          (position.viewportDimension + position.maxScrollExtent) / count;
-      final left = index * width;
-      final right = left + width - position.viewportDimension;
-      if (left < position.pixels) {
-        tabScroll.jumpTo(left);
-      } else if (right > position.pixels) {
-        tabScroll.jumpTo(right);
-      }
-    });
   }
 
   void select(Instance row, _Page next) {
@@ -372,9 +368,15 @@ class _WorkspaceState extends State<Workspace> {
       go(existing);
       return;
     }
-    tabs.open(row, user, mirror, mode: mode, server: server);
+    tabs.open(
+      row,
+      user,
+      mirror,
+      mode: mode,
+      server: server,
+      onMissingAccount: () => drawer = _Tool.settings,
+    );
     setState(() => error = note = null);
-    revealTab();
   }
 
   Future<void> run(_Session session) async {
@@ -408,7 +410,6 @@ class _WorkspaceState extends State<Workspace> {
       tabs.finish(session, failure);
     });
     if (session.paused || session.failure != null) return;
-    revealTab();
     if (session.development) return;
     try {
       await refresh();
@@ -447,14 +448,15 @@ class _WorkspaceState extends State<Workspace> {
       return;
     }
     if (!tabs.restart(session)) return;
-    setState(() => error = note = null);
-    revealTab();
+    setState(() {
+      drawer = null;
+      error = note = null;
+    });
   }
 
   void close(_Session session) {
     if (!session.removable) return;
     setState(() => tabs.close(session));
-    revealTab();
   }
 
   Widget clientOverview(List<_Session> clients, _Session current) {
@@ -909,154 +911,134 @@ class _WorkspaceState extends State<Workspace> {
         recent.firstOrNull ??
         active.firstOrNull;
     final page = tabs.page;
-    final segments = <(_Destination, String)>[
-      (_Page.home, tr('Home', '主页')),
-      (_Page.library, tr('Library', '实例库')),
-      (_Page.projects, tr('Projects', '项目')),
-      (_Page.downloads, tr('Downloads', '下载')),
-      (_Page.settings, tr('Settings', '设置')),
-      for (final s in tabs.topSessions)
-        (
-          s,
-          s.development ? tabs.developerLabel : '${s.indicator} · ${s.title}',
-        ),
-    ];
     final session = tabs.sessions[current?.id];
     final preparing = tabs.preparing || creatingDevelopment;
-    final immersive = page == _Page.home && current != null;
     final content = Stack(
       fit: StackFit.expand,
       children: [
-        if (page == _Page.home)
-          if (loading)
-            Center(
-              child: error == null
-                  ? const ActivityIndicator.page()
-                  : TextButton(onPressed: load, child: Text(tr('Retry', '重试'))),
-            )
-          else if (current == null)
-            Center(
-              child: Wrap(
-                spacing: 12,
-                children: [
-                  FilledButton(
-                    onPressed: () => add(),
-                    child: Text(tr('New Instance', '新建实例')),
+        ExcludeFocus(
+          excluding: drawer != null,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (page == _Page.home)
+                if (loading)
+                  Center(
+                    child: error == null
+                        ? const ActivityIndicator.page()
+                        : TextButton(
+                            onPressed: load,
+                            child: Text(tr('Retry', '重试')),
+                          ),
+                  )
+                else if (current == null)
+                  Center(
+                    child: Wrap(
+                      spacing: 12,
+                      children: [
+                        FilledButton(
+                          onPressed: () => add(),
+                          child: Text(tr('New Instance', '新建实例')),
+                        ),
+                        TextButton(
+                          onPressed: () => add(pack: true),
+                          child: Text(tr('Import Modpack…', '导入整合包…')),
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  Home(
+                    current: current,
+                    recent: recent,
+                    coverPath: current.coverPath,
+                    onEdit: () {
+                      libraryKey.currentState?.showDetail();
+                      select(current, _Page.library);
+                    },
+                    onSelect: (r) => select(r, _Page.home),
+                    playLabel:
+                        session?.stageText ??
+                        (user == null ? tr('Sign in', '登录') : tr('Play', '启动')),
+                    onPlay: preparing && session == null
+                        ? null
+                        : () => play(current),
                   ),
-                  TextButton(
-                    onPressed: () => add(pack: true),
-                    child: Text(tr('Import Modpack…', '导入整合包…')),
-                  ),
-                ],
-              ),
-            )
-          else
-            Home(
-              current: current,
-              recent: recent,
-              coverPath: current.coverPath,
-              onEdit: () {
-                libraryKey.currentState?.showDetail();
-                select(current, _Page.library);
-              },
-              onSelect: (r) => select(r, _Page.home),
-              playLabel:
-                  session?.stageText ??
-                  (user == null ? tr('Sign in', '登录') : tr('Play', '启动')),
-              onPlay: preparing && session == null ? null : () => play(current),
-            ),
-        Positioned.fill(
-          key: const ValueKey('library'),
-          top: 64,
-          child: ExcludeFocus(
-            excluding: page != _Page.library,
-            child: Offstage(
-              offstage: page != _Page.library,
-              child: _Library(
-                key: libraryKey,
-                rows: rows,
-                signedIn: user != null,
-                current: current,
-                modRevision: modRevision[current?.id] ?? 0,
-                visible: page == _Page.library,
-                onRepaired: repaired,
-                locked:
-                    preparing ||
-                    session?.running == true ||
-                    session?.paused == true,
-                onSelect: (r) => select(r, _Page.library),
-                onHome: (r) => select(r, _Page.home),
-                onChange: refresh,
-                onPlay: play,
-                onDevelop: develop,
-                onAdd: add,
-                guard: guard,
-              ),
-            ),
-          ),
-        ),
-        Positioned.fill(
-          top: 64,
-          child: ExcludeFocus(
-            excluding: page != _Page.projects,
-            child: Offstage(
-              offstage: page != _Page.projects,
-              child: _Projects(key: projectsKey),
-            ),
-          ),
-        ),
-        if (page == _Page.settings) Positioned.fill(top: 64, child: settings()),
-        if (page == _Page.downloads)
-          Positioned.fill(top: 64, child: downloads()),
-        if (page is _Session)
-          Positioned.fill(top: 64, child: sessionView(page)),
-        if (Platform.isMacOS)
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            height: 64,
-            child: Listener(
-              behavior: HitTestBehavior.opaque,
-              onPointerDown: (event) {
-                if (event.buttons == 1) {
-                  const channel = MethodChannel(
-                    'dev.krlite.dimensions/titlebar',
-                  );
-                  unawaited(channel.invokeMethod<void>('drag'));
-                }
-              },
-            ),
-          ),
-        Positioned(
-          top: 10,
-          // Keep the native traffic lights and a drag region clear even with many tabs.
-          left: Platform.isMacOS ? 92 : 12,
-          right: Platform.isMacOS ? 92 : 12,
-          child: Center(
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(24),
-              child: Surface(
-                color: context.colorScheme.surface.withValues(
-                  alpha: immersive ? .94 : 1,
-                ),
-                child: SingleChildScrollView(
-                  controller: tabScroll,
-                  scrollDirection: Axis.horizontal,
-                  child: SizedBox(
-                    width: tabs.sessions.isEmpty
-                        ? 520
-                        : 136.0 * segments.length,
-                    child: SegmentedControl<_Destination>(
-                      value: page,
-                      onChanged: go,
-                      segments: segments,
+              Positioned.fill(
+                key: const ValueKey('library'),
+                top: 64,
+                child: ExcludeFocus(
+                  excluding: page != _Page.library,
+                  child: Offstage(
+                    offstage: page != _Page.library,
+                    child: _Library(
+                      key: libraryKey,
+                      rows: rows,
+                      signedIn: user != null,
+                      current: current,
+                      modRevision: modRevision[current?.id] ?? 0,
+                      visible: page == _Page.library,
+                      onRepaired: repaired,
+                      locked:
+                          preparing ||
+                          session?.running == true ||
+                          session?.paused == true,
+                      onSelect: (r) => select(r, _Page.library),
+                      onHome: (r) => select(r, _Page.home),
+                      onChange: refresh,
+                      onPlay: play,
+                      onDevelop: develop,
+                      onAdd: add,
+                      guard: guard,
                     ),
                   ),
                 ),
               ),
-            ),
+              Positioned.fill(
+                top: 64,
+                child: ExcludeFocus(
+                  excluding: page != _Page.projects,
+                  child: Offstage(
+                    offstage: page != _Page.projects,
+                    child: _Projects(key: projectsKey),
+                  ),
+                ),
+              ),
+              if (page is _Session)
+                Positioned.fill(top: 64, child: sessionView(page)),
+              if (Platform.isMacOS)
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  height: 64,
+                  child: Listener(
+                    behavior: HitTestBehavior.opaque,
+                    onPointerDown: (event) {
+                      if (event.buttons == 1) {
+                        unawaited(_titlebar.invokeMethod<void>('drag'));
+                      }
+                    },
+                  ),
+                ),
+              Positioned(
+                // Center the 38 pt controls in AppKit's 52 pt unified toolbar.
+                top: Platform.isMacOS ? 7 : 12,
+                left: 0,
+                right: 0,
+                child: _TitleBar(tabs: tabs, go: go, showTool: showTool),
+              ),
+            ],
           ),
+        ),
+        _ToolDrawer(
+          tool: drawer,
+          close: () => showTool(null),
+          child: switch (drawer) {
+            _Tool.settings => settings(),
+            _Tool.downloads => downloads(),
+            null => null,
+          },
         ),
         if (error != null || note != null)
           Positioned(
@@ -1085,11 +1067,16 @@ class _WorkspaceState extends State<Workspace> {
     );
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyN, meta: true): () => add(),
-        const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
-            add(),
+        if (drawer == null) ...{
+          const SingleActivator(LogicalKeyboardKey.keyN, meta: true): () =>
+              add(),
+          const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
+              add(),
+        } else
+          const SingleActivator(LogicalKeyboardKey.escape): () =>
+              showTool(null),
         const SingleActivator(LogicalKeyboardKey.comma, meta: true): () =>
-            go(_Page.settings),
+            showTool(_Tool.settings),
         if (tabs.sessions.values.any((s) => s.gamePid != null)) ...{
           const SingleActivator(
             LogicalKeyboardKey.tab,

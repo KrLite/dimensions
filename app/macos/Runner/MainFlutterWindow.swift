@@ -23,6 +23,15 @@ class MainFlutterWindow: NSWindow {
   // Flutter decides whether this click landed on empty chrome, not on a tab.
   // AppKit needs the original mouse-down event even if a drag has already begun.
   private var mouseDownEvent: NSEvent?
+  private var titlebarChannel: FlutterMethodChannel?
+
+  @IBAction func showWorkspaceSettings(_ sender: Any?) {
+    titlebarChannel?.invokeMethod("settings", arguments: nil)
+  }
+
+  @IBAction func newInstance(_ sender: Any?) {
+    titlebarChannel?.invokeMethod("newInstance", arguments: nil)
+  }
 
   override func sendEvent(_ event: NSEvent) {
     if event.type == .leftMouseDown { mouseDownEvent = event }
@@ -53,6 +62,10 @@ class MainFlutterWindow: NSWindow {
     titleVisibility = .hidden
     titlebarAppearsTransparent = true
     titlebarSeparatorStyle = .none
+    // Let AppKit position the traffic lights at the unified toolbar height.
+    toolbarStyle = .unified
+    toolbar = NSToolbar(identifier: "DimensionsWorkspace")
+    toolbar?.displayMode = .iconOnly
     self.contentViewController = flutterViewController
     self.setFrame(windowFrame, display: true)
 
@@ -61,6 +74,7 @@ class MainFlutterWindow: NSWindow {
     let titlebar = FlutterMethodChannel(
       name: "dev.krlite.dimensions/titlebar",
       binaryMessenger: flutterViewController.engine.binaryMessenger)
+    titlebarChannel = titlebar
     titlebar.setMethodCallHandler { [weak self] call, reply in
       guard call.method == "drag" else { return reply(FlutterMethodNotImplemented) }
       self?.dragTitlebar()

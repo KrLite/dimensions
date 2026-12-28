@@ -2,13 +2,7 @@ part of 'main.dart';
 
 sealed class _Destination {}
 
-enum _Page implements _Destination {
-  home,
-  library,
-  projects,
-  downloads,
-  settings,
-}
+enum _Page implements _Destination { home, library, projects }
 
 enum _Stop { pause, cancel }
 
@@ -108,34 +102,9 @@ class _SessionTabs {
   final sessions = <String, _Session>{};
   _Page launcher = _Page.home;
   _Session? focused;
-  String? _clientId;
   _Destination get page => focused ?? launcher;
   bool get preparing => sessions.values.any((s) => s.preparing);
   Iterable<_Session> get clients => sessions.values.where((s) => s.development);
-
-  String get developerLabel {
-    var count = 0, failed = 0;
-    for (final client in clients) {
-      count++;
-      if (client.failure != null) failed++;
-    }
-    return failed == 0
-        ? tr('Developer · $count', '开发会话 · $count')
-        : tr('Dev · $failed/$count failed', '开发 · $failed/$count 失败');
-  }
-
-  Iterable<_Session> get topSessions sync* {
-    var grouped = false;
-    for (final session in sessions.values) {
-      if (!session.development) {
-        yield session;
-      } else if (!grouped) {
-        // Keep the tab at the first client's position, even when cycling.
-        grouped = true;
-        yield sessions[_clientId] ?? session;
-      }
-    }
-  }
 
   bool isCurrent(_Session session) => sessions[session.row.id] == session;
   bool ownsGame(_Session session, int pid) =>
@@ -162,7 +131,6 @@ class _SessionTabs {
         focused = null;
       case _Session():
         if (!isCurrent(next)) return false;
-        if (next.development) _clientId = next.row.id;
         focused = next;
     }
     return true;
@@ -266,6 +234,7 @@ class _SessionTabs {
     bool mirror, {
     _LaunchMode mode = _LaunchMode.online,
     String? server,
+    VoidCallback? onMissingAccount,
   }) {
     final existing = sessions[row.id];
     if (existing != null &&
@@ -279,7 +248,7 @@ class _SessionTabs {
     final needsAccount =
         mode == _LaunchMode.online || mode == _LaunchMode.offline;
     if (needsAccount && account == null) {
-      select(_Page.settings);
+      onMissingAccount?.call();
       return null;
     }
     if (preparing) return null;
@@ -318,7 +287,6 @@ class _SessionTabs {
   void close(_Session session) {
     if (!isCurrent(session)) return;
     sessions.remove(session.row.id);
-    if (_clientId == session.row.id) _clientId = null;
     if (focused == session) {
       focused = session.development ? clients.firstOrNull : null;
     }
@@ -405,7 +373,7 @@ bool _testSessionTabs() {
   assert(tabs.restart(other) && other.account == player && !other.mirror);
   other.progress = running(2);
   final third = tabs.open(row('d'), player, false)!..progress = running(3);
-  tabs.select(_Page.downloads);
+  tabs.select(_Page.library);
   assert(tabs.nextRunning(reverse: false) == game);
   assert(tabs.nextRunning(reverse: true) == third);
   tabs.select(game);
@@ -429,7 +397,7 @@ bool _testSessionTabs() {
   tabs.finish(install, null);
   assert(tabs.focused == other && tabs.sessions.length == 1);
   tabs.finish(other, null);
-  assert(tabs.page == _Page.downloads && tabs.sessions.isEmpty);
+  assert(tabs.page == _Page.library && tabs.sessions.isEmpty);
   assert(!tabs.ownsGame(other, 2));
   final replacement = tabs.open(row('c'), player, false)!
     ..progress = running(2);
@@ -448,8 +416,20 @@ bool _testSessionTabs() {
     !trial.verify && trial.demo && trial.account == null && !trial.offline,
   );
   tabs.finish(trial, null);
-  assert(tabs.open(row('b'), null, false, mode: _LaunchMode.offline) == null);
-  assert(tabs.page == _Page.settings && tabs.sessions.isEmpty);
+  var requestedAccount = false;
+  assert(
+    tabs.open(
+          row('b'),
+          null,
+          false,
+          mode: _LaunchMode.offline,
+          onMissingAccount: () => requestedAccount = true,
+        ) ==
+        null,
+  );
+  assert(
+    requestedAccount && tabs.page == _Page.library && tabs.sessions.isEmpty,
+  );
   final offline = tabs.open(row('b'), player, true, mode: _LaunchMode.offline)!;
   assert(offline.offline && !offline.demo && !offline.verify);
   assert(offline.modeLabel == tr('Offline', '离线') && offline.account == player);
@@ -534,12 +514,10 @@ bool _testSessionTabs() {
   assert(one.preparing && one.demo && one.account == null && !one.verify);
   assert(two.queued && !two.preparing && two.removable && !two.canPause);
   final second = reopened.sessions['b']!;
-  assert(listEquals(reopened.topSessions.toList(), [first, second, one]));
   assert(listEquals(reopened.clients.toList(), [one, two, three, four]));
   assert(_clientColumns(4, 720) == 4 && _clientColumns(3, 540) == 3);
   assert(_clientColumns(4, 400) == 2 && _clientColumns(2, 280) == 2);
   assert(_clientColumns(4, 220) == 1);
-  assert(reopened.developerLabel == tr('Developer · 4', '开发会话 · 4'));
   assert(two.clientStatus == tr('Queued', '排队中'));
   reopened.close(three);
   reopened.progress(one, event(Stage.starting));
@@ -549,21 +527,20 @@ bool _testSessionTabs() {
     one.running && two.preparing && four.queued && reopened.focused == first,
   );
   reopened.finish(two, 'failed');
-  assert(reopened.developerLabel == tr('Dev · 1/3 failed', '开发 · 1/3 失败'));
+  assert(reopened.clients.singleWhere((s) => s.failure != null) == two);
   assert(one.clientStatus == tr('Running', '运行中'));
   assert(two.clientStatus == tr('Failed', '失败'));
   assert(four.clientStatus == tr('Preparing', '准备中'));
-  assert(reopened.select(two) && reopened.topSessions.last == two);
+  assert(reopened.select(two));
   assert(reopened.select(one) && reopened.ownsGame(one, 51));
   assert(
     reopened.isCurrent(two) && four.preparing && discarded.single == 'three',
   );
   assert(reopened.restart(two) && !reopened.restart(two));
-  assert(reopened.developerLabel == tr('Developer · 3', '开发会话 · 3'));
-  assert(reopened.page == two && reopened.topSessions.last == two);
+  assert(reopened.clients.every((s) => s.failure == null));
+  assert(reopened.page == two);
   reopened.select(_Page.library);
-  assert(reopened.topSessions.last == two);
-  reopened.select(reopened.topSessions.last);
+  reopened.select(two);
   final retry = reopened.sessions['two']!;
   assert(retry.queued && retry.development && identical(retry.row, clients[1]));
   assert(
@@ -590,11 +567,10 @@ bool _testSessionTabs() {
   reopened.close(two);
   assert(listEquals(discarded, ['three', 'one', 'two']));
   assert(reopened.ownsGame(four, 54) && reopened.ownsGame(first, 41));
-  assert(reopened.page == four && reopened.topSessions.last == four);
+  assert(reopened.page == four);
   assert(!reopened.select(two) && !reopened.ownsGame(two, 52));
   reopened.finish(four, null);
   assert(reopened.page == _Page.library && reopened.clients.isEmpty);
-  assert(listEquals(reopened.topSessions.toList(), [first, second]));
 
   final pair = newTabs();
   final normal = pair.open(row('normal'), player, false)!;
@@ -618,7 +594,7 @@ bool _testSessionTabs() {
   right.stopping = _Stop.cancel;
   pair.finish(right, null);
   assert(left.preparing && discarded.last == 'right' && normal.running);
-  assert(pair.page == normal && pair.topSessions.last == left);
+  assert(pair.page == normal);
   assert(left.account == player && left.offline);
   pair.finish(left, 'failed');
   assert(
@@ -642,9 +618,7 @@ bool _testSessionTabs() {
   assert(detached.ownsGame(detached.sessions['b']!, 43));
   detached.disconnected(client, [games.last]);
   assert(detached.ownsGame(detached.sessions['b']!, 43));
-  assert(
-    detached.topSessions.single == detached.page && !detached.select(client),
-  );
+  assert(!detached.select(client));
   detached.disconnected(detached.sessions['b']!, []);
   assert(detached.sessions.isEmpty && discarded.single == 'b');
   detached.restore([row('a')], games, development: true);

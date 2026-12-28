@@ -14,6 +14,7 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import 'home.dart';
+import 'identity.dart';
 import 'instance.dart';
 import 'local_server.dart';
 import 'mods.dart';
@@ -318,7 +319,6 @@ class _WorkspaceState extends State<Workspace> {
         child: const _NewInstance(),
       ),
       _SourceAction.pack => modpack.importPack(context, _preview),
-      _SourceAction.browse => modpack.browsePacks(context, _preview),
     };
     if (created != null && mounted) {
       await refresh(created.id);

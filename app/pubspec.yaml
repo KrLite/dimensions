@@ -24,5 +24,6 @@ dev_dependencies:
 flutter:
   uses-material-design: false
   assets:
+    - assets/icons/
     - assets/skins/slim/
     - assets/skins/wide/

@@ -4,7 +4,7 @@ String _description(Instance row) => row.loader == 'Vanilla'
     ? 'Minecraft ${row.version}'
     : '${row.version} (${row.loaderLabel})';
 
-enum _SourceAction { create, pack, browse }
+enum _SourceAction { create, pack }
 
 class _AddActions extends StatelessWidget {
   const _AddActions({required this.add, required this.importFolder});
@@ -28,17 +28,13 @@ class _AddActions extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             spacing: 4,
             children: [
-              Text(tr('Add', '添加')),
+              Text(tr('Import', '导入')),
               const GlyphIcon(Glyphs.chevronDown, size: 14),
             ],
           ),
         ),
         popupBuilder: (_) => PopupMenu(
           items: [
-            PopupMenuItem(
-              label: tr('Browse Modpacks…', '浏览整合包…'),
-              onPressed: () => add(_SourceAction.browse),
-            ),
             PopupMenuItem(
               label: tr('Import Modpack…', '导入整合包…'),
               onPressed: () => add(_SourceAction.pack),
@@ -51,6 +47,43 @@ class _AddActions extends StatelessWidget {
         ),
       ),
     ],
+  );
+}
+
+class _GroupDialog extends StatefulWidget {
+  const _GroupDialog();
+  @override
+  State<_GroupDialog> createState() => _GroupDialogState();
+}
+
+class _GroupDialogState extends State<_GroupDialog> {
+  final controller = TextEditingController();
+  void save() => Navigator.pop(context, controller.text.trim());
+
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: tr('Move to group', '移至分组'),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: Text(tr('Cancel', '取消')),
+      ),
+      TextButton(onPressed: save, child: Text(tr('Save', '保存'))),
+    ],
+    child: TextField(
+      controller: controller,
+      autofocus: true,
+      onSubmitted: (_) => save(),
+      decoration: InputDecoration(
+        hintText: tr('Leave empty to ungroup', '留空取消分组'),
+      ),
+    ),
   );
 }
 
@@ -95,6 +128,30 @@ enum _Tab { settings, mods, logs, worlds, packs }
 class _LibraryState extends State<_Library> {
   final search = TextEditingController();
   Set<String>? selection;
+  Map<String, InstanceLayout> layouts = {};
+  String? group;
+  int layoutRequest = 0;
+  @override
+  void initState() {
+    super.initState();
+    loadLayouts();
+  }
+
+  Future<void> loadLayouts() async {
+    final ticket = ++layoutRequest;
+    try {
+      final values = await instanceLayouts(preview: _preview);
+      if (!mounted || ticket != layoutRequest) return;
+      setState(() {
+        layouts = {for (final item in values) item.id: item};
+        if (!values.any((l) => l.group == group)) group = null;
+        retainVisible();
+      });
+    } on AnyhowException catch (error) {
+      if (mounted) await widget.guard(() => Future.error(error));
+    }
+  }
+
   bool archived = false;
   _Tab tab = _Tab.settings;
   bool compactDetail = false;
@@ -109,7 +166,11 @@ class _LibraryState extends State<_Library> {
   @override
   void didUpdateWidget(_Library oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.rows != widget.rows) loadLayouts();
     if (oldWidget.current?.id != widget.current?.id) {
+      if (group != null && layouts[widget.current?.id]?.group != group) {
+        group = null;
+      }
       tab = _Tab.settings;
       archived = false;
       selection = null;
@@ -123,6 +184,7 @@ class _LibraryState extends State<_Library> {
     return widget.rows.where(
       (r) =>
           r.archived == archived &&
+          (group == null || (layouts[r.id]?.group ?? '') == group) &&
           (query.isEmpty ||
               '${r.name} ${_description(r)}'.toLowerCase().contains(query)),
     );
@@ -218,6 +280,13 @@ class _LibraryState extends State<_Library> {
 
   Widget sidebar() {
     final visible = visibleRows.toList(growable: false);
+    final groups =
+        layouts.values
+            .map((item) => item.group)
+            .where((g) => g.isNotEmpty)
+            .toSet()
+            .toList()
+          ..sort();
     final selected = selection;
     final all = selected != null && selected.length == visible.length;
     final disabled = widget.locked || selected == null || selected.isEmpty;
@@ -256,6 +325,38 @@ class _LibraryState extends State<_Library> {
             compactDetail = false;
           }),
         ),
+        if (groups.isNotEmpty)
+          PopupAnchor(
+            targetBuilder: (open) => TextButton(
+              onPressed: open,
+              child: Row(
+                spacing: 8,
+                children: [
+                  Expanded(
+                    child: Text(
+                      group ?? tr('All groups', '全部分组'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const GlyphIcon(Glyphs.chevronDown, size: 14),
+                ],
+              ),
+            ),
+            popupBuilder: (_) => PopupMenu(
+              items: [
+                for (final g in <String?>[null, ...groups])
+                  PopupMenuItem(
+                    label: g ?? tr('All groups', '全部分组'),
+                    checked: g == group,
+                    onPressed: () => setState(() {
+                      group = g;
+                      selection = null;
+                    }),
+                  ),
+              ],
+            ),
+          ),
         Expanded(
           child: visible.isEmpty
               ? Center(
@@ -301,6 +402,9 @@ class _LibraryState extends State<_Library> {
                             : null,
                         onPressed: inert ? null : choose,
                         child: ListRow(
+                          leading: InstanceIcon(
+                            layouts[row.id]?.icon ?? 'grass',
+                          ),
                           title: Text(
                             row.name,
                             maxLines: 1,
@@ -354,6 +458,13 @@ class _LibraryState extends State<_Library> {
                         : tr('Select Visible', '选择可见项'),
                   ),
                 ),
+              TextButton(
+                key: ValueKey(('group', disabled)),
+                onPressed: disabled
+                    ? null
+                    : () => assignGroup(selected.toList()),
+                child: Text(tr('Group…', '分组…')),
+              ),
               FilledButton(
                 key: ValueKey(disabled),
                 onPressed: disabled
@@ -370,6 +481,23 @@ class _LibraryState extends State<_Library> {
           ),
       ],
     );
+  }
+
+  Future<void> assignGroup(List<String> ids) async {
+    final value = await showFloatingDialog<String>(
+      context: context,
+      child: const _GroupDialog(),
+    );
+    if (!mounted || value == null) return;
+    await run(() async {
+      await groupInstances(preview: _preview, ids: ids, group: value);
+      if (!mounted) return;
+      setState(() {
+        selection = null;
+        group = null;
+      });
+      await loadLayouts();
+    });
   }
 
   void showDetail() {

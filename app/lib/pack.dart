@@ -8,6 +8,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge.dart'
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import 'identity.dart';
 import 'src/rust/api.dart';
 import 'strings.dart';
 
@@ -17,8 +18,8 @@ Future<Instance?> importPack(BuildContext context, bool preview) async {
     file = await openFile(
       acceptedTypeGroups: [
         XTypeGroup(
-          label: tr('Modrinth modpack', 'Modrinth 整合包'),
-          extensions: const ['mrpack'],
+          label: tr('Modpack', '整合包'),
+          extensions: const ['mrpack', 'zip'],
         ),
       ],
     );
@@ -37,13 +38,6 @@ Future<Instance?> importPack(BuildContext context, bool preview) async {
   );
 }
 
-Future<Instance?> browsePacks(BuildContext context, bool preview) =>
-    showFloatingDialog<Instance>(
-      context: context,
-      dismissible: false,
-      child: _PackBrowser(preview: preview),
-    );
-
 Widget _packPanel(BuildContext context, Widget child) => Center(
   child: Padding(
     padding: const EdgeInsets.all(24),
@@ -58,15 +52,21 @@ Widget _packPanel(BuildContext context, Widget child) => Center(
   ),
 );
 
-class _PackBrowser extends StatefulWidget {
-  const _PackBrowser({required this.preview});
-  final bool preview;
-
+class PackBrowser extends StatefulWidget {
+  const PackBrowser({
+    super.key,
+    required this.preview,
+    required this.curseforge,
+    required this.onBack,
+  });
+  final bool preview, curseforge;
+  final VoidCallback onBack;
   @override
-  State<_PackBrowser> createState() => _PackBrowserState();
+  State<PackBrowser> createState() => _PackBrowserState();
 }
 
-class _PackBrowserState extends State<_PackBrowser> {
+class _PackBrowserState extends State<PackBrowser> {
+  String get provider => widget.curseforge ? 'CurseForge' : 'Modrinth';
   final query = TextEditingController();
   final projects = <PackProject>[];
   bool more = false;
@@ -141,15 +141,32 @@ class _PackBrowserState extends State<_PackBrowser> {
   void loadPage() {
     if (activity != null) return;
     load(
-      tr('Searching Modrinth', '正在搜索 Modrinth'),
-      () => searchPacks(
-        query: query.text.trim(),
-        offset: projects.length,
-        preview: widget.preview,
-      ),
+      tr('Searching $provider', '正在搜索 $provider'),
+      () async {
+        final text = query.text.trim();
+        if (!widget.curseforge) {
+          return searchPacks(
+            query: text,
+            offset: projects.length,
+            preview: widget.preview,
+          );
+        }
+        if (!await curseforgeConfigured()) {
+          throw tr(
+            'This build has no CurseForge API key. Import a local ZIP instead.',
+            '未配置 CurseForge API 密钥。可通过“导入”选择本地 ZIP。',
+          );
+        }
+        return searchCurseforge(
+          kind: 'modpack',
+          query: text,
+          offset: projects.length,
+          preview: widget.preview,
+        );
+      },
       (page) {
         projects.addAll(page);
-        more = page.length == 30; // Modrinth catalog page size.
+        more = page.length == 30;
       },
     );
   }
@@ -158,7 +175,13 @@ class _PackBrowserState extends State<_PackBrowser> {
     project = item;
     load(
       tr('Loading versions', '正在加载版本'),
-      () => packReleases(project: item.id, preview: widget.preview),
+      () => widget.curseforge
+          ? curseforgeReleases(
+              kind: 'modpack',
+              project: item.id,
+              preview: widget.preview,
+            )
+          : packReleases(project: item.id, preview: widget.preview),
       (items) => releases = items,
     );
   }
@@ -174,11 +197,18 @@ class _PackBrowserState extends State<_PackBrowser> {
     if (activity != null) return;
     load(
       tr('Downloading modpack', '正在下载整合包'),
-      () => fetchPack(
-        preview: widget.preview,
-        project: project!.id,
-        version: release.id,
-      ),
+      () => widget.curseforge
+          ? fetchCurseforge(
+              kind: 'modpack',
+              preview: widget.preview,
+              project: project!.id,
+              version: release.id,
+            )
+          : fetchPack(
+              preview: widget.preview,
+              project: project!.id,
+              version: release.id,
+            ),
       (file) => path = file,
     );
   }
@@ -186,71 +216,88 @@ class _PackBrowserState extends State<_PackBrowser> {
   @override
   Widget build(BuildContext context) {
     if (path case final file?) {
-      return _PackDialog(path: file, preview: widget.preview);
+      return _PackDialog(
+        path: file,
+        preview: widget.preview,
+        onBack: () => setState(() => path = null),
+      );
     }
     final item = project;
-    return _packPanel(
-      context,
-      Column(
-        spacing: 12,
-        children: [
-          Row(
-            spacing: 8,
-            children: [
-              if (item == null)
-                Expanded(
-                  child: SearchField(
-                    controller: query,
-                    autofocus: true,
-                    autocorrect: false,
-                    hintText: tr('Search Modrinth modpacks', '搜索 Modrinth 整合包'),
-                    fill: context.colorScheme.surfaceContainerHigh,
-                    onChanged: changeQuery,
-                    onSubmitted: search,
-                  ),
-                )
-              else ...[
-                IconButton(
-                  tooltip: tr('Back', '返回'),
-                  onPressed: back,
-                  icon: const GlyphIcon(Glyphs.chevronBack, size: 18),
-                ),
-                Expanded(
-                  child: Text(
-                    item.title,
-                    style: AppTextStyle.headline.of(context),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
-              IconButton(
-                tooltip: tr('Close', '关闭'),
-                onPressed: () => Navigator.pop(context),
-                icon: const GlyphIcon(Glyphs.close, size: 18),
-              ),
-            ],
-          ),
-          if (error case final message?)
+    return CreationKeys(
+      key: ValueKey(item),
+      back: item == null ? widget.onBack : back,
+      child: _packPanel(
+        context,
+        Column(
+          spacing: 12,
+          children: [
             Row(
+              spacing: 8,
               children: [
-                Expanded(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 80),
-                    child: SingleChildScrollView(
-                      child: _problem(context, message),
+                if (item == null)
+                  IconButton(
+                    onPressed: widget.onBack,
+                    tooltip: tr('Back', '返回'),
+                    icon: const GlyphIcon(Glyphs.chevronBack),
+                  ),
+                if (item == null)
+                  Expanded(
+                    child: SearchField(
+                      controller: query,
+                      autofocus: true,
+                      autocorrect: false,
+                      hintText: tr(
+                        'Search $provider modpacks',
+                        '搜索 $provider 整合包',
+                      ),
+                      fill: context.colorScheme.surfaceContainerHigh,
+                      onChanged: changeQuery,
+                      onSubmitted: search,
+                    ),
+                  )
+                else ...[
+                  IconButton(
+                    tooltip: tr('Back', '返回'),
+                    onPressed: back,
+                    icon: const GlyphIcon(Glyphs.chevronBack, size: 18),
+                  ),
+                  Expanded(
+                    child: Text(
+                      item.title,
+                      style: AppTextStyle.headline.of(context),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
+                ],
+                IconButton(
+                  tooltip: tr('Close', '关闭'),
+                  onPressed: () => Navigator.pop(context),
+                  icon: const GlyphIcon(Glyphs.close, size: 18),
                 ),
-                if (releases.isEmpty)
-                  TextButton(
-                    onPressed: item == null ? loadPage : () => versions(item),
-                    child: Text(tr('Retry', '重试')),
-                  ),
               ],
             ),
-          Expanded(child: item == null ? results() : versionList()),
-        ],
+            if (error case final message?)
+              Row(
+                children: [
+                  Expanded(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 80),
+                      child: SingleChildScrollView(
+                        child: _problem(context, message),
+                      ),
+                    ),
+                  ),
+                  if (releases.isEmpty)
+                    TextButton(
+                      onPressed: item == null ? loadPage : () => versions(item),
+                      child: Text(tr('Retry', '重试')),
+                    ),
+                ],
+              ),
+            Expanded(child: item == null ? results() : versionList()),
+          ],
+        ),
       ),
     );
   }
@@ -367,7 +414,8 @@ class _ImportError extends StatelessWidget {
 }
 
 class _PackDialog extends StatefulWidget {
-  const _PackDialog({required this.path, required this.preview});
+  const _PackDialog({required this.path, required this.preview, this.onBack});
+  final VoidCallback? onBack;
   final String path;
   final bool preview;
 
@@ -376,7 +424,8 @@ class _PackDialog extends StatefulWidget {
 }
 
 class _PackDialogState extends State<_PackDialog> {
-  final name = TextEditingController();
+  final draft = InstanceDraft();
+  TextEditingController get name => draft.name;
   final selected = <String>{};
   PackReview? review;
   PackEvent? progress;
@@ -392,7 +441,7 @@ class _PackDialogState extends State<_PackDialog> {
 
   @override
   void dispose() {
-    name.dispose();
+    draft.dispose();
     super.dispose();
   }
 
@@ -423,6 +472,8 @@ class _PackDialogState extends State<_PackDialog> {
         path: widget.path,
         digest: review!.digest,
         name: instanceName,
+        icon: draft.icon,
+        group: draft.group.text.trim(),
         selected: selected.toList(growable: false),
       );
       await for (final event in events) {
@@ -465,6 +516,13 @@ class _PackDialogState extends State<_PackDialog> {
 
   @override
   Widget build(BuildContext context) {
+    return CreationKeys(
+      back: installing ? null : widget.onBack,
+      child: panel(context),
+    );
+  }
+
+  Widget panel(BuildContext context) {
     final pack = review;
     if (pack == null && error != null) return _ImportError(error!);
     if (pack == null || installing) return progressDialog();
@@ -482,8 +540,12 @@ class _PackDialogState extends State<_PackDialog> {
             builder: (context, _) => AlertActions(
               actions: [
                 TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: Text(tr('Cancel', '取消')),
+                  onPressed: widget.onBack ?? () => Navigator.pop(context),
+                  child: Text(
+                    widget.onBack == null
+                        ? tr('Cancel', '取消')
+                        : tr('Back', '返回'),
+                  ),
                 ),
                 TextButton(
                   key: ValueKey(name.text.trim().isEmpty),
@@ -544,21 +606,13 @@ class _PackDialogState extends State<_PackDialog> {
           spacing: 12,
           children: [
             Text(
-              tr('Import Modpack', '导入整合包'),
+              widget.onBack == null
+                  ? tr('Import Modpack', '导入整合包')
+                  : tr('Instance details', '实例信息'),
               style: AppTextStyle.headline.of(context),
             ),
             if (error != null) _problem(context, error!),
-            FilledInputTheme(
-              child: Semantics(
-                label: tr('Instance name', '实例名称'),
-                child: TextField(
-                  controller: name,
-                  decoration: InputDecoration(
-                    hintText: tr('Instance name', '实例名称'),
-                  ),
-                ),
-              ),
-            ),
+            InstanceIdentity(draft: draft, preview: widget.preview),
             Text('Minecraft ${pack.version} (${pack.loader})'),
             Text(
               tr(

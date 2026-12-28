@@ -1,5 +1,7 @@
 part of 'main.dart';
 
+enum _CreationStep { source, game, loader, build, identity, packs }
+
 class _NewInstance extends StatefulWidget {
   const _NewInstance();
   @override
@@ -7,7 +9,11 @@ class _NewInstance extends StatefulWidget {
 }
 
 class _NewInstanceState extends State<_NewInstance> {
-  final name = TextEditingController();
+  final draft = InstanceDraft();
+  final gameQuery = TextEditingController();
+  final buildQuery = TextEditingController();
+  var step = _CreationStep.source;
+  bool curseforge = false;
   List<GameVersion> games = const [];
   GameVersion? game;
   String loader = 'Vanilla';
@@ -16,34 +22,50 @@ class _NewInstanceState extends State<_NewInstance> {
   int request = 0;
   String? loadError;
   bool busy = false;
-  late bool gameVisible = true;
-  late bool buildVisible = true;
+  bool gameVisible = true;
+  bool buildVisible = true;
   String? error;
 
   bool get canCreate =>
       !busy &&
-      name.text.trim().isNotEmpty &&
+      draft.name.text.trim().isNotEmpty &&
       game != null &&
       gameVisible &&
       (loader == 'Vanilla' || (loaderVersion != null && buildVisible));
 
-  @override
-  void initState() {
-    super.initState();
-    loadGames();
+  void go(_CreationStep next) {
+    setState(() {
+      step = next;
+      error = null;
+    });
+    if (next == _CreationStep.game && games.isEmpty) loadGames();
+  }
+
+  void back() {
+    request++;
+    go(switch (step) {
+      _CreationStep.identity =>
+        loader == 'Vanilla' ? _CreationStep.loader : _CreationStep.build,
+      _CreationStep.build => _CreationStep.loader,
+      _CreationStep.loader => _CreationStep.game,
+      _ => _CreationStep.source,
+    });
   }
 
   @override
   void dispose() {
-    name.dispose();
+    draft.dispose();
+    gameQuery.dispose();
+    buildQuery.dispose();
     super.dispose();
   }
 
   Future<void> loadGames({bool refresh = false}) async {
+    final current = ++request;
     if (refresh) setState(() => loadError = null);
     try {
       final versions = await gameVersions(preview: _preview, refresh: refresh);
-      if (!mounted) return;
+      if (!mounted || request != current) return;
       final supported = versions.where((v) => v.supported);
       setState(() {
         games = versions;
@@ -58,14 +80,21 @@ class _NewInstanceState extends State<_NewInstance> {
         }
       });
     } catch (e) {
-      if (mounted) setState(() => loadError = _message(e));
+      if (mounted && request == current) {
+        setState(() => loadError = _message(e));
+      }
     }
   }
 
   Future<void> select(GameVersion version, String type) async {
     final current = ++request;
+    if (loader == type && builds.isNotEmpty) {
+      go(_CreationStep.build);
+      return;
+    }
+    buildQuery.clear();
     setState(() {
-      if (game != version) gameVisible = true;
+      step = type == 'Vanilla' ? _CreationStep.identity : _CreationStep.build;
       buildVisible = true;
       game = version;
       loader = type;
@@ -73,7 +102,7 @@ class _NewInstanceState extends State<_NewInstance> {
       loaderVersion = null;
       loadError = error = null;
     });
-    if (type == 'Vanilla') return;
+    if (type == 'Vanilla' || type == 'LiteLoader') return;
     try {
       final versions = await loaderVersions(
         preview: _preview,
@@ -103,7 +132,9 @@ class _NewInstanceState extends State<_NewInstance> {
     });
     try {
       final row = await createInstance(
-        name: name.text.trim(),
+        name: draft.name.text.trim(),
+        group: draft.group.text.trim(),
+        icon: draft.icon,
         version: game!.id,
         loader: loader,
         loaderVersion: loaderVersion,
@@ -141,205 +172,259 @@ class _NewInstanceState extends State<_NewInstance> {
           ],
         );
 
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.colorScheme;
-    final types = {
-      'Vanilla': tr('Vanilla', '原版'),
-      'Fabric': 'Fabric',
-      'Quilt': 'Quilt',
-      'NeoForge': 'NeoForge',
-    };
-    final fill = colors.surfaceContainerHighest;
-    final modded = loader != 'Vanilla';
-    final heading = AppTextStyle.title2.of(context, emphasized: true);
-    final loaderMenu = PopupAnchor(
-      targetBuilder: (open) => PressSurface(
-        fill: fill,
-        shape: AppShape.all(22),
-        onPressed: game == null ? null : open,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: SizedBox(
-          height: 44,
-          child: Row(
+  Widget choices(List<(String, String, VoidCallback?)> tiles) => LayoutBuilder(
+    builder: (context, box) {
+      final cols = box.maxWidth < 350 ? 2 : 3;
+      final width = (box.maxWidth - (cols - 1) * 10) / cols;
+      return Shortcuts(
+        shortcuts: const {
+          SingleActivator(LogicalKeyboardKey.enter, includeRepeats: false):
+              ActivateIntent(),
+          SingleActivator(
+            LogicalKeyboardKey.numpadEnter,
+            includeRepeats: false,
+          ): ActivateIntent(),
+        },
+        child: SingleChildScrollView(
+          child: Wrap(
             spacing: 10,
+            runSpacing: 10,
             children: [
-              Expanded(
-                child: Text(
-                  types[loader]!,
-                  style: context.listTitleStyle.copyWith(
-                    color: colors.onSurface,
+              for (final (key, label, tap) in tiles)
+                PressSurface(
+                  onPressed: tap,
+                  shape: AppShape.all(18),
+                  fill: context.colorScheme.surfaceContainerLow,
+                  child: SizedBox(
+                    width: width,
+                    height: 126,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      spacing: 14,
+                      children: [
+                        if (key == 'grass')
+                          const Focus(
+                            autofocus: true,
+                            skipTraversal: true,
+                            child: InstanceIcon('grass', size: 52),
+                          )
+                        else
+                          Image.asset(
+                            'assets/icons/$key.png',
+                            width: 50,
+                            height: 50,
+                            fit: BoxFit.contain,
+                            filterQuality: FilterQuality.low,
+                            excludeFromSemantics: true,
+                            color: key == 'curseforge'
+                                ? const Color(0xfff16436)
+                                : null,
+                          ),
+                        Text(label, style: context.listTitleStyle),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-              GlyphIcon(Glyphs.chevronDown, size: 16, color: colors.onSurface),
             ],
           ),
         ),
+      );
+    },
+  );
+
+  void packs(bool cf) {
+    curseforge = cf;
+    go(_CreationStep.packs);
+  }
+
+  Widget sourceGrid() => choices([
+    ('grass', tr('Custom', '自定义'), () => go(_CreationStep.game)),
+    ('curseforge', 'CurseForge', () => packs(true)),
+    ('modrinth', 'Modrinth', () => packs(false)),
+  ]);
+
+  Widget loaderGrid() => choices([
+    ('grass', tr('Vanilla', '原版'), () => select(game!, 'Vanilla')),
+    for (final type in ['NeoForge', 'Forge', 'Fabric', 'Quilt', 'LiteLoader'])
+      (type.toLowerCase(), type, () => select(game!, type)),
+  ]);
+
+  @override
+  Widget build(BuildContext context) {
+    if (step == _CreationStep.packs) {
+      return modpack.PackBrowser(
+        preview: _preview,
+        curseforge: curseforge,
+        onBack: back,
+      );
+    }
+    final title = switch (step) {
+      _CreationStep.source => tr('New Instance', '新建实例'),
+      _CreationStep.game => tr('Minecraft version', 'Minecraft 版本'),
+      _CreationStep.loader => tr(
+        'Loader for ${game!.id}',
+        '为 ${game!.id} 选择加载器',
       ),
-      popupBuilder: (_) => PopupMenu(
-        items: [
-          for (final entry in types.entries)
-            PopupMenuItem(
-              label: entry.value,
-              checked: loader == entry.key,
-              onPressed: () {
-                if (mounted && !busy && game != null && loader != entry.key) {
-                  select(game!, entry.key);
-                }
-              },
-            ),
-        ],
+      _CreationStep.build => tr('$loader version', '$loader 版本'),
+      _CreationStep.identity => tr('Instance details', '实例信息'),
+      _CreationStep.packs => throw StateError('Pack browser handles this step'),
+    };
+    final next = switch (step) {
+      _CreationStep.game when game != null && gameVisible => () => go(
+        _CreationStep.loader,
       ),
-    );
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 640, maxHeight: 548),
-          child: Surface(
-            color: colors.surface,
-            shape: AppShape.all(AppCorner.alert),
-            clipBehavior: Clip.antiAlias,
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: 14,
-                children: [
-                  Text(tr('New Instance', '新建实例'), style: heading),
-                  Expanded(
-                    child: AbsorbPointer(
-                      absorbing: busy,
-                      child: LayoutBuilder(
-                        builder: (context, box) {
-                          final narrow = box.maxWidth < 480;
-                          final nameField = FilledInputTheme(
-                            fillColor: fill,
-                            child: TextField(
-                              controller: name,
-                              autofocus: true,
-                              textAlignVertical: TextAlignVertical.center,
-                              decoration: InputDecoration(
-                                contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: 16,
-                                ),
-                                hintText: tr('Instance name', '实例名称'),
-                                constraints: const BoxConstraints.tightFor(
-                                  height: 44,
-                                ),
-                              ),
-                              onSubmitted: (_) => submit(),
-                            ),
-                          );
-                          final minecraft = games.isEmpty
-                              ? Center(
-                                  child: status(() => loadGames(refresh: true)),
-                                )
-                              : _VersionList<GameVersion>(
-                                  items: games,
-                                  selected: game,
-                                  label: (v) => v.id,
-                                  detail: gameKind,
-                                  canSelect: (v) => v.supported,
-                                  hint: tr(
-                                    'Search Minecraft versions',
-                                    '搜索 Minecraft 版本',
-                                  ),
-                                  onVisibility: (visible) =>
-                                      setState(() => gameVisible = visible),
-                                  onSelect: (v) => select(v, loader),
-                                );
-                          final loaderList = builds.isEmpty
-                              ? Center(
-                                  child: status(() => select(game!, loader)),
-                                )
-                              : _VersionList<String>(
-                                  key: ValueKey((loader, game?.id)),
-                                  items: builds,
-                                  selected: loaderVersion,
-                                  label: (v) => v,
-                                  hint: tr(
-                                    'Search $loader versions',
-                                    '搜索 $loader 版本',
-                                  ),
-                                  onVisibility: (visible) =>
-                                      setState(() => buildVisible = visible),
-                                  onSelect: (v) => setState(() {
-                                    buildVisible = true;
-                                    loaderVersion = v;
-                                    error = null;
-                                  }),
-                                );
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            spacing: 12,
-                            children: [
-                              if (narrow) ...[
-                                nameField,
-                                loaderMenu,
-                              ] else
-                                Row(
-                                  spacing: 12,
-                                  children: [
-                                    Expanded(child: nameField),
-                                    Expanded(child: loaderMenu),
-                                  ],
-                                ),
-                              Expanded(
-                                child: Flex(
-                                  direction: narrow
-                                      ? Axis.vertical
-                                      : Axis.horizontal,
-                                  spacing: 12,
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: [
-                                    Expanded(child: minecraft),
-                                    if (modded) Expanded(child: loaderList),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          );
-                        },
-                      ),
-                    ),
+      _CreationStep.build when loaderVersion != null && buildVisible =>
+        () => go(_CreationStep.identity),
+      _ => null,
+    };
+    final body = switch (step) {
+      _CreationStep.source => sourceGrid(),
+      _CreationStep.game =>
+        games.isEmpty
+            ? Center(child: status(() => loadGames(refresh: true)))
+            : _VersionList<GameVersion>(
+                controller: gameQuery,
+                onConfirm: () => go(_CreationStep.loader),
+                items: games,
+                selected: game,
+                label: (v) => v.id,
+                detail: gameKind,
+                canSelect: (v) => v.supported,
+                hint: tr('Search Minecraft versions', '搜索 Minecraft 版本'),
+                onVisibility: (v) => setState(() => gameVisible = v),
+                onSelect: (v) => setState(() {
+                  if (v != game) {
+                    builds = const [];
+                    loaderVersion = null;
+                    loader = 'Vanilla';
+                  }
+                  game = v;
+                  gameVisible = true;
+                }),
+              ),
+      _CreationStep.loader => loaderGrid(),
+      _CreationStep.build =>
+        loader == 'LiteLoader'
+            ? Center(
+                child: Text(
+                  tr(
+                    'No supported LiteLoader builds for Minecraft ${game!.id}.',
+                    'Minecraft ${game!.id} 暂无可用的 LiteLoader 版本。',
                   ),
-                  if (error != null)
-                    Semantics(
-                      liveRegion: true,
-                      child: Text(
-                        error!,
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: colors.error),
-                      ),
-                    ),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    spacing: 10,
+                ),
+              )
+            : builds.isEmpty
+            ? Center(child: status(() => select(game!, loader)))
+            : _VersionList<String>(
+                controller: buildQuery,
+                onConfirm: () => go(_CreationStep.identity),
+                items: builds,
+                selected: loaderVersion,
+                label: (v) => v,
+                hint: tr('Search $loader versions', '搜索 $loader 版本'),
+                onVisibility: (v) => setState(() => buildVisible = v),
+                onSelect: (v) => setState(() {
+                  loaderVersion = v;
+                  buildVisible = true;
+                }),
+              ),
+      _CreationStep.identity => SingleChildScrollView(
+        child: Column(
+          spacing: 16,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Minecraft ${game!.id} (${loaderVersion == null ? tr('Vanilla', '原版') : '$loader $loaderVersion'})',
+              style: context.listSubtitleStyle,
+            ),
+            InstanceIdentity(draft: draft, preview: _preview, onSubmit: submit),
+          ],
+        ),
+      ),
+      _CreationStep.packs => throw StateError('Pack browser handles this step'),
+    };
+    return PopScope<Instance>(
+      canPop: !busy,
+      child: CreationKeys(
+        key: ValueKey(step),
+        back: busy || step == _CreationStep.source ? null : back,
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 540, maxHeight: 532),
+              child: Surface(
+                color: SurfaceLevel.card.colorOf(context.colorScheme),
+                shape: AppShape.all(AppCorner.alert),
+                clipBehavior: Clip.antiAlias,
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 16,
                     children: [
-                      TextButton(
-                        onPressed: busy ? null : () => Navigator.pop(context),
-                        child: Text(tr('Cancel', '取消')),
+                      Row(
+                        spacing: 8,
+                        children: [
+                          if (step != _CreationStep.source)
+                            IconButton(
+                              icon: const GlyphIcon(Glyphs.chevronBack),
+                              tooltip: tr('Back', '返回'),
+                              onPressed: busy ? null : back,
+                            ),
+                          Expanded(
+                            child: Text(
+                              title,
+                              style: AppTextStyle.title2.of(
+                                context,
+                                emphasized: true,
+                              ),
+                            ),
+                          ),
+                          if (!busy)
+                            _DismissButton(
+                              label: tr('Cancel', '取消'),
+                              onPressed: () => Navigator.pop(context),
+                            ),
+                        ],
                       ),
-                      ListenableBuilder(
-                        listenable: name,
-                        builder: (context, _) => FilledButton(
-                          key: ValueKey(canCreate),
-                          onPressed: canCreate ? submit : null,
-                          child: busy
-                              ? ActivityIndicator(
-                                  size: 18,
-                                  semanticLabel: tr('Creating', '正在创建'),
-                                )
-                              : Text(tr('Create', '创建')),
+                      Flexible(child: body),
+                      if (error != null)
+                        Text(
+                          error!,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: context.colorScheme.error),
                         ),
-                      ),
+                      if (step == _CreationStep.game ||
+                          step == _CreationStep.build)
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: FilledButton(
+                            onPressed: next,
+                            child: Text(tr('Next', '下一步')),
+                          ),
+                        ),
+                      if (step == _CreationStep.identity)
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: ListenableBuilder(
+                            listenable: draft.name,
+                            builder: (context, _) => FilledButton(
+                              key: ValueKey(canCreate),
+                              onPressed: canCreate ? submit : null,
+                              child: Text(
+                                busy
+                                    ? tr('Creating…', '正在创建…')
+                                    : tr('Create', '创建'),
+                              ),
+                            ),
+                          ),
+                        ),
                     ],
                   ),
-                ],
+                ),
               ),
             ),
           ),
@@ -356,7 +441,9 @@ class _VersionList<T extends Object> extends StatefulWidget {
     required this.selected,
     required this.label,
     required this.onSelect,
+    required this.onConfirm,
     required this.onVisibility,
+    required this.controller,
     required this.hint,
     this.detail,
     this.canSelect,
@@ -368,41 +455,67 @@ class _VersionList<T extends Object> extends StatefulWidget {
   final String Function(T)? detail;
   final bool Function(T)? canSelect;
   final ValueChanged<T> onSelect;
+  final VoidCallback onConfirm;
   final ValueChanged<bool> onVisibility;
+  final TextEditingController controller;
   @override
   State<_VersionList<T>> createState() => _VersionListState<T>();
 }
 
 class _VersionListState<T extends Object> extends State<_VersionList<T>> {
   final scroll = ScrollController();
-  late List<T> matches = widget.items;
+  late List<T> matches = filtered(widget.controller.text);
+
   @override
   void dispose() {
     scroll.dispose();
     super.dispose();
   }
 
-  void search(String value) {
+  List<T> filtered(String value) {
     final query = value.trim().toLowerCase();
+    return query.isEmpty
+        ? widget.items
+        : widget.items
+              .where(
+                (item) =>
+                    widget.label(item).toLowerCase().contains(query) ||
+                    (widget.detail?.call(item).toLowerCase().contains(query) ??
+                        false),
+              )
+              .toList(growable: false);
+  }
+
+  void search(String value) {
     if (scroll.hasClients) scroll.jumpTo(0);
     final visible = matches.contains(widget.selected);
-    setState(
-      () => matches = query.isEmpty
-          ? widget.items
-          : widget.items
-                .where(
-                  (item) =>
-                      widget.label(item).toLowerCase().contains(query) ||
-                      (widget.detail
-                              ?.call(item)
-                              .toLowerCase()
-                              .contains(query) ??
-                          false),
-                )
-                .toList(growable: false),
-    );
+    setState(() => matches = filtered(value));
     final next = matches.contains(widget.selected);
     if (next != visible) widget.onVisibility(next);
+  }
+
+  void move(int direction) {
+    final selected = widget.selected;
+    var index = selected == null ? -1 : matches.indexOf(selected);
+    if (index < 0 && direction < 0) index = matches.length;
+    for (
+      index += direction;
+      index >= 0 && index < matches.length;
+      index += direction
+    ) {
+      final item = matches[index];
+      if (!(widget.canSelect?.call(item) ?? true)) continue;
+      widget.onSelect(item);
+      final pos = scroll.position;
+      final top = index * 50.0;
+      final bottom = top + 66 - pos.viewportDimension;
+      if (top < pos.pixels || bottom > pos.pixels) {
+        scroll.jumpTo(
+          (top < pos.pixels ? top : bottom).clamp(0.0, pos.maxScrollExtent),
+        );
+      }
+      break;
+    }
   }
 
   @override
@@ -411,18 +524,30 @@ class _VersionListState<T extends Object> extends State<_VersionList<T>> {
     return Column(
       spacing: 6,
       children: [
-        SearchField(
-          hintText: widget.hint,
-          autocorrect: false,
-          fill: colors.surfaceContainerHighest,
-          height: 44,
-          onChanged: search,
-          onSubmitted: () {
-            final match = matches
-                .where((v) => widget.canSelect?.call(v) ?? true)
-                .firstOrNull;
-            if (match != null) widget.onSelect(match);
+        CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.arrowUp): () => move(-1),
+            const SingleActivator(LogicalKeyboardKey.arrowDown): () => move(1),
           },
+          child: SearchField(
+            autofocus: true,
+            controller: widget.controller,
+            hintText: widget.hint,
+            autocorrect: false,
+            fill: colors.surfaceContainerHighest,
+            height: 44,
+            onChanged: search,
+            onSubmitted: () {
+              final match = matches.contains(widget.selected)
+                  ? widget.selected
+                  : matches
+                        .where((v) => widget.canSelect?.call(v) ?? true)
+                        .firstOrNull;
+              if (match == null) return;
+              widget.onSelect(match);
+              widget.onConfirm();
+            },
+          ),
         ),
         Expanded(
           child: matches.isEmpty

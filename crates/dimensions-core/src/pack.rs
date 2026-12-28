@@ -11,19 +11,23 @@ use serde::Deserialize;
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha512};
 use tempfile::{Builder, TempPath};
-use ureq::Agent;
+use ureq::{Agent, Body};
 use zip::ZipArchive;
 
-use crate::library::{self, Instance};
+use crate::library::{self, Instance, Loader};
+
+mod catalog;
+pub use catalog::{PackProject, PackRelease, fetch, releases, search};
 
 const MIB: u64 = 1024 * 1024;
+const MAX_ARCHIVE: u64 = 256 * MIB;
 const INDEX: &str = "modrinth.index.json";
 
 #[derive(Debug)]
 pub struct Review {
     pub name: String,
     pub version: String,
-    pub fabric: bool,
+    pub loader: Loader,
     pub required: Vec<String>,
     pub optional: Vec<String>,
     pub overrides: Vec<String>,
@@ -45,8 +49,31 @@ struct Index {
 #[serde(deny_unknown_fields)]
 struct Dependencies {
     minecraft: String,
-    #[serde(rename = "fabric-loader")]
+    #[serde(rename = "fabric-loader", default, deserialize_with = "loader_version")]
     fabric: Option<String>,
+    #[serde(rename = "quilt-loader", default, deserialize_with = "loader_version")]
+    quilt: Option<String>,
+}
+
+// A missing loader means vanilla; an explicit null is not a version.
+fn loader_version<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(d).map(Some)
+}
+
+impl Dependencies {
+    fn resolve(self) -> io::Result<(String, Loader)> {
+        if !crate::manifest::supported_id(&self.minecraft) {
+            return Err(io::Error::other("Unsupported Minecraft version"));
+        }
+        let loader = match (self.fabric, self.quilt) {
+            (None, None) => Loader::Vanilla,
+            (Some(v), None) if crate::fabric::valid_loader(&v) => Loader::Fabric(v),
+            (None, Some(v)) if crate::quilt::valid_loader(&v) => Loader::Quilt(v),
+            (Some(_), Some(_)) => return Err(io::Error::other("Conflicting modpack loaders")),
+            _ => return Err(io::Error::other("Unsupported mod loader version")),
+        };
+        Ok((self.minecraft, loader))
+    }
 }
 
 #[derive(Deserialize)]
@@ -84,7 +111,7 @@ struct Plan<'a> {
     archive: ZipArchive<Cursor<&'a [u8]>>,
     name: String,
     version: String,
-    fabric: bool,
+    loader: Loader,
     files: Vec<Download>,
     overrides: BTreeMap<&'a str, usize>,
 }
@@ -96,7 +123,7 @@ pub fn inspect(path: &Path) -> Result<Review, String> {
     let mut review = Review {
         name: plan.name,
         version: plan.version,
-        fabric: plan.fabric,
+        loader: plan.loader,
         required: Vec::new(),
         optional: Vec::new(),
         overrides: plan.overrides.into_keys().map(str::to_owned).collect(),
@@ -121,12 +148,32 @@ pub fn install(
     cancel: &AtomicBool,
     progress: &dyn Fn(usize, usize),
 ) -> Result<Instance, String> {
+    install_with(
+        root,
+        (path, digest),
+        name,
+        selected,
+        cancel,
+        progress,
+        crate::prepare_instance,
+    )
+}
+
+fn install_with(
+    root: &Path,
+    (path, digest): (&Path, &str),
+    name: String,
+    selected: Vec<String>,
+    cancel: &AtomicBool,
+    progress: &dyn Fn(usize, usize),
+    prepare: impl FnOnce(&Path, &str, &Loader) -> Result<(), String>,
+) -> Result<Instance, String> {
     let (bytes, actual) = snapshot(path, cancel).map_err(|e| e.to_string())?;
     if digest != actual {
         return Err("The modpack changed. Review it again before importing.".into());
     }
     let plan = plan(&bytes, cancel).map_err(|e| e.to_string())?;
-    plan.publish(root, name, selected, cancel, progress)
+    plan.publish(root, name, selected, cancel, progress, prepare)
         .map_err(|e| e.to_string())
 }
 
@@ -163,7 +210,7 @@ fn transfer(
 fn snapshot(path: &Path, cancel: &AtomicBool) -> io::Result<(Vec<u8>, String)> {
     check(cancel)?;
     let meta = path.symlink_metadata()?;
-    if !meta.is_file() || meta.len() > 256 * MIB {
+    if !meta.is_file() || meta.len() > MAX_ARCHIVE {
         return Err(io::Error::other("Invalid or oversized modpack archive"));
     }
     let mut bytes = Vec::with_capacity(meta.len() as usize);
@@ -280,17 +327,9 @@ fn plan<'a>(bytes: &'a [u8], cancel: &AtomicBool) -> io::Result<Plan<'a>> {
     {
         return Err(io::Error::other("Invalid Modrinth modpack index"));
     }
-    let version = index.dependencies.minecraft;
-    if !matches!(version.as_str(), "26.4.1" | "26.3" | "1.21.11") {
-        return Err(io::Error::other("Unsupported Minecraft version"));
-    }
-    let fabric = match index.dependencies.fabric.as_deref() {
-        None => false,
-        Some("0.20.1") => true,
-        Some(_) => return Err(io::Error::other("Unsupported Fabric Loader version")),
-    };
+    let (version, loader) = index.dependencies.resolve()?;
     for path in overrides.keys() {
-        validate_target(path, fabric)?;
+        validate_target(path, &loader)?;
     }
     index.files.retain(|file| {
         !file
@@ -302,7 +341,7 @@ fn plan<'a>(bytes: &'a [u8], cancel: &AtomicBool) -> io::Result<Plan<'a>> {
     let mut downloads = 0;
     for file in &index.files {
         check(cancel)?;
-        file.validate(fabric)?;
+        file.validate(&loader)?;
         if !seen.insert(file.path.as_str()) {
             return Err(io::Error::other("Duplicate modpack download"));
         }
@@ -324,7 +363,7 @@ fn plan<'a>(bytes: &'a [u8], cancel: &AtomicBool) -> io::Result<Plan<'a>> {
         archive,
         name,
         version,
-        fabric,
+        loader,
         files: index.files,
         overrides,
     })
@@ -383,21 +422,69 @@ fn validate_path(path: &str, depth: usize) -> io::Result<()> {
     Ok(())
 }
 
-fn validate_target(path: &str, fabric: bool) -> io::Result<()> {
+fn validate_target(path: &str, loader: &Loader) -> io::Result<()> {
     let (first, rest) = path.split_once('/').unwrap_or((path, ""));
     if path.len() > 1024 || first.starts_with('.') || first.eq_ignore_ascii_case("tmp") {
         return Err(io::Error::other("Reserved modpack path"));
     }
     if first.eq_ignore_ascii_case("mods")
-        && (!fabric
+        && (matches!(loader, Loader::Vanilla)
             || first != "mods"
             || rest.contains('/')
             || rest.starts_with('.')
             || !(rest.ends_with(".jar") || rest.ends_with(".jar.disabled")))
     {
-        return Err(io::Error::other("Expected a Fabric mod in mods/"));
+        return Err(io::Error::other(
+            "Expected a mod loader and a mod JAR in mods/",
+        ));
     }
     Ok(())
+}
+
+fn hex(s: &str, len: usize) -> bool {
+    s.len() == len && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+type Request<'a> = dyn Fn(&str) -> Result<Body, String> + 'a;
+
+fn client() -> impl Fn(&str) -> Result<Body, String> {
+    let timeout = Some(Duration::from_secs(10));
+    let agent = Agent::new_with_config(
+        Agent::config_builder()
+            .https_only(true)
+            .max_redirects(0)
+            .timeout_resolve(timeout)
+            .timeout_connect(timeout)
+            .timeout_per_read(timeout)
+            .timeout_per_write(timeout)
+            .timeout_global(Some(Duration::from_secs(300)))
+            .build(),
+    );
+    move |url| {
+        let response = agent
+            .get(url)
+            .header("Accept-Encoding", "identity")
+            .header(
+                "User-Agent",
+                concat!(
+                    "deltaiota/Dimensions/",
+                    env!("CARGO_PKG_VERSION"),
+                    " (https://github.com/deltaiota/Dimensions)"
+                ),
+            )
+            .call()
+            .map_err(|e| match e {
+                ureq::Error::StatusCode(code) => format!("Modrinth request failed (HTTP {code})"),
+                _ => "Could not reach Modrinth".to_owned(),
+            })?;
+        if response.status() != 200 {
+            return Err(format!(
+                "Modrinth request failed (HTTP {})",
+                response.status()
+            ));
+        }
+        Ok(response.into_body())
+    }
 }
 
 impl Download {
@@ -407,10 +494,9 @@ impl Download {
             .is_some_and(|env| env.client == Side::Optional)
     }
 
-    fn validate(&self, fabric: bool) -> io::Result<()> {
+    fn validate(&self, loader: &Loader) -> io::Result<()> {
         validate_path(&self.path, 32)?;
-        validate_target(&self.path, fabric)?;
-        let hex = |s: &str, len| s.len() == len && s.bytes().all(|b| b.is_ascii_hexdigit());
+        validate_target(&self.path, loader)?;
         if self.file_size > 1024 * MIB
             || !hex(&self.hashes.sha1, 40)
             || !hex(&self.hashes.sha512, 128)
@@ -449,24 +535,19 @@ impl Download {
         Ok(())
     }
 
-    fn fetch(&self, agent: &Agent, mut output: File, cancel: &AtomicBool) -> io::Result<()> {
+    fn fetch(
+        &self,
+        request: &Request<'_>,
+        mut output: File,
+        cancel: &AtomicBool,
+    ) -> io::Result<()> {
         for url in &self.downloads {
             check(cancel)?;
-            let Ok(response) = agent
-                .get(url.as_str())
-                .header("Accept-Encoding", "identity")
-                .call()
-            else {
+            let Ok(body) = request(url) else {
                 continue;
             };
-            if response.status() != 200 {
-                continue;
-            }
             output.rewind()?;
-            if self
-                .verify(response.into_body().into_reader(), &mut output, cancel)
-                .is_ok()
-            {
+            if self.verify(body.into_reader(), &mut output, cancel).is_ok() {
                 return Ok(());
             }
         }
@@ -521,6 +602,7 @@ impl Plan<'_> {
         selected: Vec<String>,
         cancel: &AtomicBool,
         progress: &dyn Fn(usize, usize),
+        prepare: impl FnOnce(&Path, &str, &Loader) -> Result<(), String>,
     ) -> io::Result<Instance> {
         check(cancel)?;
         let instances = root.join("instances");
@@ -529,17 +611,13 @@ impl Plan<'_> {
         directory(&instances)?;
         directory(&games)?;
         let staging = tempfile::tempdir_in(&instances)?;
-        let instance = library::create(
-            staging.path(),
-            name,
-            self.version,
-            if self.fabric {
-                crate::library::Loader::Fabric("0.20.1".into())
-            } else {
-                crate::library::Loader::Vanilla
-            },
-        )
-        .map_err(io::Error::other)?;
+        let instance = library::create(staging.path(), name, self.version, self.loader)
+            .map_err(io::Error::other)?;
+        let cache = root.join("runtime");
+        directory(&cache)?;
+        check(cancel)?;
+        prepare(&cache, &instance.version, &instance.loader).map_err(io::Error::other)?;
+        check(cancel)?;
         let filename = format!("{}.json", instance.id);
         let record = TempPath::try_from_path(staging.path().join(&filename))?;
         // The UUID is already unique. Keep the exact directory under a rollback guard
@@ -555,21 +633,10 @@ impl Plan<'_> {
         progress(0, total);
         let mut done = 0;
         if !self.files.is_empty() {
-            let timeout = Some(Duration::from_secs(10));
-            let agent = Agent::new_with_config(
-                Agent::config_builder()
-                    .https_only(true)
-                    .max_redirects(0)
-                    .timeout_resolve(timeout)
-                    .timeout_connect(timeout)
-                    .timeout_per_read(timeout)
-                    .timeout_per_write(timeout)
-                    .timeout_global(Some(Duration::from_secs(300)))
-                    .build(),
-            );
+            let request = client();
             for file in self.files {
                 check(cancel)?;
-                file.fetch(&agent, output(game.path(), &file.path)?, cancel)?;
+                file.fetch(&request, output(game.path(), &file.path)?, cancel)?;
                 done += 1;
                 progress(done, total);
             }
@@ -650,7 +717,8 @@ mod tests {
             let review = inspect(&path).unwrap();
             assert_eq!(review.name, "Mountain");
             assert_eq!(review.version, "1.21.11");
-            assert!(review.fabric && review.required.is_empty());
+            assert_eq!(review.loader, Loader::Fabric("0.20.1".into()));
+            assert!(review.required.is_empty());
             assert_eq!(review.optional, ["mods/optional.jar"]);
             assert_eq!(review.overrides, ["config/options", "mods/item.jar"]);
             assert_eq!(
@@ -658,16 +726,21 @@ mod tests {
                 format!("{:x}", Sha256::digest(fs::read(&path).unwrap()))
             );
             let instances = root.join("instances");
-            let installed = install(
+            let installed = install_with(
                 &root,
-                &path,
-                &review.digest,
+                (&path, &review.digest),
                 "Custom".into(),
                 vec![],
                 &AtomicBool::new(false),
                 &|_, _| {
                     assert!(library::list(&instances).unwrap().is_empty());
                     fs::write(&path, b"changed").unwrap();
+                },
+                |cache, game, loader| {
+                    assert_eq!(cache, root.join("runtime"));
+                    assert_eq!(game, review.version);
+                    assert_eq!(loader, &review.loader);
+                    Ok(())
                 },
             )
             .unwrap();
@@ -692,14 +765,14 @@ mod tests {
         pack(&path, index(vec![]), &[("overrides/config/options", "new")]);
         let cancel = AtomicBool::new(false);
         let run = |digest: &str| {
-            install(
+            install_with(
                 &root,
-                &path,
-                digest,
+                (&path, digest),
                 "New".into(),
                 vec![],
                 &cancel,
                 &|done, _| cancel.store(done == 1, Ordering::Relaxed),
+                |_, _, _| Ok(()),
             )
         };
         assert!(run(&old.digest).is_err());
@@ -755,10 +828,9 @@ mod tests {
         let digest = inspect(&path).unwrap().digest;
         let games = root.join("games");
         let instances = root.join("instances");
-        let result = install(
+        let result = install_with(
             root,
-            &path,
-            &digest,
+            (&path, &digest),
             "New".into(),
             vec![],
             &AtomicBool::new(false),
@@ -775,6 +847,7 @@ mod tests {
                     fs::write(record, b"existing").unwrap();
                 }
             },
+            |_, _, _| Ok(()),
         );
         assert!(result.is_err());
         assert!(fs::read_dir(games).unwrap().next().is_none());
@@ -828,10 +901,92 @@ mod tests {
         file["fileSize"] = json!(1024 * MIB + 1);
         pack(&path, index(vec![file]), &[]);
         assert!(inspect(&path).is_err());
-        let mut manifest = index(vec![]);
-        manifest["dependencies"]["fabric-loader"] = json!("0.19.0");
-        pack(&path, manifest, &[]);
-        assert!(inspect(&path).is_err());
+        for dependencies in [
+            json!({"minecraft":"../1.21.1"}),
+            json!({"minecraft":"1.21.11", "fabric-loader":"../0.19.0"}),
+            json!({"minecraft":"1.21.11", "quilt-loader":""}),
+            json!({"minecraft":"1.21.11", "quilt-loader":null}),
+            json!({"minecraft":"1.21.11", "fabric-loader":"0.19.0", "quilt-loader":"0.29.2"}),
+            json!({"minecraft":"1.21.11", "unknown-loader":"1.0.0"}),
+        ] {
+            let mut manifest = index(vec![]);
+            manifest["dependencies"] = dependencies;
+            pack(&path, manifest, &[]);
+            assert!(inspect(&path).is_err());
+        }
+    }
+
+    #[test]
+    fn prepares_and_publishes_the_exact_game_and_loader() {
+        for (dependencies, expected) in [
+            (json!({"minecraft":"1.21.1"}), Loader::Vanilla),
+            (
+                json!({"minecraft":"1.21.1", "fabric-loader":"0.19.0"}),
+                Loader::Fabric("0.19.0".into()),
+            ),
+            (
+                json!({"minecraft":"1.21.1", "quilt-loader":"0.29.2"}),
+                Loader::Quilt("0.29.2".into()),
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let path = root.join("pack.mrpack");
+            let mut manifest = index(vec![]);
+            manifest["dependencies"] = dependencies;
+            let entries = [("overrides/mods/example.jar", "item")];
+            pack(&path, manifest.clone(), &entries);
+            if expected == Loader::Vanilla {
+                assert!(inspect(&path).is_err());
+                pack(&path, manifest, &[]);
+            }
+            let review = inspect(&path).unwrap();
+            assert_eq!(review.loader, expected);
+            let mut prepared = false;
+            let instance = install_with(
+                root,
+                (&path, &review.digest),
+                review.name,
+                vec![],
+                &AtomicBool::new(false),
+                &|_, _| {},
+                |cache, game, loader| {
+                    assert_eq!(cache, root.join("runtime"));
+                    assert_eq!(game, "1.21.1");
+                    assert_eq!(loader, &expected);
+                    prepared = true;
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert!(prepared);
+            assert_eq!(instance.version, "1.21.1");
+            assert_eq!(instance.loader, expected);
+            assert_eq!(library::list(&root.join("instances")).unwrap(), [instance]);
+        }
+    }
+
+    #[test]
+    fn failed_preparation_does_not_publish() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.join("pack.mrpack");
+        pack(&path, index(vec![]), &[]);
+        let review = inspect(&path).unwrap();
+        let error = install_with(
+            root,
+            (&path, &review.digest),
+            review.name,
+            vec![],
+            &AtomicBool::new(false),
+            &|_, _| panic!("extraction started"),
+            |_, _, _| Err("runtime unavailable".into()),
+        )
+        .unwrap_err();
+        assert_eq!(error, "runtime unavailable");
+        for folder in ["instances", "games"] {
+            assert!(fs::read_dir(root.join(folder)).unwrap().next().is_none());
+        }
     }
 
     #[test]

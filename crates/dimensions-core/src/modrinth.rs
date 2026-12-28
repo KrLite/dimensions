@@ -65,7 +65,16 @@ pub fn plan(
     repair: Option<&str>,
     target: Target,
 ) -> Result<Plan, String> {
-    plan_with(&client(), game, project, mc, repair, target)
+    plan_with(&client(), game, &[project], mc, repair, target)
+}
+
+pub fn plan_batch(
+    game: &Path,
+    projects: &[String],
+    mc: &str,
+    target: Target,
+) -> Result<Plan, String> {
+    plan_with(&client(), game, projects, mc, None, target)
 }
 
 pub fn install(
@@ -76,7 +85,17 @@ pub fn install(
     repair: Option<&str>,
     target: Target,
 ) -> Result<(), String> {
-    install_with(&client(), game, project, mc, digest, repair, target)
+    install_with(&client(), game, &[project], mc, digest, repair, target)
+}
+
+pub fn install_batch(
+    game: &Path,
+    projects: &[String],
+    mc: &str,
+    digest: &str,
+    target: Target,
+) -> Result<(), String> {
+    install_with(&client(), game, projects, mc, digest, None, target)
 }
 
 // A Fabric ID is not a Modrinth project ID. The selected project is only a
@@ -265,6 +284,7 @@ fn search_with(
 struct Record {
     id: String,
     project_id: String,
+    project_type: Option<String>,
     version_type: String,
     version_number: String,
     status: String,
@@ -415,10 +435,15 @@ fn load(
             .cmp(&a.date_published)
             .then(a.id.cmp(&b.id))
     });
-    let mut legacy_client = None;
+    let mut info: Option<Side> = None;
     for mut record in records {
         if !valid_id(&record.id)
             || !valid_id(&record.project_id)
+            || record.project_type.as_deref().is_some_and(|t| t != "mod")
+            || record
+                .environment
+                .as_deref()
+                .is_some_and(|e| !supports_client(e))
             || project.is_some_and(|p| p != record.project_id)
             || pin.is_some_and(|id| id != record.id)
             || record.version_type != "release"
@@ -434,25 +459,30 @@ fn load(
         {
             continue;
         }
-        let compatible = if let Some(env) = &record.environment {
-            supports_client(env)
-        } else if let Some(supported) = legacy_client {
-            supported
-        } else {
-            let side: Side = api(request, &format!("project/{}", record.project_id), &[])?;
-            let supported = side.id == record.project_id
-                && side.project_type == "mod"
-                && client_side(side.client_side.as_deref());
-            legacy_client = Some(supported);
-            supported
-        };
-        if !compatible || record.files.is_empty() {
+        if record.files.is_empty() {
             continue;
         }
         let primary = record.files.iter().position(|f| f.primary).unwrap_or(0);
         let mut file = record.files.swap_remove(primary);
         if !file.valid(&record.project_id, &record.id) {
             continue;
+        }
+        // A client-compatible version can also belong to a modpack or a plugin.
+        if record.project_type.is_none() || record.environment.is_none() {
+            let side = match &info {
+                Some(side) => side,
+                None => info.insert(api(
+                    request,
+                    &format!("project/{}", record.project_id),
+                    &[],
+                )?),
+            };
+            if side.id != record.project_id
+                || side.project_type != "mod"
+                || (record.environment.is_none() && !client_side(side.client_side.as_deref()))
+            {
+                continue;
+            }
         }
         if record.dependencies.len() > 1024 {
             return Err(LIMIT.into());
@@ -485,17 +515,25 @@ fn load(
     ))
 }
 
+struct Resolution {
+    root_count: usize,
+    versions: Vec<Rc<Release>>,
+}
+
 fn resolve(
     request: &Request<'_>,
-    project: &str,
+    projects: &[impl AsRef<str>],
     mc: &str,
     required: &[Requirement],
     target: &Target,
-) -> Result<Vec<Rc<Release>>, String> {
-    if !valid_id(project) {
+) -> Result<Resolution, String> {
+    if projects.len() > MAX_FILES {
+        return Err(LIMIT.into());
+    }
+    if projects.is_empty() || projects.iter().any(|p| !valid_id(p.as_ref())) {
         return Err(INVALID.into());
     }
-    let root_project = project;
+    let root_project = projects[0].as_ref();
     let mut latest = HashMap::<String, Rc<Release>>::new();
     let mut fetched = HashMap::<String, Rc<Release>>::new();
     let mut lookup = |project: Option<&str>, pin: Option<&str>| -> Result<Rc<Release>, String> {
@@ -521,17 +559,27 @@ fn resolve(
         if pin.is_none() {
             latest.insert(release.project.clone(), Rc::clone(&release));
         }
-        fetched.insert(release.id.clone(), Rc::clone(&release));
+        if let Some(other) = fetched.insert(release.id.clone(), Rc::clone(&release))
+            && other.project != release.project
+        {
+            return Err(INVALID.into());
+        }
         Ok(release)
     };
 
-    let root = lookup(Some(project), None)?;
+    let mut roots = Vec::with_capacity(projects.len());
+    for project in projects {
+        let project = project.as_ref();
+        if !roots.iter().any(|v: &Rc<Release>| v.project == project) {
+            roots.push(lookup(Some(project), None)?);
+        }
+    }
     let mut preferred = HashMap::<String, Rc<Release>>::new();
-    // Follow pins before floating edges. A late pin can displace a release; walk
-    // again from the root so its private requirements don't leak into the plan.
+    // Explicit roots stay fixed. A late pin can displace a floating dependency;
+    // walk again from all roots so its private requirements don't leak into the plan.
     'walk: for _ in 0..MAX_FILES {
-        let mut selected = vec![Rc::clone(&root)];
-        let mut pinned = HashSet::from([root.id.clone()]);
+        let mut selected = roots.clone();
+        let mut pinned: HashSet<_> = roots.iter().map(|v| v.id.clone()).collect();
         let mut pending = VecDeque::<String>::new();
         let mut conflict = false;
         let mut index = 0;
@@ -590,8 +638,11 @@ fn resolve(
             return Err(CONFLICT.into());
         }
         validate_batch(&selected)?;
-        selected[1..].sort_unstable_by(|a, b| a.project.cmp(&b.project));
-        return Ok(selected);
+        selected[roots.len()..].sort_unstable_by(|a, b| a.project.cmp(&b.project));
+        return Ok(Resolution {
+            root_count: roots.len(),
+            versions: selected,
+        });
     }
     Err(CONFLICT.into())
 }
@@ -671,9 +722,11 @@ fn inspect(file: &File) -> io::Result<Fabric> {
     const LIMIT: u64 = 1024 * 1024;
     let mut archive = ZipArchive::new(BufReader::new(file))?;
     if archive.file_names().any(|name| {
-        name.contains(['\\', '\0', ':'])
+        name.contains(['\\', ':'])
+            || name.chars().any(char::is_control)
             || name
-                .trim_end_matches('/')
+                .strip_suffix('/')
+                .unwrap_or(name)
                 .split('/')
                 .any(|part| matches!(part, "" | "." | ".."))
     }) {
@@ -698,13 +751,7 @@ fn inspect(file: &File) -> io::Result<Fabric> {
         || fabric
             .version
             .contains(|c: char| c.is_whitespace() || c.is_control())
-        || fabric.ids().any(|id| {
-            !(2..=64).contains(&id.len())
-                || !id.as_bytes()[0].is_ascii_lowercase()
-                || !id
-                    .bytes()
-                    .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_'))
-        })
+        || fabric.ids().any(|id| !requirements::valid_id(id))
     {
         return Err(io::Error::other("Invalid Fabric mod metadata"));
     }
@@ -844,12 +891,13 @@ struct Review<'a> {
 fn review<'a>(
     game: &Path,
     mc: &str,
-    versions: &'a [Rc<Release>],
+    resolution: &'a Resolution,
     incoming: Option<&HashSet<&str>>,
     repair: Option<&str>,
     required: Option<&Requirement>,
     target: &Target,
 ) -> Result<Review<'a>, String> {
+    let versions = &resolution.versions;
     let installed =
         installed(game, versions, incoming, required, target).map_err(|e| e.to_string())?;
     let mut pending = Vec::new();
@@ -865,6 +913,10 @@ fn review<'a>(
         field(neo.version.as_bytes());
     }
     field(repair.unwrap_or_default().as_bytes());
+    // The first releases are explicit roots, even if one also requires another.
+    if resolution.root_count > 1 {
+        field(&(resolution.root_count as u64).to_be_bytes());
+    }
     if let Some(old) = &installed.outgoing {
         field(old.path.as_os_str().as_encoded_bytes());
         field(old.sha512.as_bytes());
@@ -912,21 +964,30 @@ fn review<'a>(
 fn plan_with(
     request: &Request<'_>,
     game: &Path,
-    project: &str,
+    projects: &[impl AsRef<str>],
     mc: &str,
     repair: Option<&str>,
     target: Target,
 ) -> Result<Plan, String> {
     let mc = minecraft(&target, mc);
     let required = constraints(game, repair, &target)?;
-    let versions = resolve(request, project, mc, &required, &target)?;
+    let resolution = resolve(request, projects, mc, &required, &target)?;
     let Review {
         pending,
         digest,
         outgoing,
-    } = review(game, mc, &versions, None, repair, required.first(), &target)?;
+    } = review(
+        game,
+        mc,
+        &resolution,
+        None,
+        repair,
+        required.first(),
+        &target,
+    )?;
+    let versions = &resolution.versions;
     let mut edges = Vec::new();
-    for parent in &versions {
+    for parent in versions {
         let mut seen = [false; MAX_FILES];
         for dep in &parent.dependencies {
             if !matches!(dep.dependency_type, Kind::Required) {
@@ -1016,7 +1077,7 @@ fn publish(staged: Vec<(NamedTempFile, PathBuf)>) -> Result<(), String> {
 fn install_with(
     request: &Request<'_>,
     game: &Path,
-    project: &str,
+    projects: &[impl AsRef<str>],
     mc: &str,
     digest: &str,
     repair: Option<&str>,
@@ -1027,12 +1088,20 @@ fn install_with(
     }
     let mc = minecraft(&target, mc);
     let required = constraints(game, repair, &target)?;
-    let versions = resolve(request, project, mc, &required, &target)?;
+    let resolution = resolve(request, projects, mc, &required, &target)?;
     let Review {
         pending,
         digest: current,
         ..
-    } = review(game, mc, &versions, None, repair, required.first(), &target)?;
+    } = review(
+        game,
+        mc,
+        &resolution,
+        None,
+        repair,
+        required.first(),
+        &target,
+    )?;
     if current != digest {
         return Err(CHANGED.into());
     }
@@ -1079,7 +1148,7 @@ fn install_with(
     let reviewed = review(
         game,
         mc,
-        &versions,
+        &resolution,
         Some(&ids),
         repair,
         required.first(),
@@ -1116,6 +1185,7 @@ mod tests {
     use zip::{ZipWriter, write::SimpleFileOptions};
 
     const MC: &str = "1.21.11";
+    const ROOT: &[&str] = &["Root"];
 
     fn body(data: &[u8]) -> Response<Body> {
         Response::new(Body::builder().data(data))
@@ -1143,7 +1213,8 @@ mod tests {
 
     fn record(project: &str, id: &str, data: &[u8], dependencies: Value) -> Value {
         json!({
-            "project_id": project, "id": id, "status": "listed", "version_type": "release",
+            "project_id": project, "project_type": "mod", "id": id,
+            "status": "listed", "version_type": "release",
             "version_number": "1.0.0",
             "date_published": "2026-06-25T12:00:00Z", "environment": "client_and_server",
             "game_versions": [MC], "loaders": ["fabric"], "dependencies": dependencies,
@@ -1156,10 +1227,14 @@ mod tests {
     }
 
     fn jar(id: &str, version: &str) -> Vec<u8> {
+        fabric_jar(json!({"id":id, "version":version}))
+    }
+
+    fn fabric_jar(metadata: Value) -> Vec<u8> {
         let mut jar = ZipWriter::new(Cursor::new(Vec::new()));
         jar.start_file("fabric.mod.json", SimpleFileOptions::default())
             .unwrap();
-        serde_json::to_writer(&mut jar, &json!({"id":id, "version":version})).unwrap();
+        serde_json::to_writer(&mut jar, &metadata).unwrap();
         jar.finish().unwrap().into_inner()
     }
 
@@ -1170,6 +1245,227 @@ mod tests {
             ]))],
             "/v2/version/Pin": record("Lib", "Pin", lib, json!([]))
         })
+    }
+
+    fn shared(main: &[u8], other: &[u8], lib: &[u8]) -> Value {
+        let mut routes = pair(main, lib);
+        routes["/v2/project/Other/version"] = json!([record(
+            "Other",
+            "Second",
+            other,
+            json!([
+                {"dependency_type":"required", "project_id":"Lib"}
+            ])
+        )]);
+        routes
+    }
+
+    #[test]
+    fn batch_shares_pins_and_downloads_each_release_once() {
+        let game = tempfile::tempdir().unwrap();
+        let main = jar("main", "1");
+        let other = jar("second", "1");
+        let lib = jar("library", "1");
+        let downloads = std::cell::RefCell::new(Vec::new());
+        let request = catalog(shared(&main, &other, &lib), |path| {
+            let name = path.rsplit('/').next().unwrap();
+            downloads.borrow_mut().push(name.to_owned());
+            body(match name {
+                "Main.jar" => &main,
+                "Second.jar" => &other,
+                "Pin.jar" => &lib,
+                _ => unreachable!(),
+            })
+        });
+        let projects = ["Other", "Root", "Other"].map(String::from);
+        let plan = plan_with(&request, game.path(), &projects, MC, None, Target::Fabric).unwrap();
+        assert_eq!(plan.files, ["Second.jar", "Main.jar", "Pin.jar"]);
+        assert_eq!(
+            plan.edges,
+            [
+                ("Second.jar".into(), "Pin.jar".into()),
+                ("Main.jar".into(), "Pin.jar".into()),
+            ]
+        );
+        assert!(downloads.borrow().is_empty());
+        install_with(
+            &request,
+            game.path(),
+            &projects,
+            MC,
+            &plan.digest,
+            None,
+            Target::Fabric,
+        )
+        .unwrap();
+        assert_eq!(*downloads.borrow(), plan.files);
+        let dir = game.path().join("mods");
+        assert_eq!(fs::read(dir.join("Main.jar")).unwrap(), main);
+        assert_eq!(fs::read(dir.join("Second.jar")).unwrap(), other);
+        assert_eq!(fs::read(dir.join("Pin.jar")).unwrap(), lib);
+    }
+
+    #[test]
+    fn batch_rejects_conflicting_pins_incompatibilities_and_root_downgrades() {
+        let game = tempfile::tempdir().unwrap();
+        for edge in [
+            json!({"dependency_type":"required", "project_id":"Lib", "version_id":"Different"}),
+            json!({"dependency_type":"incompatible", "project_id":"Root"}),
+        ] {
+            let mut routes = shared(b"main", b"other", b"lib");
+            routes["/v2/project/Other/version"][0]["dependencies"] = json!([edge]);
+            routes["/v2/version/Different"] = record("Lib", "Different", b"different", json!([]));
+            let request = catalog(routes, |_| unreachable!());
+            for roots in [["Root", "Other"], ["Other", "Root"]] {
+                assert_eq!(
+                    plan_with(&request, game.path(), &roots, MC, None, Target::Fabric).unwrap_err(),
+                    CONFLICT
+                );
+            }
+        }
+        let mut routes = pair(b"main", b"lib");
+        routes["/v2/project/Lib/version"] = json!([record("Lib", "New", b"new", json!([]))]);
+        let request = catalog(routes, |_| unreachable!());
+        assert_eq!(
+            plan_with(
+                &request,
+                game.path(),
+                &["Root", "Lib"],
+                MC,
+                None,
+                Target::Fabric
+            )
+            .unwrap_err(),
+            CONFLICT
+        );
+        assert!(!game.path().join("mods").exists());
+    }
+
+    #[test]
+    fn batch_digest_binds_explicit_roots_even_for_the_same_dependency_graph() {
+        let game = tempfile::tempdir().unwrap();
+        let mut routes = pair(b"main", b"lib");
+        routes["/v2/project/Lib/version"] = json!([routes["/v2/version/Pin"]]);
+        let request = catalog(routes, |_| unreachable!());
+        let roots = ["Root", "Lib"];
+        let single = plan_with(&request, game.path(), ROOT, MC, None, Target::Fabric).unwrap();
+        let batch = plan_with(&request, game.path(), &roots, MC, None, Target::Fabric).unwrap();
+        assert_eq!(single.files, batch.files);
+        assert_eq!(single.edges, batch.edges);
+        assert_eq!(
+            install_with(
+                &request,
+                game.path(),
+                &roots,
+                MC,
+                &single.digest,
+                None,
+                Target::Fabric
+            )
+            .unwrap_err(),
+            CHANGED
+        );
+        assert!(!game.path().join("mods").exists());
+    }
+
+    #[test]
+    fn batch_checks_all_project_ids_and_mod_jar_boundaries_before_downloading() {
+        let game = tempfile::tempdir().unwrap();
+        let plan = |request: &Request<'_>, projects: &[&str]| {
+            plan_with(request, game.path(), projects, MC, None, Target::Fabric)
+        };
+        let no_request = |_: &str| unreachable!();
+        assert_eq!(plan(&no_request, &[]).unwrap_err(), INVALID);
+        assert_eq!(plan(&no_request, &["Root", "../bad"]).unwrap_err(), INVALID);
+        assert_eq!(
+            plan(&no_request, &["Root"; MAX_FILES + 1]).unwrap_err(),
+            LIMIT
+        );
+        for kind in ["modpack", "plugin", "archive"] {
+            let mut routes = shared(b"main", b"other", b"lib");
+            let release = &mut routes["/v2/project/Other/version"][0];
+            match kind {
+                "modpack" => release["project_type"] = json!(kind),
+                "plugin" => {
+                    release["project_type"] = Value::Null;
+                    routes["/v2/project/Other"] = json!({"id":"Other", "project_type":kind});
+                }
+                _ => {
+                    release["files"][0]["filename"] = json!("Second.zip");
+                    release["files"][0]["url"] =
+                        json!("https://cdn.modrinth.com/data/Other/versions/Second/Second.zip");
+                }
+            }
+            let request = catalog(routes, |_| unreachable!());
+            assert!(plan(&request, &["Root", "Other"]).is_err());
+        }
+        assert!(!game.path().join("mods").exists());
+    }
+
+    #[test]
+    fn batch_offline_or_invalid_later_jar_keeps_existing_files_and_publishes_nothing() {
+        let main = jar("main", "1");
+        let lib = jar("library", "1");
+        for other in [
+            None,
+            Some(b"not a jar".to_vec()),
+            Some(fabric_jar(
+                json!({"id":"second", "version":"1", "environment":"server"}),
+            )),
+            Some(fabric_jar(
+                json!({"id":"second", "version":"1", "provides":["main"]}),
+            )),
+        ] {
+            let game = tempfile::tempdir().unwrap();
+            let dir = game.path().join("mods");
+            fs::create_dir(&dir).unwrap();
+            fs::write(dir.join("existing.jar"), &lib).unwrap();
+            let routes = shared(&main, other.as_deref().unwrap_or(b"offline"), &lib);
+            let request = catalog(routes, |path| {
+                assert!(!dir.join("Main.jar").exists());
+                if path.ends_with("/Main.jar") {
+                    body(&main)
+                } else {
+                    assert!(path.ends_with("/Second.jar"));
+                    body(other.as_ref().unwrap())
+                }
+            });
+            let roots = ["Root", "Other"];
+            let plan = plan_with(&request, game.path(), &roots, MC, None, Target::Fabric).unwrap();
+            assert_eq!(plan.files, ["Main.jar", "Second.jar"]);
+            let apply = |request: &Request<'_>| {
+                install_with(
+                    request,
+                    game.path(),
+                    &roots,
+                    MC,
+                    &plan.digest,
+                    None,
+                    Target::Fabric,
+                )
+            };
+            if other.is_none() {
+                let offline = || ureq::Error::Io(io::Error::other("offline"));
+                assert_eq!(
+                    apply(&|_| Err(offline())).unwrap_err(),
+                    "Could not reach Modrinth"
+                );
+                let interrupted = |url: &str| {
+                    if url.ends_with("/Second.jar") {
+                        return Err(offline());
+                    }
+                    request(url)
+                };
+                assert_eq!(
+                    apply(&interrupted).unwrap_err(),
+                    "Second.jar: Could not reach Modrinth"
+                );
+            } else {
+                assert!(apply(&request).is_err());
+            }
+            assert_eq!(fs::read(dir.join("existing.jar")).unwrap(), lib);
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        }
     }
 
     const MISSING: &str = "Mod 'Alpine' (alpine) 1.0 requires version 2.0.0 or later of 'Snow' (snow), which is missing!";
@@ -1196,7 +1492,7 @@ mod tests {
                 &lib
             })
         });
-        let plan = plan_with(&request, game, "Root", MC, Some(&key), Target::Fabric).unwrap();
+        let plan = plan_with(&request, game, ROOT, MC, Some(&key), Target::Fabric).unwrap();
         assert_eq!(plan.files, ["Main.jar", "Pin.jar"]);
         assert_eq!(plan.releases[0].1, "2.1.0+mc1.21.11");
         fs::write(&log, format!("{MISSING}\nnew session")).unwrap();
@@ -1204,7 +1500,7 @@ mod tests {
             install_with(
                 &request,
                 game,
-                "Root",
+                ROOT,
                 MC,
                 &plan.digest,
                 Some(&key),
@@ -1218,7 +1514,7 @@ mod tests {
         install_with(
             &request,
             game,
-            "Root",
+            ROOT,
             MC,
             &plan.digest,
             Some(&key),
@@ -1228,7 +1524,7 @@ mod tests {
         assert_eq!(fs::read(game.join("mods/Main.jar")).unwrap(), root);
         assert_eq!(fs::read(game.join("mods/Pin.jar")).unwrap(), lib);
         fs::remove_file(game.join("mods/Pin.jar")).unwrap();
-        assert!(plan_with(&request, game, "Root", MC, Some(&key), Target::Fabric).is_err());
+        assert!(plan_with(&request, game, ROOT, MC, Some(&key), Target::Fabric).is_err());
     }
 
     #[test]
@@ -1250,13 +1546,13 @@ mod tests {
         let request = catalog(routes, |p| {
             body(if p.ends_with("Main.jar") { &root } else { &lib })
         });
-        let plan = plan_with(&request, game, "Root", MC, Some(&key), Target::Fabric).unwrap();
+        let plan = plan_with(&request, game, ROOT, MC, Some(&key), Target::Fabric).unwrap();
         assert_eq!(plan.replacing.as_deref(), Some("original.jar"));
         let apply = || {
             install_with(
                 &request,
                 game,
-                "Root",
+                ROOT,
                 MC,
                 &plan.digest,
                 Some(&key),
@@ -1302,17 +1598,17 @@ mod tests {
                     &child
                 })
             });
-            let plan = plan_with(&request, game, "Root", MC, Some(&key), Target::Fabric).unwrap();
+            let plan = plan_with(&request, game, ROOT, MC, Some(&key), Target::Fabric).unwrap();
             assert_ne!(
                 plan.digest,
-                plan_with(&request, game, "Root", MC, None, Target::Fabric)
+                plan_with(&request, game, ROOT, MC, None, Target::Fabric)
                     .unwrap()
                     .digest
             );
             let error = install_with(
                 &request,
                 game,
-                "Root",
+                ROOT,
                 MC,
                 &plan.digest,
                 Some(&key),
@@ -1404,33 +1700,33 @@ mod tests {
         routes["/v2/version/Pin"]["loaders"] = json!(["fabric"]);
         let fabric_pin = catalog(routes.clone(), |_| unreachable!());
         let target = || neo_target(NEO_VERSION);
-        let error = plan_with(&fabric_pin, game, "Root", NEO_MC, None, target()).unwrap_err();
+        let error = plan_with(&fabric_pin, game, ROOT, NEO_MC, None, target()).unwrap_err();
         assert!(error.contains("NeoForge release for Pin"));
         routes["/v2/version/Pin"]["loaders"] = json!(["fabric", "neoforge"]);
         let request = catalog(routes, |_| unreachable!());
-        let fabric = plan_with(&request, game, "Root", NEO_MC, None, Target::Fabric).unwrap();
-        let neo = plan_with(&request, game, "Root", NEO_MC, None, target()).unwrap();
+        let fabric = plan_with(&request, game, ROOT, NEO_MC, None, Target::Fabric).unwrap();
+        let neo = plan_with(&request, game, ROOT, NEO_MC, None, target()).unwrap();
         assert_ne!(fabric.digest, neo.digest);
         for (digest, loader) in [
             (&fabric.digest, target()),
             (&neo.digest, neo_target("26.4.1.8-beta")),
         ] {
             assert_eq!(
-                install_with(&request, game, "Root", NEO_MC, digest, None, loader).unwrap_err(),
+                install_with(&request, game, ROOT, NEO_MC, digest, None, loader).unwrap_err(),
                 CHANGED
             );
         }
         fs::write(game.join("launcher.log"), MISSING).unwrap();
         let key = repair_key(MISSING, "snow");
         assert_eq!(
-            plan_with(&request, game, "Root", NEO_MC, Some(&key), target()).unwrap_err(),
+            plan_with(&request, game, ROOT, NEO_MC, Some(&key), target()).unwrap_err(),
             CHANGED
         );
         assert_eq!(
             install_with(
                 &request,
                 game,
-                "Root",
+                ROOT,
                 NEO_MC,
                 &neo.digest,
                 Some(&key),
@@ -1474,9 +1770,9 @@ mod tests {
         let lib = neo_jar(&["library"]);
         let request = catalog(neo_pair(&main, &lib), |_| body(&main));
         let target = neo_target("26.4.1.8-beta");
-        let plan = plan_with(&request, game, "Root", NEO_MC, None, target.clone()).unwrap();
+        let plan = plan_with(&request, game, ROOT, NEO_MC, None, target.clone()).unwrap();
         let error =
-            install_with(&request, game, "Root", NEO_MC, &plan.digest, None, target).unwrap_err();
+            install_with(&request, game, ROOT, NEO_MC, &plan.digest, None, target).unwrap_err();
         assert!(error.contains("requires neoforge [26.4.1.7-beta] (found 26.4.1.8-beta)"));
         assert!(fs::read_dir(game.join("mods")).unwrap().next().is_none());
     }
@@ -1509,8 +1805,8 @@ mod tests {
                 })
             });
             let target = neo_target(NEO_VERSION);
-            let plan = plan_with(&request, game, "Root", NEO_MC, None, target.clone()).unwrap();
-            let result = install_with(&request, game, "Root", NEO_MC, &plan.digest, None, target);
+            let plan = plan_with(&request, game, ROOT, NEO_MC, None, target.clone()).unwrap();
+            let result = install_with(&request, game, ROOT, NEO_MC, &plan.digest, None, target);
             if success {
                 result.unwrap();
                 assert_eq!(fs::read(dir.join("Main.jar")).unwrap(), main);
@@ -1556,7 +1852,7 @@ mod tests {
             |_| unreachable!(),
         );
         let game = tempfile::tempdir().unwrap();
-        let plan = plan_with(&request, game.path(), "Root", MC, None, Target::Fabric).unwrap();
+        let plan = plan_with(&request, game.path(), ROOT, MC, None, Target::Fabric).unwrap();
         assert_eq!(
             plan.files,
             ["Main.jar", "Other.jar", "Shared.jar", "Pin.jar"]
@@ -1591,7 +1887,7 @@ mod tests {
         routes["/v2/version/Pin"]["dependencies"] =
             json!([{"dependency_type":"required", "project_id":"Root"}]);
         let request = catalog(routes, |_| unreachable!());
-        let plan = plan_with(&request, game.path(), "Root", MC, None, Target::Fabric).unwrap();
+        let plan = plan_with(&request, game.path(), ROOT, MC, None, Target::Fabric).unwrap();
         assert_eq!(plan.files, ["Main.jar"]);
         assert_eq!(
             plan.edges,
@@ -1618,7 +1914,7 @@ mod tests {
                 .push(edge);
             routes["/v2/version/Other"] = record("Lib", "Other", b"other", json!([]));
             let request = catalog(routes, |_| unreachable!());
-            assert!(resolve(&request, "Root", MC, &[], &Target::Fabric).is_err());
+            assert!(resolve(&request, ROOT, MC, &[], &Target::Fabric).is_err());
         }
         for (key, value) in [
             ("loaders", json!(["forge"])),
@@ -1633,7 +1929,7 @@ mod tests {
             assert!(
                 resolve(
                     &catalog(routes, |_| unreachable!()),
-                    "Root",
+                    ROOT,
                     MC,
                     &[],
                     &Target::Fabric
@@ -1697,14 +1993,14 @@ mod tests {
             assert!(path.ends_with("/Main.jar"));
             body(&main)
         });
-        let initial = plan_with(&request, game, "Root", MC, None, Target::Fabric).unwrap();
+        let initial = plan_with(&request, game, ROOT, MC, None, Target::Fabric).unwrap();
         assert_eq!(initial.files, ["Main.jar", "Pin.jar"]);
         let changed = catalog(pair(&jar("main", "2"), &lib), |_| unreachable!());
         assert_eq!(
             install_with(
                 &changed,
                 game,
-                "Root",
+                ROOT,
                 MC,
                 &initial.digest,
                 None,
@@ -1720,7 +2016,7 @@ mod tests {
             install_with(
                 &request,
                 game,
-                "Root",
+                ROOT,
                 MC,
                 &initial.digest,
                 None,
@@ -1729,13 +2025,13 @@ mod tests {
             .unwrap_err(),
             CHANGED
         );
-        let reviewed = plan_with(&request, game, "Root", MC, None, Target::Fabric).unwrap();
+        let reviewed = plan_with(&request, game, ROOT, MC, None, Target::Fabric).unwrap();
         assert_eq!(reviewed.files, ["Main.jar"]);
         fs::write(dir.join("broken.jar.disabled"), b"broken").unwrap();
         install_with(
             &request,
             game,
-            "Root",
+            ROOT,
             MC,
             &reviewed.digest,
             None,
@@ -1774,11 +2070,11 @@ mod tests {
                     _ => body(&lib),
                 }
             });
-            let plan = plan_with(&request, root.path(), "Root", MC, None, Target::Fabric).unwrap();
+            let plan = plan_with(&request, root.path(), ROOT, MC, None, Target::Fabric).unwrap();
             let result = install_with(
                 &request,
                 root.path(),
-                "Root",
+                ROOT,
                 MC,
                 &plan.digest,
                 None,
@@ -1818,12 +2114,12 @@ mod tests {
                     &lib
                 })
             });
-            let plan = plan_with(&request, root.path(), "Root", MC, None, Target::Fabric).unwrap();
+            let plan = plan_with(&request, root.path(), ROOT, MC, None, Target::Fabric).unwrap();
             assert!(
                 install_with(
                     &request,
                     root.path(),
-                    "Root",
+                    ROOT,
                     MC,
                     &plan.digest,
                     None,
@@ -1865,10 +2161,10 @@ mod tests {
         let request = catalog(pair(b"root", b"lib"), |_| unreachable!());
         let dir = game.path().join("mods");
         symlink(outside.path(), &dir).unwrap();
-        assert!(plan_with(&request, game.path(), "Root", MC, None, Target::Fabric).is_err());
+        assert!(plan_with(&request, game.path(), ROOT, MC, None, Target::Fabric).is_err());
         fs::remove_file(&dir).unwrap();
         fs::create_dir(&dir).unwrap();
         symlink(outside.path().join("missing"), dir.join("other.jar")).unwrap();
-        assert!(plan_with(&request, game.path(), "Root", MC, None, Target::Fabric).is_err());
+        assert!(plan_with(&request, game.path(), ROOT, MC, None, Target::Fabric).is_err());
     }
 }

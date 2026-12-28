@@ -1,3 +1,4 @@
+use crate::mods::NeoForge;
 use serde::Deserialize;
 use std::{
     cmp::Ordering,
@@ -12,7 +13,7 @@ const MANIFEST: &str = "META-INF/MANIFEST.MF";
 const JAR_VERSION: &str = "${file.jarVersion}";
 const LIMIT: u64 = 1024 * 1024;
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Deserialize)]
 pub(crate) struct Entry {
     #[serde(rename = "modId")]
     pub id: String,
@@ -30,7 +31,7 @@ struct Descriptor {
     dependencies: HashMap<String, Vec<Dependency>>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Deserialize)]
 struct Dependency {
     #[serde(rename = "modId")]
     id: String,
@@ -183,15 +184,17 @@ fn valid_version(version: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'+'))
 }
 
-fn platform(id: &str) -> Option<&'static str> {
-    match id {
-        "minecraft" => Some("26.3"),
-        "neoforge" => Some(crate::neo::VERSION),
-        _ => None,
+impl NeoForge {
+    fn platform(&self, id: &str) -> Option<&str> {
+        match id {
+            "minecraft" => Some(&self.minecraft),
+            "neoforge" => Some(&self.version),
+            _ => None,
+        }
     }
 }
 
-pub(crate) fn inspect(file: &File) -> io::Result<Vec<Entry>> {
+pub(crate) fn inspect(file: &File, target: &NeoForge) -> io::Result<Vec<Entry>> {
     let (count, end) = directory(file)?;
     let mut jar = ZipArchive::new(BufReader::new(file))?;
     if jar.len() != count {
@@ -223,7 +226,7 @@ pub(crate) fn inspect(file: &File) -> io::Result<Vec<Entry>> {
     let mut implementation: Option<String> = None;
     for entry in &mut mods {
         let id = entry.id.as_str();
-        if !valid_id(id) || platform(id).is_some() {
+        if !valid_id(id) || target.platform(id).is_some() {
             return Err(io::Error::other("Invalid or reserved NeoForge mod ID"));
         }
         if !ids.insert(id) {
@@ -255,7 +258,7 @@ pub(crate) fn inspect(file: &File) -> io::Result<Vec<Entry>> {
             if !valid_id(&dep.id) {
                 return Err(io::Error::other(format!("Invalid dependency ID for {id}")));
             }
-            dep.check(id, platform(&dep.id))?;
+            dep.check(id, target.platform(&dep.id))?;
         }
     }
     if !dependencies.is_empty() {
@@ -264,7 +267,7 @@ pub(crate) fn inspect(file: &File) -> io::Result<Vec<Entry>> {
     Ok(mods)
 }
 
-pub(crate) fn validate(entries: &[Entry]) -> io::Result<()> {
+pub(crate) fn validate(entries: &[Entry], target: &NeoForge) -> io::Result<()> {
     let mut versions = HashMap::with_capacity(entries.len());
     for entry in entries {
         if versions
@@ -279,7 +282,7 @@ pub(crate) fn validate(entries: &[Entry]) -> io::Result<()> {
     }
     for entry in entries {
         for dep in &entry.dependencies {
-            if platform(&dep.id).is_some() {
+            if target.platform(&dep.id).is_some() {
                 continue;
             }
             if let Some(&version) = versions.get(dep.id.as_str()) {
@@ -466,8 +469,15 @@ mod tests {
         writer.finish().unwrap()
     }
 
+    fn target() -> NeoForge {
+        NeoForge {
+            minecraft: "26.4.1".into(),
+            version: "26.4.1.7-beta".into(),
+        }
+    }
+
     fn parse(text: &str) -> io::Result<Vec<Entry>> {
-        inspect(&jar(&[(DESCRIPTOR, text)]))
+        inspect(&jar(&[(DESCRIPTOR, text)]), &target())
     }
 
     #[test]
@@ -486,17 +496,18 @@ mod tests {
             versionRange = "[1.10]"
         "#;
         let manifest = "Manifest-Version: 1.0\r\nimplementation-version: 1.\r\n 10\r\n\r\nName: other\r\nImplementation-Version: 9\r\n";
-        let entries = inspect(&jar(&[(DESCRIPTOR, text), (MANIFEST, manifest)])).unwrap();
+        let entries =
+            inspect(&jar(&[(DESCRIPTOR, text), (MANIFEST, manifest)]), &target()).unwrap();
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].id, "leaf");
         assert_eq!(entries[0].name, "Maple Leaf");
         assert_eq!(entries[0].version, "1.10");
         assert_eq!(entries[1].name, "tree_2");
         assert_eq!(entries[1].version, "1.10+mc26.3");
-        validate(&entries).unwrap();
+        validate(&entries, &target()).unwrap();
         assert!(parse(text).is_err());
         let named = "Manifest-Version: 1.0\n\nName: leaf\nImplementation-Version: 1.10\n";
-        assert!(inspect(&jar(&[(DESCRIPTOR, text), (MANIFEST, named)])).is_err());
+        assert!(inspect(&jar(&[(DESCRIPTOR, text), (MANIFEST, named)]), &target()).is_err());
     }
 
     #[test]
@@ -505,19 +516,20 @@ mod tests {
             "../evil", "a/../b", "a//b", "/abs", "C:/abs", "a\\b", "./bad",
         ] {
             assert!(
-                inspect(&jar(&[(DESCRIPTOR, LEAF), (path, "")])).is_err(),
+                inspect(&jar(&[(DESCRIPTOR, LEAF), (path, "")]), &target()).is_err(),
                 "{path}"
             );
         }
         let mut file = jar(&[("ok/file", ""), (DESCRIPTOR, LEAF)]);
         file.seek(SeekFrom::Start(30)).unwrap();
         file.write_all(b"../file").unwrap();
-        assert!(inspect(&file).is_err());
+        assert!(inspect(&file, &target()).is_err());
         let padding = " ".repeat(LIMIT as usize);
         assert!(parse(&format!("{LEAF}{padding}")).is_err());
         let text = LEAF.replace("1.10", JAR_VERSION);
         let manifest = format!("Implementation-Version: 1.0\n\n{padding}");
-        assert!(inspect(&jar(&[(DESCRIPTOR, &text), (MANIFEST, &manifest)])).is_err());
+        let file = jar(&[(DESCRIPTOR, &text), (MANIFEST, &manifest)]);
+        assert!(inspect(&file, &target()).is_err());
     }
 
     #[test]
@@ -528,6 +540,7 @@ mod tests {
             "[[mods]]\nmodId='leaf'",
             &LEAF.replace("leaf", "bad-id"),
             &LEAF.replace("leaf", "minecraft"),
+            &LEAF.replace("leaf", "neoforge"),
             &LEAF.replace("1.10", "${unresolved}"),
             &LEAF.replace("1.10", ""),
             &format!("{LEAF}{LEAF}"),
@@ -537,7 +550,8 @@ mod tests {
         }
         let mut entries = parse(LEAF).unwrap();
         entries.extend(parse(&LEAF.replace("1.10", "2")).unwrap());
-        assert!(validate(&entries).unwrap_err().to_string().contains("leaf"));
+        let error = validate(&entries, &target()).unwrap_err();
+        assert!(error.to_string().contains("leaf"));
     }
 
     #[test]
@@ -551,19 +565,19 @@ mod tests {
                 versionRange = "{minecraft}"
                 [[dependencies.leaf]]
                 modId = "neoforge"
-                versionRange = "[26.3.0.99,{}{end}"
+                versionRange = "[26.4.1.1-beta,26.4.1.7-beta{end}"
                 [[dependencies.leaf]]
                 modId = "minecraft"
                 side = "SERVER"
                 versionRange = "[1.20]"
-            "#,
-                crate::neo::VERSION
+            "#
             ))
         };
-        validate(&inspect_ranges("[26.3,26.4)", ']').unwrap()).unwrap();
-        assert!(inspect_ranges("(26.3,26.4)", ']').is_err());
-        assert!(inspect_ranges("[26.3,26.4)", ')').is_err());
-        assert!(inspect_ranges("[26.4,26.3)", ']').is_err());
+        let entries = inspect_ranges("[26.4.1,26.5)", ']').unwrap();
+        validate(&entries, &target()).unwrap();
+        assert!(inspect_ranges("(26.4.1,26.5)", ']').is_err());
+        assert!(inspect_ranges("[26.4.1,26.5)", ')').is_err());
+        assert!(inspect_ranges("[26.5,26.4.1)", ']').is_err());
     }
 
     #[test]
@@ -595,9 +609,10 @@ mod tests {
             ("discouraged", "[1,)", "BOTH", true, true),
         ] {
             let mut entries = consumer(kind, range, side);
-            assert_eq!(validate(&entries).is_ok(), missing, "{kind} {range} {side}");
+            let valid = |entries: &[Entry]| validate(entries, &target()).is_ok();
+            assert_eq!(valid(&entries), missing, "{kind} {range} {side}");
             entries.extend(parse(LEAF).unwrap());
-            assert_eq!(validate(&entries).is_ok(), present, "{kind} {range} {side}");
+            assert_eq!(valid(&entries), present, "{kind} {range} {side}");
         }
     }
 

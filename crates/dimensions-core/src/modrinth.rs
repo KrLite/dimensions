@@ -40,10 +40,17 @@ pub struct Plan {
     pub digest: String,
 }
 
-fn loader(target: Target) -> &'static str {
+fn loader(target: &Target) -> &'static str {
     match target {
         Target::Fabric => "fabric",
-        Target::NeoForge => "neoforge",
+        Target::NeoForge(_) => "neoforge",
+    }
+}
+
+fn minecraft<'a>(target: &'a Target, mc: &'a str) -> &'a str {
+    match target {
+        Target::Fabric => mc,
+        Target::NeoForge(neo) => &neo.minecraft,
     }
 }
 
@@ -81,12 +88,12 @@ pub fn repair_key(log: &str, id: &str) -> String {
 fn constraints(
     game: &Path,
     repair: Option<&str>,
-    target: Target,
+    target: &Target,
 ) -> Result<Vec<Requirement>, String> {
     let Some(key) = repair else {
         return Ok(Vec::new());
     };
-    if target != Target::Fabric {
+    if target != &Target::Fabric {
         return Err(CHANGED.into());
     }
     let (id, _) = key.split_once(':').ok_or(CHANGED)?;
@@ -214,9 +221,11 @@ fn search_with(
         client_side: Option<String>,
     }
 
+    let mc = minecraft(&target, mc);
+    let loader = loader(&target);
     let facets = json!([
         ["project_type:mod"],
-        [format!("categories:{}", loader(target))],
+        [format!("categories:{loader}")],
         [format!("versions:{mc}")],
         ["client_side:required", "client_side:optional"]
     ]);
@@ -233,7 +242,7 @@ fn search_with(
     for hit in results.hits {
         if hit.project_type == "mod"
             && valid_id(&hit.project_id)
-            && hit.categories.iter().any(|c| c == loader(target))
+            && hit.categories.iter().any(|c| c == loader)
             && hit.versions.iter().any(|v| v == mc)
             && hit.environment.as_ref().map_or_else(
                 || client_side(hit.client_side.as_deref()),
@@ -380,7 +389,7 @@ fn load(
     project: Option<&str>,
     pin: Option<&str>,
     required: &[Requirement],
-    target: Target,
+    target: &Target,
 ) -> Result<Release, String> {
     #[derive(Deserialize)]
     struct Side {
@@ -472,7 +481,7 @@ fn load(
         "No compatible {} release for {} on Minecraft {mc}",
         match target {
             Target::Fabric => "Fabric",
-            Target::NeoForge => "NeoForge",
+            Target::NeoForge(_) => "NeoForge",
         },
         pin.or(project).unwrap()
     ))
@@ -483,7 +492,7 @@ fn resolve(
     project: &str,
     mc: &str,
     required: &[Requirement],
-    target: Target,
+    target: &Target,
 ) -> Result<Vec<Rc<Release>>, String> {
     if !valid_id(project) {
         return Err(INVALID.into());
@@ -727,7 +736,7 @@ fn installed(
     versions: &[Rc<Release>],
     incoming: Option<&HashSet<&str>>,
     required: Option<&Requirement>,
-    target: Target,
+    target: &Target,
 ) -> io::Result<Installed> {
     let mut installed = Installed::default();
     let dir = match directory(game, false) {
@@ -764,10 +773,10 @@ fn installed(
         if candidate || incoming.is_some() || required.is_some() {
             let file = File::open(&path)?;
             let mut replace = false;
-            if target == Target::NeoForge
+            if let Target::NeoForge(neo) = target
                 && let Some(ids) = incoming
             {
-                match neo_mod::inspect(&file) {
+                match neo_mod::inspect(&file, neo) {
                     Ok(entries) => {
                         if entries.iter().any(|entry| ids.contains(entry.id.as_str())) {
                             return Err(io::Error::other(format!("Mod already installed: {name}")));
@@ -841,7 +850,7 @@ fn review<'a>(
     incoming: Option<&HashSet<&str>>,
     repair: Option<&str>,
     required: Option<&Requirement>,
-    target: Target,
+    target: &Target,
 ) -> Result<Review<'a>, String> {
     let installed =
         installed(game, versions, incoming, required, target).map_err(|e| e.to_string())?;
@@ -854,6 +863,9 @@ fn review<'a>(
     field(game.as_os_str().as_encoded_bytes());
     field(mc.as_bytes());
     field(loader(target).as_bytes());
+    if let Target::NeoForge(neo) = target {
+        field(neo.version.as_bytes());
+    }
     field(repair.unwrap_or_default().as_bytes());
     if let Some(old) = &installed.outgoing {
         field(old.path.as_os_str().as_encoded_bytes());
@@ -907,13 +919,14 @@ fn plan_with(
     repair: Option<&str>,
     target: Target,
 ) -> Result<Plan, String> {
-    let required = constraints(game, repair, target)?;
-    let versions = resolve(request, project, mc, &required, target)?;
+    let mc = minecraft(&target, mc);
+    let required = constraints(game, repair, &target)?;
+    let versions = resolve(request, project, mc, &required, &target)?;
     let Review {
         pending,
         digest,
         outgoing,
-    } = review(game, mc, &versions, None, repair, required.first(), target)?;
+    } = review(game, mc, &versions, None, repair, required.first(), &target)?;
     let mut edges = Vec::new();
     for parent in &versions {
         let mut seen = [false; MAX_FILES];
@@ -1014,13 +1027,14 @@ fn install_with(
     if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(CHANGED.into());
     }
-    let required = constraints(game, repair, target)?;
-    let versions = resolve(request, project, mc, &required, target)?;
+    let mc = minecraft(&target, mc);
+    let required = constraints(game, repair, &target)?;
+    let versions = resolve(request, project, mc, &required, &target)?;
     let Review {
         pending,
         digest: current,
         ..
-    } = review(game, mc, &versions, None, repair, required.first(), target)?;
+    } = review(game, mc, &versions, None, repair, required.first(), &target)?;
     if current != digest {
         return Err(CHANGED.into());
     }
@@ -1031,8 +1045,10 @@ fn install_with(
         let dir = directory(game, staged.is_empty()).map_err(|e| e.to_string())?;
         let temp = stage(request, &dir, file).map_err(|e| format!("{}: {e}", file.filename))?;
         let error = |e: io::Error| format!("{}: {e}", file.filename);
-        match target {
-            Target::NeoForge => neo.extend(neo_mod::inspect(temp.as_file()).map_err(error)?),
+        match &target {
+            Target::NeoForge(platform) => {
+                neo.extend(neo_mod::inspect(temp.as_file(), platform).map_err(error)?)
+            }
             Target::Fabric => {
                 let fabric = inspect(temp.as_file()).map_err(error)?;
                 if !matches!(fabric.environment.as_deref(), None | Some("*" | "client")) {
@@ -1069,13 +1085,14 @@ fn install_with(
         Some(&ids),
         repair,
         required.first(),
-        target,
+        &target,
     )?;
-    if constraints(game, repair, target)? != required || reviewed.digest != digest {
+    if constraints(game, repair, &target)? != required || reviewed.digest != digest {
         return Err(CHANGED.into());
     }
-    if target == Target::NeoForge {
-        crate::mods::validate_neo(&game.join("mods"), &neo, None).map_err(|e| e.to_string())?;
+    if let Target::NeoForge(platform) = &target {
+        crate::mods::validate_neo(&game.join("mods"), neo, None, platform)
+            .map_err(|e| e.to_string())?;
     }
     if let Some(old) = reviewed.outgoing {
         crate::swap::replace(game, &old.path, &old.sha512, staged)
@@ -1341,6 +1358,27 @@ mod tests {
         );
     }
 
+    const NEO_MC: &str = "26.4.1";
+    const NEO_VERSION: &str = "26.4.1.7-beta";
+
+    fn neo_target(version: &str) -> Target {
+        Target::NeoForge(crate::mods::NeoForge {
+            minecraft: NEO_MC.into(),
+            version: version.into(),
+        })
+    }
+
+    fn neo_pair(main: &[u8], lib: &[u8]) -> Value {
+        let mut routes = pair(main, lib);
+        let set_platform = |release: &mut Value| {
+            release["game_versions"] = json!([NEO_MC]);
+            release["loaders"] = json!(["neoforge"]);
+        };
+        set_platform(&mut routes["/v2/project/Root/version"][0]);
+        set_platform(&mut routes["/v2/version/Pin"]);
+        routes
+    }
+
     #[test]
     fn neoforge_search_filters_the_request_and_results() {
         let projects = search_with(&|url| {
@@ -1348,12 +1386,13 @@ mod tests {
             let params: HashMap<_, _> = url.query_pairs().collect();
             let facets: Value = serde_json::from_str(&params["facets"]).unwrap();
             assert_eq!(facets[1], json!(["categories:neoforge"]));
+            assert_eq!(facets[2], json!([format!("versions:{NEO_MC}")]));
             let hit = |id: &str| json!({
                 "project_id": id, "project_type": "mod", "title":"Sample", "description":"A mod",
-                "categories": [id], "versions": [MC], "client_side": "required"
+                "categories": [id], "versions": [NEO_MC], "client_side": "required"
             });
             Ok(body(json!({"hits":[hit("fabric"), hit("forge"), hit("neoforge")]}).to_string().as_bytes()))
-        }, "sample", MC, Target::NeoForge).unwrap();
+        }, "sample", NEO_MC, neo_target(NEO_VERSION)).unwrap();
         assert_eq!(projects.len(), 1);
         assert_eq!(projects[0].id, "neoforge");
     }
@@ -1362,33 +1401,31 @@ mod tests {
     fn loader_scopes_pins_reviews_and_log_repairs() {
         let tmp = tempfile::tempdir().unwrap();
         let game = tmp.path();
-        let mut routes = pair(b"root", b"lib");
+        let mut routes = neo_pair(b"root", b"lib");
         routes["/v2/project/Root/version"][0]["loaders"] = json!(["fabric", "neoforge"]);
+        routes["/v2/version/Pin"]["loaders"] = json!(["fabric"]);
         let fabric_pin = catalog(routes.clone(), |_| unreachable!());
-        let error = plan_with(&fabric_pin, game, "Root", MC, None, Target::NeoForge).unwrap_err();
+        let target = || neo_target(NEO_VERSION);
+        let error = plan_with(&fabric_pin, game, "Root", NEO_MC, None, target()).unwrap_err();
         assert!(error.contains("NeoForge release for Pin"));
         routes["/v2/version/Pin"]["loaders"] = json!(["fabric", "neoforge"]);
         let request = catalog(routes, |_| unreachable!());
-        let fabric = plan_with(&request, game, "Root", MC, None, Target::Fabric).unwrap();
-        let neo = plan_with(&request, game, "Root", MC, None, Target::NeoForge).unwrap();
+        let fabric = plan_with(&request, game, "Root", NEO_MC, None, Target::Fabric).unwrap();
+        let neo = plan_with(&request, game, "Root", NEO_MC, None, target()).unwrap();
         assert_ne!(fabric.digest, neo.digest);
-        assert_eq!(
-            install_with(
-                &request,
-                game,
-                "Root",
-                MC,
-                &fabric.digest,
-                None,
-                Target::NeoForge
-            )
-            .unwrap_err(),
-            CHANGED
-        );
+        for (digest, loader) in [
+            (&fabric.digest, target()),
+            (&neo.digest, neo_target("26.4.1.8-beta")),
+        ] {
+            assert_eq!(
+                install_with(&request, game, "Root", NEO_MC, digest, None, loader).unwrap_err(),
+                CHANGED
+            );
+        }
         fs::write(game.join("launcher.log"), MISSING).unwrap();
         let key = repair_key(MISSING, "snow");
         assert_eq!(
-            plan_with(&request, game, "Root", MC, Some(&key), Target::NeoForge).unwrap_err(),
+            plan_with(&request, game, "Root", NEO_MC, Some(&key), target()).unwrap_err(),
             CHANGED
         );
         assert_eq!(
@@ -1396,10 +1433,10 @@ mod tests {
                 &request,
                 game,
                 "Root",
-                MC,
+                NEO_MC,
                 &neo.digest,
                 Some(&key),
-                Target::NeoForge
+                target()
             )
             .unwrap_err(),
             CHANGED
@@ -1421,8 +1458,29 @@ mod tests {
                 "[[mods]]\nmodId=\"{id}\"\nversion=\"1.0.0\"\ndisplayName=\"{id}\""
             )
             .unwrap();
+            writeln!(
+                jar,
+                "[[dependencies.{id}]]\nmodId='minecraft'\nversionRange='[{NEO_MC}]'\n\
+                 [[dependencies.{id}]]\nmodId='neoforge'\nversionRange='[{NEO_VERSION}]'"
+            )
+            .unwrap();
         }
         jar.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn neoforge_rejects_an_incompatible_jar_even_when_the_catalog_matches() {
+        let tmp = tempfile::tempdir().unwrap();
+        let game = tmp.path();
+        let main = neo_jar(&["main"]);
+        let lib = neo_jar(&["library"]);
+        let request = catalog(neo_pair(&main, &lib), |_| body(&main));
+        let target = neo_target("26.4.1.8-beta");
+        let plan = plan_with(&request, game, "Root", NEO_MC, None, target.clone()).unwrap();
+        let error =
+            install_with(&request, game, "Root", NEO_MC, &plan.digest, None, target).unwrap_err();
+        assert!(error.contains("requires neoforge [26.4.1.7-beta] (found 26.4.1.8-beta)"));
+        assert!(fs::read_dir(game.join("mods")).unwrap().next().is_none());
     }
 
     #[test]
@@ -1445,26 +1503,16 @@ mod tests {
             if let Some(old) = &existing {
                 fs::write(dir.join("local.jar.disabled"), old).unwrap();
             }
-            let mut routes = pair(&main, &lib);
-            routes["/v2/project/Root/version"][0]["loaders"] = json!(["neoforge"]);
-            routes["/v2/version/Pin"]["loaders"] = json!(["neoforge"]);
-            let request = catalog(routes, |path| {
+            let request = catalog(neo_pair(&main, &lib), |path| {
                 body(if path.ends_with("Main.jar") {
                     &main
                 } else {
                     &lib
                 })
             });
-            let plan = plan_with(&request, game, "Root", MC, None, Target::NeoForge).unwrap();
-            let result = install_with(
-                &request,
-                game,
-                "Root",
-                MC,
-                &plan.digest,
-                None,
-                Target::NeoForge,
-            );
+            let target = neo_target(NEO_VERSION);
+            let plan = plan_with(&request, game, "Root", NEO_MC, None, target.clone()).unwrap();
+            let result = install_with(&request, game, "Root", NEO_MC, &plan.digest, None, target);
             if success {
                 result.unwrap();
                 assert_eq!(fs::read(dir.join("Main.jar")).unwrap(), main);
@@ -1572,7 +1620,7 @@ mod tests {
                 .push(edge);
             routes["/v2/version/Other"] = record("Lib", "Other", b"other", json!([]));
             let request = catalog(routes, |_| unreachable!());
-            assert!(resolve(&request, "Root", MC, &[], Target::Fabric).is_err());
+            assert!(resolve(&request, "Root", MC, &[], &Target::Fabric).is_err());
         }
         for (key, value) in [
             ("loaders", json!(["forge"])),
@@ -1590,7 +1638,7 @@ mod tests {
                     "Root",
                     MC,
                     &[],
-                    Target::Fabric
+                    &Target::Fabric
                 )
                 .is_err()
             );

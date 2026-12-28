@@ -1,6 +1,9 @@
 mod preflight;
 
-use crate::{library::Instance, neo_mod, requirements};
+use crate::{
+    library::{Instance, Loader},
+    neo_mod, requirements,
+};
 use serde::{
     Deserialize, Serialize,
     de::{DeserializeOwned, IgnoredAny},
@@ -13,16 +16,27 @@ use std::{
 use tempfile::NamedTempFile;
 use zip::ZipArchive;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Target {
     Fabric,
-    NeoForge,
+    NeoForge(NeoForge),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NeoForge {
+    pub(crate) minecraft: String,
+    pub(crate) version: String,
 }
 
 impl Target {
     pub fn for_instance(row: &Instance) -> Result<Self, String> {
-        if crate::neo::supported(row)? {
-            return Ok(Self::NeoForge);
+        if let Loader::NeoForge(version) = &row.loader
+            && crate::neo::supported(row)?
+        {
+            return Ok(Self::NeoForge(NeoForge {
+                minecraft: row.version.clone(),
+                version: version.clone(),
+            }));
         }
         if row.loader.supported_fabric()? {
             return Ok(Self::Fabric);
@@ -31,8 +45,8 @@ impl Target {
     }
 }
 
-fn neo_display(file: &File) -> io::Result<(String, String)> {
-    let entries = neo_mod::inspect(file)?;
+fn neo_display(file: &File, target: &NeoForge) -> io::Result<(String, String)> {
+    let entries = neo_mod::inspect(file, target)?;
     let version = entries
         .first()
         .ok_or_else(|| io::Error::other("Empty NeoForge JAR"))?
@@ -273,9 +287,9 @@ pub fn list(
         regular(path)?;
         let file = File::open(path)?;
         let enabled = filename.ends_with(".jar");
-        let (name, version) = match target {
+        let (name, version) = match &target {
             Target::Fabric => preflight.inspect(&file, mods.len(), enabled),
-            Target::NeoForge => neo_display(&file).unwrap_or_default(),
+            Target::NeoForge(neo) => neo_display(&file, neo).unwrap_or_default(),
         };
         mods.push(Mod {
             enabled,
@@ -322,21 +336,22 @@ fn check_duplicate(dir: &Path, jar: &str, id: &str, enabling: bool) -> io::Resul
 // Caller holds .mods.lock. Disabled files reserve IDs but cannot satisfy dependencies.
 pub(crate) fn validate_neo(
     dir: &Path,
-    incoming: &[neo_mod::Entry],
+    mut enabled: Vec<neo_mod::Entry>,
     skip: Option<&Path>,
+    target: &NeoForge,
 ) -> io::Result<()> {
-    let mut enabled = incoming.to_vec();
+    let incoming = enabled.len();
     visit(dir, |filename, path| {
         if Some(path) == skip {
             return Ok(());
         }
         regular(path)?;
-        let result = neo_mod::inspect(&File::open(path)?);
+        let result = neo_mod::inspect(&File::open(path)?, target);
         if filename.ends_with(".disabled") {
             if let Ok(entries) = result
                 && entries
                     .iter()
-                    .any(|e| incoming.iter().any(|item| item.id == e.id))
+                    .any(|e| enabled[..incoming].iter().any(|item| item.id == e.id))
             {
                 return Err(io::Error::other(format!(
                     "Mod already installed: {filename}"
@@ -347,7 +362,7 @@ pub(crate) fn validate_neo(
         }
         Ok(())
     })?;
-    neo_mod::validate(&enabled)
+    neo_mod::validate(&enabled, target)
 }
 
 pub fn import(game: &Path, source: &Path, target: Target) -> Result<(), String> {
@@ -371,11 +386,12 @@ fn install(game: &Path, source: &Path, target: Target) -> io::Result<()> {
     let _lock = lock(game)?;
     match target {
         Target::Fabric => check_duplicate(&dir, filename, &inspect(staged.as_file())?.id, false)?,
-        Target::NeoForge => {
+        Target::NeoForge(neo) => {
             if dir.join(format!("{filename}.disabled")).try_exists()? {
                 return Err(io::Error::other("Mod filename already installed"));
             }
-            validate_neo(&dir, &neo_mod::inspect(staged.as_file())?, None)?;
+            let entries = neo_mod::inspect(staged.as_file(), &neo)?;
+            validate_neo(&dir, entries, None, &neo)?;
         }
     }
     staged.persist_noclobber(dir.join(filename))?;
@@ -412,7 +428,8 @@ fn switch(
     let dir = directory(game, false)?;
     let _lock = lock(game)?;
     if let Some((minecraft, dependency, loader_version)) = repair {
-        let current = list(game, loader, minecraft, loader_version).map_err(io::Error::other)?;
+        let current =
+            list(game, Target::Fabric, minecraft, loader_version).map_err(io::Error::other)?;
         if !current
             .iter()
             .flat_map(|m| &m.issues)
@@ -426,18 +443,19 @@ fn switch(
     let source = dir.join(filename);
     regular(&source)?;
     let target = if jar == filename {
-        if loader == Target::NeoForge && neo_mod::inspect(&File::open(&source)?).is_ok() {
-            validate_neo(&dir, &[], Some(&source))?;
+        if let Target::NeoForge(neo) = &loader
+            && neo_mod::inspect(&File::open(&source)?, neo).is_ok()
+        {
+            validate_neo(&dir, Vec::new(), Some(&source), neo)?;
         }
         dir.join(format!("{jar}.disabled"))
     } else {
         match loader {
             Target::Fabric => check_duplicate(&dir, jar, &installed(&source)?.id, true)?,
-            Target::NeoForge => validate_neo(
-                &dir,
-                &neo_mod::inspect(&File::open(&source)?)?,
-                Some(&source),
-            )?,
+            Target::NeoForge(neo) => {
+                let entries = neo_mod::inspect(&File::open(&source)?, &neo)?;
+                validate_neo(&dir, entries, Some(&source), &neo)?;
+            }
         }
         dir.join(jar)
     };
@@ -467,6 +485,62 @@ mod tests {
         writer.finish().unwrap();
     }
 
+    fn instance() -> Instance {
+        serde_json::from_str(
+            r#"{"id":"test","name":"Test","version":"26.4.1",
+                "loader":{"type":"NeoForge","version":"26.4.1.7-beta"}}"#,
+        )
+        .unwrap()
+    }
+
+    fn neo() -> Target {
+        Target::for_instance(&instance()).unwrap()
+    }
+
+    #[test]
+    fn neo_rejects_mismatched_loader_and_forge() {
+        let mut row = instance();
+        row.loader = Loader::NeoForge("26.3.0.119".into());
+        assert!(Target::for_instance(&row).is_err());
+        row.loader = Loader::Forge("26.4.1-68.0.9".into());
+        assert!(Target::for_instance(&row).is_err());
+    }
+
+    #[test]
+    fn neo_uses_instance_versions_for_import_listing_and_toggling() {
+        let root = tempfile::tempdir().unwrap();
+        let game = root.path().join("instance");
+        let source = root.path().join("tree.jar");
+        let descriptor = r#"
+            [[mods]]
+            modId = "tree"
+            version = "1.2"
+            [[dependencies.tree]]
+            modId = "minecraft"
+            versionRange = "[26.4.1]"
+            [[dependencies.tree]]
+            modId = "neoforge"
+            type = "incompatible"
+            versionRange = "[26.4.1.8-beta,)"
+        "#;
+        jar(&source, &[("META-INF/neoforge.mods.toml", descriptor)]);
+        let mut row = instance();
+        row.loader = Loader::NeoForge("26.4.1.8-beta".into());
+        let newer = || Target::for_instance(&row).unwrap();
+        let error = import(&game, &source, newer()).unwrap_err();
+        assert!(error.contains("conflicts with neoforge") && error.contains("found 26.4.1.8-beta"));
+        assert!(!game.join("mods/tree.jar").exists());
+        import(&game, &source, neo()).unwrap();
+        let listed = list(&game, neo(), "26.4.1", "26.4.1.7-beta").unwrap();
+        assert_eq!(listed[0].name, "tree");
+        assert_eq!(listed[0].version, "1.2");
+        toggle(&game, "tree.jar", neo()).unwrap();
+        assert!(toggle(&game, "tree.jar.disabled", newer()).is_err());
+        assert!(game.join("mods/tree.jar.disabled").exists());
+        toggle(&game, "tree.jar.disabled", neo()).unwrap();
+        assert!(game.join("mods/tree.jar").exists());
+    }
+
     #[test]
     fn neo_checks_dependents_and_disabled_files_before_renaming() {
         let root = tempfile::tempdir().unwrap();
@@ -474,7 +548,14 @@ mod tests {
         let dep = root.path().join("lib.jar");
         let leaf = root.path().join("leaf.jar");
         let meta = "META-INF/neoforge.mods.toml";
-        jar(&dep, &[(meta, "[[mods]]\nmodId='base_lib'\nversion='1.9'")]);
+        jar(
+            &dep,
+            &[(
+                meta,
+                "[[mods]]\nmodId='base_lib'\nversion='1.9'\n\
+                 [[dependencies.base_lib]]\nmodId='neoforge'\nversionRange='[26.4.1.7-beta]'",
+            )],
+        );
         jar(
             &leaf,
             &[(
@@ -482,28 +563,31 @@ mod tests {
                 "[[mods]]\nmodId='leaf'\nversion='2'\n[[dependencies.leaf]]\nmodId='base_lib'\ntype='required'\nversionRange='[1,2)'",
             )],
         );
-        let neo = Target::NeoForge;
-        assert!(import(&game, &leaf, neo).unwrap_err().contains("base_lib"));
-        assert!(!game.join("mods/leaf.jar").exists());
-        import(&game, &dep, neo).unwrap();
-        import(&game, &leaf, neo).unwrap();
-        assert!(toggle(&game, "lib.jar", neo).is_err());
         assert!(
-            list(&game, neo, "26.3", "26.3.1")
+            import(&game, &leaf, neo())
+                .unwrap_err()
+                .contains("base_lib")
+        );
+        assert!(!game.join("mods/leaf.jar").exists());
+        import(&game, &dep, neo()).unwrap();
+        import(&game, &leaf, neo()).unwrap();
+        assert!(toggle(&game, "lib.jar", neo()).is_err());
+        assert!(
+            list(&game, neo(), "26.4.1", "26.4.1.7-beta")
                 .unwrap()
                 .iter()
                 .all(|m| m.enabled && m.issues.is_empty())
         );
-        toggle(&game, "leaf.jar", neo).unwrap();
-        toggle(&game, "lib.jar", neo).unwrap();
-        assert!(toggle(&game, "leaf.jar.disabled", neo).is_err());
+        toggle(&game, "leaf.jar", neo()).unwrap();
+        toggle(&game, "lib.jar", neo()).unwrap();
+        assert!(toggle(&game, "leaf.jar.disabled", neo()).is_err());
         assert!(game.join("mods/leaf.jar.disabled").exists());
-        toggle(&game, "lib.jar.disabled", neo).unwrap();
-        toggle(&game, "leaf.jar.disabled", neo).unwrap();
+        toggle(&game, "lib.jar.disabled", neo()).unwrap();
+        toggle(&game, "leaf.jar.disabled", neo()).unwrap();
         let bad = game.join("mods/bad.jar");
         jar(&bad, &[("fabric.mod.json", LEAF)]);
-        toggle(&game, "bad.jar", neo).unwrap();
-        assert!(toggle(&game, "bad.jar.disabled", neo).is_err());
+        toggle(&game, "bad.jar", neo()).unwrap();
+        assert!(toggle(&game, "bad.jar.disabled", neo()).is_err());
     }
 
     #[test]

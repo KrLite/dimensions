@@ -65,20 +65,23 @@ class _ToolDrawer extends StatelessWidget {
       transitionBuilder: (panel, animation) => Stack(
         fit: StackFit.expand,
         children: [
-          FadeTransition(
-            opacity: animation,
-            child: ModalBarrier(
-              color: const Color(0x38000000),
-              onDismiss: close,
-              semanticsLabel: dismiss,
-            ),
-          ),
-          SlideTransition(
-            position: Tween(
-              begin: const Offset(1, 0),
-              end: Offset.zero,
+          AnimatedModalBarrier(
+            color: ColorTween(
+              begin: const Color(0x00000000),
+              end: const Color(0x38000000),
             ).animate(animation),
-            child: Align(alignment: Alignment.centerRight, child: panel),
+            onDismiss: close,
+            semanticsLabel: dismiss,
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: SlideTransition(
+              position: Tween(
+                begin: const Offset(1, 0),
+                end: Offset.zero,
+              ).animate(animation),
+              child: RepaintBoundary(child: panel),
+            ),
           ),
         ],
       ),
@@ -136,6 +139,28 @@ class _ToolDrawer extends StatelessWidget {
   }
 }
 
+class _WorkspacePage extends StatelessWidget {
+  const _WorkspacePage({required this.active, required this.child});
+  final bool active;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+    // Only composite the entering page. Keep the other pages mounted offstage.
+    tween: Tween(end: active ? 1 : 0),
+    duration: active
+        ? context.motionDuration(const Duration(milliseconds: 160))
+        : Duration.zero,
+    curve: Curves.easeOutCubic,
+    builder: (context, amount, child) => Visibility(
+      visible: active,
+      maintainState: true,
+      child: Opacity(opacity: amount, child: child),
+    ),
+    child: RepaintBoundary(child: child),
+  );
+}
+
 class _TitleBar extends StatelessWidget {
   const _TitleBar({
     required this.tabs,
@@ -144,6 +169,7 @@ class _TitleBar extends StatelessWidget {
     required this.overArtwork,
   });
   final bool overArtwork;
+  static final _frost = ImageFilter.blur(sigmaX: 10, sigmaY: 10);
   final ValueChanged<_Tool> showTool;
   final _SessionTabs tabs;
   final ValueChanged<_Destination> go;
@@ -180,34 +206,51 @@ class _TitleBar extends StatelessWidget {
                   fit: BoxFit.scaleDown,
                   child: Theme(
                     data: navigation,
-                    child: ConnectedButtonGroup(
+                    child: Stack(
+                      alignment: Alignment.center,
                       children: [
-                        for (final (page, label) in pages)
-                          ConnectedButton(
-                            selected: tabs.page == page,
-                            first: page == pages.first.$1,
-                            last: page == pages.last.$1,
-                            outer: 19,
-                            inner: 6,
-                            background:
-                                navigation.colorScheme.secondaryContainer,
-                            semanticLabel: label,
-                            onTap: () => go(page),
-                            builder: (color) => Container(
-                              height: 38,
-                              constraints: const BoxConstraints(minWidth: 80),
-                              alignment: Alignment.center,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 19,
-                              ),
-                              child: Text(
-                                label,
-                                style: AppTextStyle.subheadline
-                                    .of(context, emphasized: true)
-                                    .copyWith(color: color),
+                        if (overArtwork)
+                          Positioned.fill(
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(19),
+                              child: BackdropFilter(
+                                filter: _frost,
+                                child: const SizedBox.expand(),
                               ),
                             ),
                           ),
+                        ConnectedButtonGroup(
+                          children: [
+                            for (final (page, label) in pages)
+                              ConnectedButton(
+                                selected: tabs.page == page,
+                                first: page == pages.first.$1,
+                                last: page == pages.last.$1,
+                                outer: 19,
+                                inner: 6,
+                                background:
+                                    navigation.colorScheme.secondaryContainer,
+                                semanticLabel: label,
+                                onTap: () => go(page),
+                                builder: (color) => Container(
+                                  height: 38,
+                                  constraints: const BoxConstraints(
+                                    minWidth: 80,
+                                  ),
+                                  alignment: Alignment.center,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 19,
+                                  ),
+                                  child: Text(
+                                    label,
+                                    style: AppTextStyle.subheadline
+                                        .of(context, emphasized: true)
+                                        .copyWith(color: color),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
                       ],
                     ),
                   ),

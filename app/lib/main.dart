@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' show AppExitResponse;
+import 'dart:ui' show AppExitResponse, ImageFilter;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
@@ -52,7 +52,6 @@ Future<void> main() async {
         languageOverride = language == 'system' ? null : Locale(language);
         return PrismApp(
           locale: languageOverride,
-          liquidGlass: LiquidGlassQuality.standard,
           theme: _theme(Brightness.light),
           darkTheme: _theme(Brightness.dark),
           themeMode: ThemeMode.values.byName(config?.appearance ?? 'system'),
@@ -918,127 +917,135 @@ class _WorkspaceState extends State<Workspace> {
       children: [
         ExcludeFocus(
           excluding: drawer != null,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              if (page == _Page.home && loading)
-                Center(
-                  child: error == null
-                      ? const ActivityIndicator.page()
-                      : TextButton(
-                          onPressed: load,
-                          child: Text(tr('Retry', '重试')),
-                        ),
-                )
-              else if (current == null && page == _Page.home)
-                Center(
-                  child: Wrap(
-                    spacing: 12,
+          // Keep moving overlays outside the glass capture and pause the scene
+          // under a modal drawer. A visible inactive window still animates.
+          child: TickerMode(
+            enabled: drawer == null,
+            child: RepaintBoundary(
+              child: LiquidGlassScope(
+                enabled: true,
+                quality: LiquidGlassQuality.standard,
+                child: LiquidGlassHost(
+                  enabled: true,
+                  child: Stack(
+                    fit: StackFit.expand,
                     children: [
-                      FilledButton(
-                        onPressed: () => add(),
-                        child: Text(tr('New Instance', '新建实例')),
+                      _WorkspacePage(
+                        active: page == _Page.home,
+                        child: loading
+                            ? Center(
+                                child: error == null
+                                    ? const ActivityIndicator.page()
+                                    : TextButton(
+                                        onPressed: load,
+                                        child: Text(tr('Retry', '重试')),
+                                      ),
+                              )
+                            : current == null
+                            ? Center(
+                                child: Wrap(
+                                  spacing: 12,
+                                  children: [
+                                    FilledButton(
+                                      onPressed: () => add(),
+                                      child: Text(tr('New Instance', '新建实例')),
+                                    ),
+                                    TextButton(
+                                      onPressed: () => add(pack: true),
+                                      child: Text(
+                                        tr('Import Modpack…', '导入整合包…'),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            : Home(
+                                current: current,
+                                recent: recent,
+                                coverPath: current.coverPath,
+                                onEdit: () {
+                                  libraryKey.currentState?.showDetail();
+                                  select(current, _Page.library);
+                                },
+                                onSelect: (r) => select(r, _Page.home),
+                                playLabel:
+                                    session?.stageText ??
+                                    (user == null
+                                        ? tr('Sign in', '登录')
+                                        : tr('Play', '启动')),
+                                onPlay: preparing && session == null
+                                    ? null
+                                    : () => play(current),
+                              ),
                       ),
-                      TextButton(
-                        onPressed: () => add(pack: true),
-                        child: Text(tr('Import Modpack…', '导入整合包…')),
+                      Positioned.fill(
+                        key: const ValueKey('library'),
+                        top: 64,
+                        child: _WorkspacePage(
+                          active: page == _Page.library,
+                          child: _Library(
+                            key: libraryKey,
+                            rows: rows,
+                            signedIn: user != null,
+                            current: current,
+                            modRevision: modRevision[current?.id] ?? 0,
+                            visible: page == _Page.library,
+                            onRepaired: repaired,
+                            locked:
+                                preparing ||
+                                session?.running == true ||
+                                session?.paused == true,
+                            onSelect: (r) => select(r, _Page.library),
+                            onHome: (r) => select(r, _Page.home),
+                            onChange: refresh,
+                            onPlay: play,
+                            onDevelop: develop,
+                            onAdd: add,
+                            guard: guard,
+                          ),
+                        ),
+                      ),
+                      Positioned.fill(
+                        top: 64,
+                        child: _WorkspacePage(
+                          active: page == _Page.projects,
+                          child: _Projects(key: projectsKey),
+                        ),
+                      ),
+                      if (page is _Session)
+                        Positioned.fill(top: 64, child: sessionView(page)),
+                      if (Platform.isMacOS)
+                        Positioned(
+                          top: 0,
+                          left: 0,
+                          right: 0,
+                          height: 64,
+                          child: Listener(
+                            behavior: HitTestBehavior.opaque,
+                            onPointerDown: (event) {
+                              if (event.buttons == 1) {
+                                unawaited(_titlebar.invokeMethod<void>('drag'));
+                              }
+                            },
+                          ),
+                        ),
+                      Positioned(
+                        // Center the 38 pt controls in AppKit's 52 pt unified toolbar.
+                        top: Platform.isMacOS ? 7 : 12,
+                        left: 0,
+                        right: 0,
+                        child: _TitleBar(
+                          tabs: tabs,
+                          go: go,
+                          showTool: showTool,
+                          overArtwork: page == _Page.home && current != null,
+                        ),
                       ),
                     ],
                   ),
-                )
-              else if (current != null)
-                // Keep the current cube ready when returning to Home. Visibility
-                // disables TickerMode while hidden, including the panorama timer.
-                Visibility(
-                  visible: page == _Page.home,
-                  maintainState: true,
-                  child: Home(
-                    current: current,
-                    recent: recent,
-                    coverPath: current.coverPath,
-                    onEdit: () {
-                      libraryKey.currentState?.showDetail();
-                      select(current, _Page.library);
-                    },
-                    onSelect: (r) => select(r, _Page.home),
-                    playLabel:
-                        session?.stageText ??
-                        (user == null ? tr('Sign in', '登录') : tr('Play', '启动')),
-                    onPlay: preparing && session == null
-                        ? null
-                        : () => play(current),
-                  ),
-                ),
-              Positioned.fill(
-                key: const ValueKey('library'),
-                top: 64,
-                child: ExcludeFocus(
-                  excluding: page != _Page.library,
-                  child: Offstage(
-                    offstage: page != _Page.library,
-                    child: _Library(
-                      key: libraryKey,
-                      rows: rows,
-                      signedIn: user != null,
-                      current: current,
-                      modRevision: modRevision[current?.id] ?? 0,
-                      visible: page == _Page.library,
-                      onRepaired: repaired,
-                      locked:
-                          preparing ||
-                          session?.running == true ||
-                          session?.paused == true,
-                      onSelect: (r) => select(r, _Page.library),
-                      onHome: (r) => select(r, _Page.home),
-                      onChange: refresh,
-                      onPlay: play,
-                      onDevelop: develop,
-                      onAdd: add,
-                      guard: guard,
-                    ),
-                  ),
                 ),
               ),
-              Positioned.fill(
-                top: 64,
-                child: ExcludeFocus(
-                  excluding: page != _Page.projects,
-                  child: Offstage(
-                    offstage: page != _Page.projects,
-                    child: _Projects(key: projectsKey),
-                  ),
-                ),
-              ),
-              if (page is _Session)
-                Positioned.fill(top: 64, child: sessionView(page)),
-              if (Platform.isMacOS)
-                Positioned(
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  height: 64,
-                  child: Listener(
-                    behavior: HitTestBehavior.opaque,
-                    onPointerDown: (event) {
-                      if (event.buttons == 1) {
-                        unawaited(_titlebar.invokeMethod<void>('drag'));
-                      }
-                    },
-                  ),
-                ),
-              Positioned(
-                // Center the 38 pt controls in AppKit's 52 pt unified toolbar.
-                top: Platform.isMacOS ? 7 : 12,
-                left: 0,
-                right: 0,
-                child: _TitleBar(
-                  tabs: tabs,
-                  go: go,
-                  showTool: showTool,
-                  overArtwork: page == _Page.home && current != null,
-                ),
-              ),
-            ],
+            ),
           ),
         ),
         _ToolDrawer(

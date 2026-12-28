@@ -32,13 +32,16 @@ pub struct OfflineSkin {
     pub path: Option<PathBuf>,
 }
 
+fn preset(name: &str) -> Appearance {
+    Appearance::Default {
+        name: name.into(),
+        slim: matches!(name, "alex" | "efe" | "makena" | "noor"),
+    }
+}
+
 pub(super) fn random_default() -> Appearance {
     use rand::Rng;
-    let mut rng = rand::thread_rng();
-    Appearance::Default {
-        name: NAMES[rng.gen_range(0..NAMES.len())].into(),
-        slim: rng.r#gen(),
-    }
+    preset(NAMES[rand::thread_rng().gen_range(0..NAMES.len())])
 }
 
 fn legacy(path: &Path, id: &str) -> Result<Appearance, String> {
@@ -53,10 +56,7 @@ fn legacy(path: &Path, id: &str) -> Result<Appearance, String> {
             let seed = uuid::Uuid::parse_str(&id[LOCAL.len()..])
                 .map_err(|_| "Invalid offline identity")?
                 .as_u128();
-            Ok(Appearance::Default {
-                name: NAMES[((seed >> 1) % NAMES.len() as u128) as usize].into(),
-                slim: seed & 1 == 1,
-            })
+            Ok(preset(NAMES[((seed >> 1) % NAMES.len() as u128) as usize]))
         }
         Err(e) => Err(e.to_string()),
     }

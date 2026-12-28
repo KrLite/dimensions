@@ -12,6 +12,20 @@ const _characters = [
   'Zuri',
 ];
 
+// Java's UUID fallback needs both textures for all nine characters. Offline
+// presets show each character once, with their default arms.
+const _wideSkins = [
+  ['Steve', 'Ari', 'Kai'],
+  ['Sunny', 'Zuri'],
+];
+const _slimSkins = [
+  ['Alex', 'Efe'],
+  ['Makena', 'Noor'],
+];
+
+bool _slimPreset(String name) =>
+    _slimSkins.any((row) => row.any((s) => s.toLowerCase() == name));
+
 AssetImage _builtin(String name, bool slim) => AssetImage(
   'assets/skins/${slim ? 'slim' : 'wide'}/${name.toLowerCase()}.png',
 );
@@ -31,7 +45,7 @@ AssetImage _javaDefault(String id) {
 }
 
 ImageProvider _skinProvider(OfflineSkin skin) => skin.path == null
-    ? _builtin(skin.name, skin.slim)
+    ? _builtin(skin.name, _slimPreset(skin.name))
     : FileImage(File(skin.path!));
 
 class _SkinFace extends StatefulWidget {
@@ -96,7 +110,21 @@ class _SkinPicker extends StatefulWidget {
 
 class _SkinPickerState extends State<_SkinPicker> {
   late String name = widget.initial.name;
-  late bool slim = widget.initial.slim;
+  late bool slim = name.isEmpty ? widget.initial.slim : _slimPreset(name);
+  final lastChoice = {false: 'steve', true: 'alex'};
+
+  void model(bool next) {
+    if (slim == next) return;
+    setState(() {
+      if (name.isNotEmpty) {
+        lastChoice[slim] = name;
+        name = lastChoice[next]!;
+      }
+      slim = next;
+      error = null;
+    });
+  }
+
   String? upload;
   String? error;
   bool saving = false;
@@ -181,10 +209,11 @@ class _SkinPickerState extends State<_SkinPicker> {
   @override
   Widget build(BuildContext context) {
     final colors = context.colorScheme;
+    final presets = slim ? _slimSkins : _wideSkins;
     Widget option(String key, String label, ImageProvider image) {
       final selected = name == key;
       return Expanded(
-        child: PressSurface(
+        child: ChoiceSurface(
           selected: selected,
           shape: AppShape.all(14),
           fill: selected ? colors.primaryContainer : colors.surfaceContainerLow,
@@ -253,32 +282,65 @@ class _SkinPickerState extends State<_SkinPicker> {
                       tr('Skin', '皮肤'),
                       style: AppTextStyle.title2.of(context, emphasized: true),
                     ),
-                    SegmentedControl<bool>(
-                      value: slim,
-                      segments: [
-                        (false, tr('Steve (wide)', 'Steve 标准手臂')),
-                        (true, tr('Alex (slim)', 'Alex 细手臂')),
+                    ConnectedButtonGroup(
+                      children: [
+                        for (final (value, label) in [
+                          (false, tr('Steve (wide)', 'Steve 标准手臂')),
+                          (true, tr('Alex (slim)', 'Alex 细手臂')),
+                        ])
+                          Expanded(
+                            child: ConnectedButton(
+                              first: !value,
+                              last: value,
+                              selected: slim == value,
+                              outer: 19,
+                              inner: 6,
+                              background: colors.secondaryContainer,
+                              semanticLabel: label,
+                              onTap: () => model(value),
+                              builder: (color) => SizedBox(
+                                height: 38,
+                                child: Center(
+                                  child: Text(
+                                    label,
+                                    style: AppTextStyle.subheadline
+                                        .of(context, emphasized: true)
+                                        .copyWith(color: color),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
                       ],
-                      onChanged: (value) => setState(() => slim = value),
                     ),
                     Flexible(
                       child: SingleChildScrollView(
                         child: Column(
                           spacing: 6,
                           children: [
-                            for (var row = 0; row < 3; row++)
-                              Row(
+                            AnimatedSwitcher(
+                              duration: context.motionDuration(
+                                const Duration(milliseconds: 175),
+                              ),
+                              child: Column(
+                                key: ValueKey(slim),
                                 spacing: 6,
                                 children: [
-                                  for (final character
-                                      in _characters.skip(row * 3).take(3))
-                                    option(
-                                      character.toLowerCase(),
-                                      character,
-                                      _builtin(character, slim),
+                                  for (final row in presets)
+                                    Row(
+                                      spacing: 6,
+                                      children: [
+                                        for (final character in row)
+                                          option(
+                                            character.toLowerCase(),
+                                            character,
+                                            _builtin(character, slim),
+                                          ),
+                                      ],
                                     ),
                                 ],
                               ),
+                            ),
                             Row(
                               spacing: 6,
                               children: [

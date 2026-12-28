@@ -44,6 +44,10 @@ fn account_creation_and_every_default_model_survive_reload() {
     let first = offline_skin(root, &id).unwrap();
     assert!(accounts.skins.contains_key(&id));
     assert!(NAMES.contains(&first.name.as_str()));
+    assert_eq!(
+        first.slim,
+        matches!(first.name.as_str(), "alex" | "efe" | "makena" | "noor")
+    );
     assert_eq!(offline_skin(root, &id).unwrap(), first);
     for name in [
         "alex", "ari", "efe", "kai", "makena", "noor", "steve", "sunny", "zuri",
@@ -56,6 +60,18 @@ fn account_creation_and_every_default_model_survive_reload() {
             assert_eq!(offline_skin(root, &id).unwrap(), selected);
             assert_eq!(skin(root, &id).unwrap(), None);
         }
+    }
+}
+
+#[test]
+fn preset_arm_widths_match_the_character_artwork() {
+    for name in NAMES {
+        let slim = !matches!(name, "steve" | "ari" | "kai" | "sunny" | "zuri");
+        let expected = Appearance::Default {
+            name: name.into(),
+            slim,
+        };
+        assert!(preset(name) == expected, "wrong arm width for {name}");
     }
 }
 

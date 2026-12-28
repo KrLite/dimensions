@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `active_instances`, `data`, `game`, `instance`, `instances_by_kind`, `launch_mode`, `local_packs`, `migration_review`, `mod_game`, `mod_plan`, `offline_appearance`, `profiles`, `projects`, `read_library`, `releases`, `run`, `sample`, `selected_loader`, `server_entry`, `skin_path`, `storage`, `world_game`
+// These functions are ignored because they are not marked as `pub`: `active_instances`, `data`, `game`, `instance`, `instances_by_kind`, `launch_mode`, `local_packs`, `migration_review`, `mod_game`, `mod_plan`, `offline_appearance`, `profiles`, `projects`, `read_library`, `receipt`, `releases`, `removal_preview`, `run`, `sample`, `selected_loader`, `server_entry`, `skin_path`, `storage`, `world_game`, `world_target`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Meter`
 
 Future<List<RecentProject>> recentProjects({required bool preview}) =>
@@ -141,6 +141,86 @@ Future<void> configureLibraryWorld({
   id: id,
   independent: independent,
   defaultInstance: defaultInstance,
+);
+
+Future<WorldTarget> resolveLibraryWorld({
+  required bool preview,
+  required String id,
+  String? instanceId,
+}) => RustLib.instance.api.crateApiResolveLibraryWorld(
+  preview: preview,
+  id: id,
+  instanceId: instanceId,
+);
+
+Future<WorldTarget> copyLibraryWorld({
+  required bool preview,
+  required String id,
+  required String instanceId,
+}) => RustLib.instance.api.crateApiCopyLibraryWorld(
+  preview: preview,
+  id: id,
+  instanceId: instanceId,
+);
+
+Future<RecentPlay?> recentPlay({required bool preview}) =>
+    RustLib.instance.api.crateApiRecentPlay(preview: preview);
+
+Future<RemovalPreview> previewInstanceRemoval({
+  required bool preview,
+  required String id,
+  String? target,
+}) => RustLib.instance.api.crateApiPreviewInstanceRemoval(
+  preview: preview,
+  id: id,
+  target: target,
+);
+
+Future<RemovalReceipt> confirmInstanceRemoval({
+  required bool preview,
+  required String id,
+  String? target,
+  required String fingerprint,
+  required List<String> confirmedPrivate,
+}) => RustLib.instance.api.crateApiConfirmInstanceRemoval(
+  preview: preview,
+  id: id,
+  target: target,
+  fingerprint: fingerprint,
+  confirmedPrivate: confirmedPrivate,
+);
+
+Future<List<RemovalReceipt>> removedInstances({required bool preview}) =>
+    RustLib.instance.api.crateApiRemovedInstances(preview: preview);
+
+Future<RemovalReceipt> restoreRemovedInstance({
+  required bool preview,
+  required String removalId,
+}) => RustLib.instance.api.crateApiRestoreRemovedInstance(
+  preview: preview,
+  removalId: removalId,
+);
+
+Future<String> backupWorldExternal({
+  required bool preview,
+  required String id,
+  required String folder,
+  required String directory,
+}) => RustLib.instance.api.crateApiBackupWorldExternal(
+  preview: preview,
+  id: id,
+  folder: folder,
+  directory: directory,
+);
+
+Future<String> restoreWorldExternal({
+  required bool preview,
+  required String id,
+  required String directory,
+}) => RustLib.instance.api.crateApiRestoreWorldExternal(
+  preview: preview,
+  id: id,
+  directory: directory,
 );
 
 Future<LibraryServer> saveLibraryServer({
@@ -453,6 +533,7 @@ Stream<Progress> launch({
   required bool offline,
   required bool mirror,
   String? server,
+  String? worldId,
 }) => RustLib.instance.api.crateApiLaunch(
   id: id,
   preview: preview,
@@ -461,6 +542,7 @@ Stream<Progress> launch({
   offline: offline,
   mirror: mirror,
   server: server,
+  worldId: worldId,
 );
 
 Future<List<World>> listWorlds({required String id, required bool preview}) =>
@@ -1363,6 +1445,34 @@ class LocalPack {
           bytes == other.bytes;
 }
 
+class MigratedWorld {
+  final String sourceId;
+  final String id;
+  final String folder;
+  final String sha256;
+
+  const MigratedWorld({
+    required this.sourceId,
+    required this.id,
+    required this.folder,
+    required this.sha256,
+  });
+
+  @override
+  int get hashCode =>
+      sourceId.hashCode ^ id.hashCode ^ folder.hashCode ^ sha256.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MigratedWorld &&
+          runtimeType == other.runtimeType &&
+          sourceId == other.sourceId &&
+          id == other.id &&
+          folder == other.folder &&
+          sha256 == other.sha256;
+}
+
 class MigrationReview {
   final String fingerprint;
   final String name;
@@ -1734,6 +1844,27 @@ class Project {
           description == other.description;
 }
 
+class RecentPlay {
+  final String instanceId;
+  final String? worldId;
+  final String? serverId;
+
+  const RecentPlay({required this.instanceId, this.worldId, this.serverId});
+
+  @override
+  int get hashCode =>
+      instanceId.hashCode ^ worldId.hashCode ^ serverId.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RecentPlay &&
+          runtimeType == other.runtimeType &&
+          instanceId == other.instanceId &&
+          worldId == other.worldId &&
+          serverId == other.serverId;
+}
+
 class RecentProject {
   final String root;
   final String javaHome;
@@ -1756,6 +1887,93 @@ class RecentProject {
           root == other.root &&
           javaHome == other.javaHome &&
           tasks == other.tasks;
+}
+
+class RemovalPreview {
+  final String instanceId;
+  final String name;
+  final String? target;
+  final List<RemovalWorld> worlds;
+  final String fingerprint;
+
+  const RemovalPreview({
+    required this.instanceId,
+    required this.name,
+    this.target,
+    required this.worlds,
+    required this.fingerprint,
+  });
+
+  @override
+  int get hashCode =>
+      instanceId.hashCode ^
+      name.hashCode ^
+      target.hashCode ^
+      worlds.hashCode ^
+      fingerprint.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RemovalPreview &&
+          runtimeType == other.runtimeType &&
+          instanceId == other.instanceId &&
+          name == other.name &&
+          target == other.target &&
+          worlds == other.worlds &&
+          fingerprint == other.fingerprint;
+}
+
+class RemovalReceipt {
+  final String removalId;
+  final RemovalPreview preview;
+  final List<MigratedWorld> copies;
+
+  const RemovalReceipt({
+    required this.removalId,
+    required this.preview,
+    required this.copies,
+  });
+
+  @override
+  int get hashCode => removalId.hashCode ^ preview.hashCode ^ copies.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RemovalReceipt &&
+          runtimeType == other.runtimeType &&
+          removalId == other.removalId &&
+          preview == other.preview &&
+          copies == other.copies;
+}
+
+class RemovalWorld {
+  final String id;
+  final String name;
+  final String folder;
+  final bool independent;
+
+  const RemovalWorld({
+    required this.id,
+    required this.name,
+    required this.folder,
+    required this.independent,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^ name.hashCode ^ folder.hashCode ^ independent.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RemovalWorld &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          folder == other.folder &&
+          independent == other.independent;
 }
 
 class RequiredMod {
@@ -1928,4 +2146,39 @@ class World {
           difficulty == other.difficulty &&
           played == other.played &&
           backup == other.backup;
+}
+
+class WorldTarget {
+  final String instanceId;
+  final String worldId;
+  final String folder;
+  final bool direct;
+  final bool requiresCopy;
+
+  const WorldTarget({
+    required this.instanceId,
+    required this.worldId,
+    required this.folder,
+    required this.direct,
+    required this.requiresCopy,
+  });
+
+  @override
+  int get hashCode =>
+      instanceId.hashCode ^
+      worldId.hashCode ^
+      folder.hashCode ^
+      direct.hashCode ^
+      requiresCopy.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WorldTarget &&
+          runtimeType == other.runtimeType &&
+          instanceId == other.instanceId &&
+          worldId == other.worldId &&
+          folder == other.folder &&
+          direct == other.direct &&
+          requiresCopy == other.requiresCopy;
 }

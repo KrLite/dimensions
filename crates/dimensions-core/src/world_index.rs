@@ -12,7 +12,10 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
+mod play;
 mod scan;
+pub(crate) use play::for_launch;
+pub use play::{WorldTarget, copy_to, resolve};
 use scan::{Level, Stamp};
 
 #[derive(Debug, PartialEq, Eq)]

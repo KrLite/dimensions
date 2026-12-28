@@ -53,7 +53,7 @@ fn ordinary(root: &Path, row: &library::Instance) -> bool {
     !row.archived && matches!(migration::development(root, row), Ok(None))
 }
 
-fn canonical_address(raw: &str) -> Option<String> {
+pub(crate) fn canonical_address(raw: &str) -> Option<String> {
     let raw = raw.trim();
     if !runtime::valid_server_address(raw) {
         return None;

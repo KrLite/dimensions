@@ -68,6 +68,54 @@ fn file_id(file: &File) -> Option<(u64, u64)> {
         (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
     ))
 }
+// Reserve write access to the directory itself, not to its contents. Readers
+// share that access; a writer excludes all other reservations. In particular,
+// Java can still list, rename and delete saves and open files underneath them.
+pub(super) fn world_lock(path: &Path, write: bool) -> io::Result<File> {
+    let open = |access, share| {
+        File::options()
+            .access_mode(access)
+            .share_mode(share)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)
+    };
+    let reserve = |exclusive| {
+        let share = FILE_SHARE_READ | FILE_SHARE_DELETE;
+        open(
+            FILE_READ_ATTRIBUTES | FILE_ADD_FILE,
+            if exclusive {
+                share
+            } else {
+                share | FILE_SHARE_WRITE
+            },
+        )
+    };
+    let file = reserve(write).map_err(|e| {
+        if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32) {
+            io::Error::new(io::ErrorKind::WouldBlock, "World is already in use")
+        } else {
+            e
+        }
+    })?;
+    let meta = file.metadata()?;
+    if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(io::Error::other("Invalid world directory"));
+    }
+    // Do not assume a filesystem implements directory sharing restrictions.
+    match reserve(!write) {
+        Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32) => (),
+        Err(e) => return Err(e),
+        Ok(_) => return Err(io::Error::other("Cannot enforce a world lease")),
+    }
+    let current = open(
+        FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+    )?;
+    if file_id(&file).is_none_or(|id| file_id(&current) != Some(id)) {
+        return Err(io::Error::other("World directory changed"));
+    }
+    Ok(file)
+}
 pub(super) fn log_id(path: &Path) -> Option<(u64, u64)> {
     let file = File::options()
         .read(true)
@@ -113,10 +161,14 @@ pub(super) fn handoff(
     id: &str,
     child: &mut Child,
     demo: bool,
+    worlds: &[File],
 ) -> io::Result<Registration> {
     let started = stamp(child.as_raw_handle())?;
     transfer(&lease(&root.join(STORAGE))?, child)?;
     let handle = transfer(&lease(&game.join(GAME))?, child)?;
+    for world in worlds {
+        transfer(world, child)?;
+    }
     let record = reconnect::register(root, id, child.id(), demo, (started, handle))
         .ok_or_else(|| io::Error::other("Could not register game"))?;
     child
@@ -190,8 +242,13 @@ mod tests {
             .stdout(log)
             .spawn()
             .unwrap();
-        let _record = handoff(root, &game, &id, &mut child, true).unwrap();
-        drop(lock);
+        let world = game.join("saves/Valley");
+        std::fs::create_dir_all(&world).unwrap();
+        File::create_new(world.join("level.dat")).unwrap();
+        let worlds = super::super::world_lease::for_game(&game).unwrap();
+        let _record = handoff(root, &game, &id, &mut child, true, &worlds).unwrap();
+        drop((lock, worlds));
+        assert!(super::super::world_lease::write(&world).is_err());
         assert!(check_storage(root).is_err());
         assert!(super::super::instance_lock(root, &id).is_err());
         let sessions = reconnect::sessions(root).unwrap();
@@ -199,6 +256,7 @@ mod tests {
         child.wait().unwrap();
         assert!(reconnect::sessions(root).unwrap().is_empty());
         assert!(check_storage(root).is_ok());
+        assert!(super::super::world_lease::write(&world).is_ok());
         assert!(super::super::instance_lock(root, &id).is_ok());
     }
 }

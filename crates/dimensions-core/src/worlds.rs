@@ -1,15 +1,18 @@
 use crate::preferences::checked_metadata;
 use flate2::read::GzDecoder;
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs::{self, File, Metadata},
-    io::{self, ErrorKind, Read},
+    io::{self, ErrorKind, Read, Write},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 mod datapacks;
+mod recovery;
 pub use datapacks::{download_datapack, import_datapack, list_datapacks, toggle_datapack};
+pub use recovery::{backup_external, restore_external};
 
 #[derive(Debug)]
 pub struct World {
@@ -331,13 +334,37 @@ pub fn copy(game: &Path, folder: &str, target: &Path, action: &str) -> Result<St
     let (source, destination, root) = match action {
         "backup" => ("saves", game, "backups"),
         "restore" => ("backups", game, "saves"),
-        "copy" => ("saves", target, "saves"),
+        "copy" => {
+            separate_roots(game, target).map_err(|e| e.to_string())?;
+            ("saves", target, "saves")
+        }
         _ => return Err("Unknown world action".into()),
     };
     if !valid_folder(folder) {
         return Err("Invalid world folder".into());
     }
     copy_world(game, source, folder, destination, root).map_err(|e| e.to_string())
+}
+
+fn separate_roots(first: &Path, second: &Path) -> io::Result<()> {
+    directory(first)?;
+    directory(second)?;
+    let a = first.canonicalize()?;
+    let b = second.canonicalize()?;
+    if a.starts_with(&b) || b.starts_with(&a) {
+        return Err(io::Error::other("Choose separate, non-nested folders"));
+    }
+    // Canonical paths alone don't identify aliases through Unix bind mounts.
+    #[cfg(unix)]
+    for (root, other) in [(&a, &b), (&b, &a)] {
+        let root = metadata(root)?;
+        for parent in other.ancestors() {
+            if same_directory(&root, &metadata(parent)?)? {
+                return Err(io::Error::other("Choose separate, non-nested folders"));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn copy_world(
@@ -349,14 +376,7 @@ fn copy_world(
 ) -> io::Result<String> {
     let world = game.join(source).join(folder);
     directory(&world)?;
-    directory(destination)?;
-    if destination
-        .canonicalize()?
-        .join(root)
-        .starts_with(world.canonicalize()?)
-    {
-        return Err(io::Error::other("Cannot copy a world into itself"));
-    }
+    let _lease = crate::runtime::world_lease::read(&world)?;
     let lock = session(&world.join("session.lock"))?;
     StagedWorld::new(&world, &destination.join(root), lock.as_ref())?.publish(folder)
 }
@@ -471,15 +491,148 @@ fn walk(
     visit(path, stamp)
 }
 
+type Checksum = sha2::digest::Output<Sha256>;
+
+// Hash the bytes actually transferred, then independently re-read both files.
+fn content(path: &Path, stamp: &Stamp, mut out: impl Write) -> io::Result<Checksum> {
+    let mut file = open_file(path, false)?;
+    stamp.check(file.metadata()?)?;
+    let mut hash = Sha256::new();
+    let mut remaining = stamp.len;
+    let mut buffer = [0; 64 * 1024];
+    while remaining > 0 {
+        let n = remaining.min(buffer.len() as u64) as usize;
+        file.read_exact(&mut buffer[..n])?;
+        hash.update(&buffer[..n]);
+        out.write_all(&buffer[..n])?;
+        remaining -= n as u64;
+    }
+    stamp.check(file.metadata()?)?;
+    Ok(hash.finalize())
+}
+
 struct Entry {
     source: Stamp,
     copied: Option<Stamp>,
+    checksum: Option<Checksum>,
 }
 
-struct StagedWorld<'a> {
+struct Snapshot<'a> {
     source: &'a Path,
     session: Option<&'a (File, Stamp)>,
     entries: BTreeMap<PathBuf, Entry>,
+}
+
+impl<'a> Snapshot<'a> {
+    fn capture(source: &'a Path, session: Option<&'a (File, Stamp)>) -> io::Result<Self> {
+        directory(source)?;
+        let level = Stamp::new(metadata(&source.join("level.dat"))?)?;
+        if level.directory {
+            return Err(io::Error::other("Missing world data"));
+        }
+        // Capture all entries before reading any file. Path order puts parents first.
+        let mut entries = BTreeMap::new();
+        walk(source.to_owned(), 0, &mut |path, stamp| {
+            let relative = path.strip_prefix(source).map_err(io::Error::other)?;
+            entries.insert(
+                relative.to_owned(),
+                Entry {
+                    source: stamp,
+                    copied: None,
+                    checksum: None,
+                },
+            );
+            Ok(())
+        })?;
+        if entries.get(Path::new("level.dat")).map(|e| &e.source) != Some(&level)
+            || entries
+                .remove(Path::new("session.lock"))
+                .as_ref()
+                .map(|e| &e.source)
+                != session.map(|(_, stamp)| stamp)
+        {
+            return Err(io::Error::other(CHANGED));
+        }
+        Ok(Self {
+            source,
+            session,
+            entries,
+        })
+    }
+
+    fn check_lock(&self) -> io::Result<()> {
+        if session_stamp(&self.source.join("session.lock"))?.as_ref()
+            != self.session.map(|(_, stamp)| stamp)
+        {
+            return Err(io::Error::other(CHANGED));
+        }
+        Ok(())
+    }
+
+    fn stage(mut self, output: &Path) -> io::Result<StagedWorld<'a>> {
+        self.check_lock()?;
+        // A crashed transfer must not look like a world to Minecraft or the launcher.
+        let mut stage = Stage::new(output)?;
+        let staged = stage.path().join("world");
+        for (relative, entry) in &mut self.entries {
+            let path = self.source.join(relative);
+            let stamp = &entry.source;
+            stamp.check(checked_metadata(&path)?)?;
+            let to = staged.join(relative);
+            directory(to.parent().unwrap())?;
+            if stamp.directory {
+                fs::create_dir(&to)?;
+                if relative.as_os_str().is_empty() {
+                    stage.world = Some(metadata(&staged)?);
+                }
+            } else {
+                let mut output = File::create_new(&to)?;
+                if entry.checksum.is_some() {
+                    // Restoration already hashed the source before any writes.
+                    // Keep that digest pinned through both publication checks.
+                    let input = open_file(&path, false)?;
+                    stamp.check(input.metadata()?)?;
+                    if io::copy(&mut input.take(stamp.len), &mut output)? != stamp.len {
+                        return Err(io::Error::other(CHANGED));
+                    }
+                } else {
+                    entry.checksum = Some(content(&path, stamp, &output)?);
+                }
+                output.sync_all()?;
+                drop(output);
+                let copied = Stamp::new(metadata(&to)?)?;
+                if copied.directory || copied.len != stamp.len {
+                    return Err(io::Error::other(CHANGED));
+                }
+                entry.copied = Some(copied);
+            }
+        }
+        // Directory timestamps settle only after the last child is created.
+        for (relative, entry) in &mut self.entries {
+            if entry.source.directory {
+                entry.copied = Some(Stamp::new(metadata(&staged.join(relative))?)?);
+            }
+        }
+        Ok(StagedWorld {
+            snapshot: self,
+            stage,
+        })
+    }
+}
+
+fn ensure_output(output: &Path) -> io::Result<()> {
+    let parent = output
+        .parent()
+        .ok_or_else(|| io::Error::other("Invalid world root"))?;
+    directory(parent)?;
+    match fs::create_dir(output) {
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => directory(output),
+        result => result,
+    }
+}
+
+struct StagedWorld<'a> {
+    snapshot: Snapshot<'a>,
     stage: Stage,
 }
 
@@ -489,109 +642,74 @@ impl<'a> StagedWorld<'a> {
         output: &Path,
         session: Option<&'a (File, Stamp)>,
     ) -> io::Result<Self> {
-        let level = source.join("level.dat");
-        let data = Stamp::new(metadata(&level)?)?;
-        if data.directory {
-            return Err(io::Error::other("Missing world data"));
-        }
-        let lock = source.join("session.lock");
-        match fs::create_dir(output) {
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => (),
-            result => result?,
-        }
-        // Capture all entries before reading any file. Path order puts parents first.
-        let mut entries = BTreeMap::new();
-        walk(source.to_owned(), 0, &mut |path, stamp| {
-            entries.insert(
-                path,
-                Entry {
-                    source: stamp,
-                    copied: None,
-                },
-            );
-            Ok(())
-        })?;
-        if entries.get(&level).map(|e| &e.source) != Some(&data)
-            || entries.get(&lock).map(|e| &e.source) != session.map(|(_, stamp)| stamp)
-        {
-            return Err(io::Error::other(CHANGED));
-        }
-        // A crashed transfer must not look like a world to Minecraft or the launcher.
-        let mut snapshot = Self {
-            source,
-            session,
-            entries,
-            stage: Stage::new(output)?,
-        };
-        let staged = snapshot.stage.path().join("world");
-        for (path, entry) in &mut snapshot.entries {
-            if path == &lock {
-                continue;
-            }
-            let stamp = &entry.source;
-            stamp.check(metadata(path)?)?;
-            let to = staged.join(path.strip_prefix(source).map_err(io::Error::other)?);
-            if stamp.directory {
-                fs::create_dir(to)?;
-            } else {
-                let file = open_file(path, false)?;
-                stamp.check(file.metadata()?)?;
-                let mut input = file.take(stamp.len.saturating_add(1));
-                if io::copy(&mut input, &mut File::create_new(&to)?)? != stamp.len {
-                    return Err(io::Error::other(CHANGED));
-                }
-                let copied = Stamp::new(metadata(&to)?)?;
-                if copied.directory || copied.len != stamp.len {
-                    return Err(io::Error::other(CHANGED));
-                }
-                entry.copied = Some(copied);
-            }
-        }
-        Ok(snapshot)
+        ensure_output(output)?;
+        Snapshot::capture(source, session)?.stage(output)
     }
 
-    fn verify(&self, staged: &Path) -> io::Result<()> {
-        self.stage.check()?;
-        let mut copied = 0;
-        walk(staged.to_owned(), 0, &mut |path, stamp| {
-            let relative = path.strip_prefix(staged).map_err(io::Error::other)?;
-            let Some(entry) = self.entries.get(&self.source.join(relative)) else {
-                return Err(io::Error::other(CHANGED));
-            };
-            let matches = if stamp.directory {
-                entry.source.directory
-            } else {
-                entry.copied.as_ref() == Some(&stamp)
-            };
-            if !matches {
-                return Err(io::Error::other(CHANGED));
-            }
-            copied += 1;
-            Ok(())
-        })?;
-        if copied + usize::from(self.session.is_some()) != self.entries.len() {
-            return Err(io::Error::other(CHANGED));
-        }
-        directory(self.source)?;
+    fn verify_tree(&self, root: &Path, source: bool) -> io::Result<()> {
+        directory(root)?;
         let mut seen = 0;
-        walk(self.source.to_owned(), 0, &mut |path, stamp| {
-            if self.entries.get(&path).map(|e| &e.source) != Some(&stamp) {
+        walk(root.to_owned(), 0, &mut |path, stamp| {
+            let relative = path.strip_prefix(root).map_err(io::Error::other)?;
+            if source && relative == Path::new("session.lock") {
+                return Ok(());
+            }
+            let entry = self
+                .snapshot
+                .entries
+                .get(relative)
+                .ok_or_else(|| io::Error::other(CHANGED))?;
+            let matches = if source {
+                entry.source == stamp
+            } else {
+                entry.source.directory == stamp.directory && entry.copied.as_ref() == Some(&stamp)
+            };
+            if !matches
+                || (!stamp.directory && Some(content(&path, &stamp, io::sink())?) != entry.checksum)
+            {
                 return Err(io::Error::other(CHANGED));
             }
             seen += 1;
             Ok(())
         })?;
-        if seen != self.entries.len()
-            || session_stamp(&self.source.join("session.lock"))?.as_ref()
-                != self.session.map(|(_, stamp)| stamp)
-        {
+        if seen != self.snapshot.entries.len() {
             return Err(io::Error::other(CHANGED));
         }
         Ok(())
     }
 
-    fn publish(self, folder: &str) -> io::Result<String> {
+    fn verify(&self, check: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+        self.stage.check()?;
         let staged = self.stage.path().join("world");
+        self.verify_tree(&staged, false)?;
+        self.verify_tree(self.snapshot.source, true)?;
+        check()?;
+        // Recheck the first files after hashing the last, without reopening the lock.
+        self.stage.check()?;
+        directory(self.snapshot.source)?;
+        for (relative, entry) in &self.snapshot.entries {
+            entry
+                .source
+                .check(metadata(&self.snapshot.source.join(relative))?)?;
+            if let Some(copied) = &entry.copied {
+                copied.check(metadata(&staged.join(relative))?)?;
+            }
+        }
+        self.snapshot.check_lock()?;
+        self.stage.check()
+    }
+
+    fn publish(self, folder: &str) -> io::Result<String> {
+        self.publish_checked(folder, &self.stage.path().join("world"), || Ok(()))
+    }
+
+    fn publish_checked(
+        &self,
+        folder: &str,
+        staged: &Path,
+        check: impl Fn() -> io::Result<()>,
+    ) -> io::Result<String> {
+        self.stage.check()?;
         let mut name = folder.to_owned();
         let mut path = self.stage.path().with_file_name(&name);
         let mut index = 1;
@@ -600,9 +718,8 @@ impl<'a> StagedWorld<'a> {
                 if e.kind() != ErrorKind::NotFound {
                     return Err(e);
                 }
-                self.verify(&staged)?;
-                self.stage.check()?;
-                match move_new(&staged, &path) {
+                self.verify(&check)?;
+                match move_new(staged, &path) {
                     Ok(()) => return Ok(name),
                     Err(e) if e.kind() == ErrorKind::AlreadyExists => (),
                     Err(e) => return Err(e),
@@ -619,24 +736,49 @@ impl<'a> StagedWorld<'a> {
     }
 }
 
+fn same_directory(first: &Metadata, second: &Metadata) -> io::Result<bool> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok((first.dev(), first.ino()) == (second.dev(), second.ino()))
+    }
+    #[cfg(windows)]
+    {
+        Ok(first.created()? == second.created()?)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        Err(io::Error::other("Cannot identify world storage"))
+    }
+}
+
 struct Stage {
     dir: tempfile::TempDir,
     meta: Metadata,
+    parent: Metadata,
+    world: Option<Metadata>,
 }
 
 impl Stage {
     fn new(parent: &Path) -> io::Result<Self> {
-        directory(parent)?;
+        let parent_meta = checked_metadata(parent)?;
+        if !parent_meta.is_dir() {
+            return Err(io::Error::other("Not a world directory"));
+        }
         #[cfg(unix)]
         let dir = tempfile::Builder::new()
             .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
             .tempdir_in(parent)?;
         #[cfg(not(unix))]
         let dir = tempfile::tempdir_in(parent)?;
-        Ok(Self {
+        let stage = Self {
             meta: checked_metadata(dir.path())?,
             dir,
-        })
+            parent: parent_meta,
+            world: None,
+        };
+        stage.check()?;
+        Ok(stage)
     }
 
     fn path(&self) -> &Path {
@@ -645,16 +787,17 @@ impl Stage {
 
     fn check(&self) -> io::Result<()> {
         let meta = checked_metadata(self.path())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            if (meta.dev(), meta.ino()) != (self.meta.dev(), self.meta.ino()) {
-                return Err(io::Error::other(CHANGED));
-            }
-        }
-        #[cfg(windows)]
-        if meta.created()? != self.meta.created()? {
+        let parent = metadata(self.path().parent().unwrap())?;
+        if !same_directory(&self.meta, &meta)? || !same_directory(&self.parent, &parent)? {
             return Err(io::Error::other(CHANGED));
+        }
+        if let Some(world) = &self.world {
+            match metadata(&self.path().join("world")) {
+                Ok(current) if same_directory(world, &current)? => (),
+                // Publishing a save moves just world/ out of the private stage.
+                Err(e) if e.kind() == ErrorKind::NotFound => (),
+                _ => return Err(io::Error::other(CHANGED)),
+            }
         }
         Ok(())
     }
@@ -903,6 +1046,95 @@ mod tests {
             assert!(staged.publish("Valley").is_err());
             assert_eq!(fs::read_dir(&output).unwrap().count(), 0);
         }
+    }
+
+    #[test]
+    fn equal_length_corruption_on_either_side_fails_even_with_matching_stamps() {
+        let game = tempfile::tempdir().unwrap();
+        let world = save(game.path());
+        let output = game.path().join("backups");
+        let region = Path::new("region/r.0.0.mca");
+        for source in [false, true] {
+            let mut staged = StagedWorld::new(&world, &output, None).unwrap();
+            let path = if source {
+                world.join(region)
+            } else {
+                staged.stage.path().join("world").join(region)
+            };
+            fs::write(&path, b"tampered").unwrap();
+            // Model a filesystem whose timestamps do not distinguish the writes.
+            let stamp = Stamp::new(metadata(&path).unwrap()).unwrap();
+            let entry = staged.snapshot.entries.get_mut(region).unwrap();
+            if source {
+                entry.source = stamp;
+            } else {
+                entry.copied = Some(stamp);
+            }
+            assert_eq!(staged.publish("Valley").unwrap_err().to_string(), CHANGED);
+            assert_eq!(fs::read_dir(&output).unwrap().count(), 0);
+            let expected = if source { b"tampered" } else { b"original" };
+            assert_eq!(fs::read(world.join(region)).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn moving_the_source_or_reparenting_the_stage_aborts_publication() {
+        let game = tempfile::tempdir().unwrap();
+        let world = save(game.path());
+        let output = game.path().join("backups");
+        let staged = StagedWorld::new(&world, &output, None).unwrap();
+        let moved = game.path().join("moved");
+        fs::rename(&world, &moved).unwrap();
+        save(game.path());
+        fs::write(world.join("level.dat"), b"replacement").unwrap();
+        assert!(staged.publish("Valley").is_err());
+        assert_eq!(fs::read(moved.join("level.dat")).unwrap(), b"damaged");
+        assert_eq!(fs::read(world.join("level.dat")).unwrap(), b"replacement");
+        assert_eq!(fs::read_dir(&output).unwrap().count(), 0);
+
+        let staged = StagedWorld::new(&world, &output, None).unwrap();
+        let displaced = game.path().join("displaced");
+        fs::rename(&output, &displaced).unwrap();
+        fs::create_dir(&output).unwrap();
+        let path = staged.stage.path();
+        fs::rename(displaced.join(path.file_name().unwrap()), path).unwrap();
+        assert!(staged.publish("Valley").is_err());
+        assert!(!output.join("Valley").exists());
+        assert_eq!(fs::read(world.join("level.dat")).unwrap(), b"replacement");
+    }
+
+    #[test]
+    fn cleanup_does_not_delete_a_world_moved_over_the_staged_payload() {
+        let game = tempfile::tempdir().unwrap();
+        let world = save(game.path());
+        let output = game.path().join("backups");
+        let staged = StagedWorld::new(&world, &output, None).unwrap();
+        let payload = staged.stage.path().join("world");
+        fs::rename(&payload, game.path().join("displaced")).unwrap();
+        fs::rename(&world, &payload).unwrap();
+        assert!(staged.publish("Valley").is_err());
+        assert_eq!(
+            fs::read(payload.join("region/r.0.0.mca")).unwrap(),
+            b"original"
+        );
+        assert!(!output.join("Valley").exists());
+    }
+
+    #[test]
+    fn trial_copy_skips_a_busy_destination_and_does_not_share_writes() {
+        let game = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let world = save(game.path());
+        let occupied = save(other.path());
+        let guard = File::create_new(occupied.join("session.lock")).unwrap();
+        guard.lock().unwrap();
+        let folder = copy(game.path(), "Valley", other.path(), "copy").unwrap();
+        assert_eq!(folder, "Valley (2)");
+        let trial = other.path().join("saves").join(folder);
+        fs::write(trial.join("level.dat"), b"upgraded").unwrap();
+        assert_eq!(fs::read(world.join("level.dat")).unwrap(), b"damaged");
+        assert_eq!(fs::read(occupied.join("level.dat")).unwrap(), b"damaged");
+        assert!(!world.join("session.lock").exists());
     }
 
     fn rejects_mutation(mutate: impl FnOnce(&Path)) {

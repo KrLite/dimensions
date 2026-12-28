@@ -1,6 +1,7 @@
 use crate::frb_generated::StreamSink;
 use dimensions_core::{
     accounts, assets, curseforge, library, migration, modrinth, mods, network, pack, preferences,
+    removal,
     runtime::{self, Phase},
     server_book, world_index, worlds,
 };
@@ -471,6 +472,185 @@ pub fn configure_library_world(
     let root = data(preview)?;
     let _stable = storage(&root, false)?;
     world_index::configure(&root, &id, independent, default_instance)
+}
+
+pub struct WorldTarget {
+    pub instance_id: String,
+    pub world_id: String,
+    pub folder: String,
+    pub direct: bool,
+    pub requires_copy: bool,
+}
+
+fn world_target(w: world_index::WorldTarget) -> WorldTarget {
+    WorldTarget {
+        instance_id: w.instance_id,
+        world_id: w.world_id,
+        folder: w.folder,
+        direct: w.direct,
+        requires_copy: w.requires_copy,
+    }
+}
+
+pub fn resolve_library_world(
+    preview: bool,
+    id: String,
+    instance_id: Option<String>,
+) -> Result<WorldTarget, String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    world_index::resolve(&root, &id, instance_id.as_deref()).map(world_target)
+}
+
+pub fn copy_library_world(
+    preview: bool,
+    id: String,
+    instance_id: String,
+) -> Result<WorldTarget, String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    world_index::copy_to(&root, &id, &instance_id).map(world_target)
+}
+
+pub struct RecentPlay {
+    pub instance_id: String,
+    pub world_id: Option<String>,
+    pub server_id: Option<String>,
+}
+
+pub fn recent_play(preview: bool) -> Result<Option<RecentPlay>, String> {
+    let root = data(preview)?;
+    Ok(runtime::recent_play(&root)?.map(|p| RecentPlay {
+        instance_id: p.instance_id,
+        world_id: p.world_id,
+        server_id: p.server_id,
+    }))
+}
+
+pub struct RemovalWorld {
+    pub id: String,
+    pub name: String,
+    pub folder: String,
+    pub independent: bool,
+}
+
+pub struct RemovalPreview {
+    pub instance_id: String,
+    pub name: String,
+    pub target: Option<String>,
+    pub worlds: Vec<RemovalWorld>,
+    pub fingerprint: String,
+}
+
+pub struct MigratedWorld {
+    pub source_id: String,
+    pub id: String,
+    pub folder: String,
+    pub sha256: String,
+}
+
+pub struct RemovalReceipt {
+    pub removal_id: String,
+    pub preview: RemovalPreview,
+    pub copies: Vec<MigratedWorld>,
+}
+
+fn removal_preview(p: removal::Preview) -> RemovalPreview {
+    RemovalPreview {
+        instance_id: p.instance_id,
+        name: p.name,
+        target: p.target,
+        fingerprint: p.fingerprint,
+        worlds: p
+            .worlds
+            .into_iter()
+            .map(|w| RemovalWorld {
+                id: w.id,
+                name: w.name,
+                folder: w.folder,
+                independent: w.independent,
+            })
+            .collect(),
+    }
+}
+
+fn receipt(r: removal::Receipt) -> RemovalReceipt {
+    RemovalReceipt {
+        removal_id: r.removal_id,
+        preview: removal_preview(r.preview),
+        copies: r
+            .copies
+            .into_iter()
+            .map(|w| MigratedWorld {
+                source_id: w.source_id,
+                id: w.id,
+                folder: w.folder,
+                sha256: w.sha256,
+            })
+            .collect(),
+    }
+}
+
+pub fn preview_instance_removal(
+    preview: bool,
+    id: String,
+    target: Option<String>,
+) -> Result<RemovalPreview, String> {
+    removal::preview(&data(preview)?, &id, target.as_deref()).map(removal_preview)
+}
+
+pub fn confirm_instance_removal(
+    preview: bool,
+    id: String,
+    target: Option<String>,
+    fingerprint: String,
+    confirmed_private: Vec<String>,
+) -> Result<RemovalReceipt, String> {
+    removal::confirm(
+        &data(preview)?,
+        &id,
+        target.as_deref(),
+        &fingerprint,
+        &confirmed_private,
+    )
+    .map(receipt)
+}
+
+pub fn removed_instances(preview: bool) -> Result<Vec<RemovalReceipt>, String> {
+    Ok(removal::removed(&data(preview)?)?
+        .into_iter()
+        .map(receipt)
+        .collect())
+}
+
+pub fn restore_removed_instance(
+    preview: bool,
+    removal_id: String,
+) -> Result<RemovalReceipt, String> {
+    removal::restore(&data(preview)?, &removal_id).map(receipt)
+}
+
+pub fn backup_world_external(
+    preview: bool,
+    id: String,
+    folder: String,
+    directory: String,
+) -> Result<String, String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    let _instance = runtime::instance_lock(&root, &id)?;
+    worlds::backup_external(&world_game(&root, &id)?, &folder, Path::new(&directory))
+}
+
+pub fn restore_world_external(
+    preview: bool,
+    id: String,
+    directory: String,
+) -> Result<String, String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    let _instance = runtime::instance_lock(&root, &id)?;
+    worlds::restore_external(&world_game(&root, &id)?, Path::new(&directory))
 }
 
 pub fn save_library_server(
@@ -963,6 +1143,7 @@ pub fn launch(
     offline: bool,
     mirror: bool,
     server: Option<String>,
+    world_id: Option<String>,
     sink: StreamSink<Progress>,
 ) {
     // The bridge pool can be as small as two workers. Waiting for the JVM
@@ -979,8 +1160,20 @@ pub fn launch(
     let result = std::thread::Builder::new()
         .name("Minecraft session".into())
         .spawn(move || {
-            let result = launch_mode(account.as_deref(), demo, offline)
-                .and_then(|mode| run(id, preview, mode, mirror, &sink, &cancel, server.as_deref()));
+            let result = launch_mode(account.as_deref(), demo, offline).and_then(|mode| {
+                run(
+                    id,
+                    preview,
+                    mode,
+                    mirror,
+                    &sink,
+                    &cancel,
+                    runtime::Destination {
+                        server: server.as_deref(),
+                        world_id: world_id.as_deref(),
+                    },
+                )
+            });
             let mut guard = PREPARING.lock().unwrap();
             if guard
                 .as_ref()
@@ -1031,7 +1224,7 @@ fn run(
     mirror: bool,
     sink: &StreamSink<Progress>,
     cancel: &AtomicBool,
-    server: Option<&str>,
+    target: runtime::Destination<'_>,
 ) -> Result<(), String> {
     let root = data(preview)?;
     let _stable = storage(&root, false)?;
@@ -1084,7 +1277,7 @@ fn run(
                 cancel.store(true, Ordering::Release);
             }
         },
-        server,
+        target,
     );
     // Index newly created saves even after a crash. An indexing failure must
     // never replace the process result or make a successful game look failed.

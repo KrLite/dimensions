@@ -61,6 +61,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LaunchSettings dco_decode_box_autoadd_launch_settings(dynamic raw);
 
   @protected
+  RecentPlay dco_decode_box_autoadd_recent_play(dynamic raw);
+
+  @protected
   DependencyIssue dco_decode_dependency_issue(dynamic raw);
 
   @protected
@@ -136,6 +139,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<LocalPack> dco_decode_list_local_pack(dynamic raw);
 
   @protected
+  List<MigratedWorld> dco_decode_list_migrated_world(dynamic raw);
+
+  @protected
   List<ModIssue> dco_decode_list_mod_issue(dynamic raw);
 
   @protected
@@ -160,6 +166,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RecentProject> dco_decode_list_recent_project(dynamic raw);
 
   @protected
+  List<RemovalReceipt> dco_decode_list_removal_receipt(dynamic raw);
+
+  @protected
+  List<RemovalWorld> dco_decode_list_removal_world(dynamic raw);
+
+  @protected
   List<RequiredMod> dco_decode_list_required_mod(dynamic raw);
 
   @protected
@@ -170,6 +182,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LocalPack dco_decode_local_pack(dynamic raw);
+
+  @protected
+  MigratedWorld dco_decode_migrated_world(dynamic raw);
 
   @protected
   MigrationReview dco_decode_migration_review(dynamic raw);
@@ -202,6 +217,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Instance? dco_decode_opt_box_autoadd_instance(dynamic raw);
 
   @protected
+  RecentPlay? dco_decode_opt_box_autoadd_recent_play(dynamic raw);
+
+  @protected
   PackEvent dco_decode_pack_event(dynamic raw);
 
   @protected
@@ -223,7 +241,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Project dco_decode_project(dynamic raw);
 
   @protected
+  RecentPlay dco_decode_recent_play(dynamic raw);
+
+  @protected
   RecentProject dco_decode_recent_project(dynamic raw);
+
+  @protected
+  RemovalPreview dco_decode_removal_preview(dynamic raw);
+
+  @protected
+  RemovalReceipt dco_decode_removal_receipt(dynamic raw);
+
+  @protected
+  RemovalWorld dco_decode_removal_world(dynamic raw);
 
   @protected
   RequiredMod dco_decode_required_mod(dynamic raw);
@@ -257,6 +287,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   World dco_decode_world(dynamic raw);
+
+  @protected
+  WorldTarget dco_decode_world_target(dynamic raw);
 
   @protected
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
@@ -304,6 +337,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LaunchSettings sse_decode_box_autoadd_launch_settings(
     SseDeserializer deserializer,
   );
+
+  @protected
+  RecentPlay sse_decode_box_autoadd_recent_play(SseDeserializer deserializer);
 
   @protected
   DependencyIssue sse_decode_dependency_issue(SseDeserializer deserializer);
@@ -391,6 +427,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<LocalPack> sse_decode_list_local_pack(SseDeserializer deserializer);
 
   @protected
+  List<MigratedWorld> sse_decode_list_migrated_world(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<ModIssue> sse_decode_list_mod_issue(SseDeserializer deserializer);
 
   @protected
@@ -417,6 +458,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<RemovalReceipt> sse_decode_list_removal_receipt(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<RemovalWorld> sse_decode_list_removal_world(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<RequiredMod> sse_decode_list_required_mod(SseDeserializer deserializer);
 
   @protected
@@ -427,6 +478,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LocalPack sse_decode_local_pack(SseDeserializer deserializer);
+
+  @protected
+  MigratedWorld sse_decode_migrated_world(SseDeserializer deserializer);
 
   @protected
   MigrationReview sse_decode_migration_review(SseDeserializer deserializer);
@@ -459,6 +513,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Instance? sse_decode_opt_box_autoadd_instance(SseDeserializer deserializer);
 
   @protected
+  RecentPlay? sse_decode_opt_box_autoadd_recent_play(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PackEvent sse_decode_pack_event(SseDeserializer deserializer);
 
   @protected
@@ -480,7 +539,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Project sse_decode_project(SseDeserializer deserializer);
 
   @protected
+  RecentPlay sse_decode_recent_play(SseDeserializer deserializer);
+
+  @protected
   RecentProject sse_decode_recent_project(SseDeserializer deserializer);
+
+  @protected
+  RemovalPreview sse_decode_removal_preview(SseDeserializer deserializer);
+
+  @protected
+  RemovalReceipt sse_decode_removal_receipt(SseDeserializer deserializer);
+
+  @protected
+  RemovalWorld sse_decode_removal_world(SseDeserializer deserializer);
 
   @protected
   RequiredMod sse_decode_required_mod(SseDeserializer deserializer);
@@ -514,6 +585,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   World sse_decode_world(SseDeserializer deserializer);
+
+  @protected
+  WorldTarget sse_decode_world_target(SseDeserializer deserializer);
 
   @protected
   void sse_encode_AnyhowException(
@@ -572,6 +646,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_launch_settings(
     LaunchSettings self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_recent_play(
+    RecentPlay self,
     SseSerializer serializer,
   );
 
@@ -687,6 +767,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_migrated_world(
+    List<MigratedWorld> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_mod_issue(List<ModIssue> self, SseSerializer serializer);
 
   @protected
@@ -726,6 +812,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_removal_receipt(
+    List<RemovalReceipt> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_removal_world(
+    List<RemovalWorld> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_required_mod(
     List<RequiredMod> self,
     SseSerializer serializer,
@@ -742,6 +840,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_local_pack(LocalPack self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_migrated_world(MigratedWorld self, SseSerializer serializer);
 
   @protected
   void sse_encode_migration_review(
@@ -783,6 +884,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_recent_play(
+    RecentPlay? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_pack_event(PackEvent self, SseSerializer serializer);
 
   @protected
@@ -804,7 +911,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_project(Project self, SseSerializer serializer);
 
   @protected
+  void sse_encode_recent_play(RecentPlay self, SseSerializer serializer);
+
+  @protected
   void sse_encode_recent_project(RecentProject self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_removal_preview(
+    RemovalPreview self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_removal_receipt(
+    RemovalReceipt self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_removal_world(RemovalWorld self, SseSerializer serializer);
 
   @protected
   void sse_encode_required_mod(RequiredMod self, SseSerializer serializer);
@@ -841,6 +966,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_world(World self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_world_target(WorldTarget self, SseSerializer serializer);
 }
 
 // Section: wire_class

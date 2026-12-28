@@ -103,6 +103,7 @@ impl<'a> Save<'a> {
     }
 
     fn backup_then(&self, change: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+        let _lease = crate::runtime::world_lease::write(&self.world)?;
         self.check()?;
         let path = self.world.join("session.lock");
         let existing = session(&path)?;

@@ -363,22 +363,26 @@ fn command(
     Ok(cmd)
 }
 
-fn check_exit(game: &Path, status: ExitStatus) -> Result<bool, String> {
+fn startup_log(game: &Path) -> Result<Vec<u8>, String> {
     let mut file = File::open(game.join("launcher.log")).map_err(message)?;
     let mut bytes = Vec::new();
     Read::by_ref(&mut file)
         .take(4 * 1024 * 1024)
         .read_to_end(&mut bytes)
         .map_err(message)?;
+    Ok(bytes)
+}
+
+fn rendered(log: &str) -> bool {
+    log.lines().any(|line| {
+        line.contains("[Render thread/INFO]: Created: ")
+            && line.contains("minecraft:textures/atlas/gui.png-atlas")
+    })
+}
+
+fn check_exit(game: &Path, status: ExitStatus) -> Result<bool, String> {
+    let bytes = startup_log(game)?;
     let log = String::from_utf8_lossy(&bytes);
-    if status.success()
-        && log.lines().any(|line| {
-            line.contains("[Render thread/INFO]: Created: ")
-                && line.contains("minecraft:textures/atlas/gui.png-atlas")
-        })
-    {
-        return Ok(true);
-    }
     if log.contains("GLFW error 65545: NSGL: Failed to find a suitable pixel format") {
         return Err("Minecraft could not create an accelerated OpenGL window. Try a Mac with hardware OpenGL support.".into());
     }
@@ -395,6 +399,21 @@ fn check_exit(game: &Path, status: ExitStatus) -> Result<bool, String> {
 
     // Minecraft can catch a startup failure and return normally. Missing UI evidence
     // alone isn't a failure: the player may have closed the window during startup.
+    if rendered(&log) {
+        let tail = read_tail(game)?;
+        if [
+            "---- Minecraft Crash Report ----",
+            "#@!@# Game crashed!",
+            "Encountered an unexpected exception",
+            "Exception in thread \"main\"",
+        ]
+        .iter()
+        .any(|msg| log.contains(msg) || tail.contains(msg))
+        {
+            return Err("Minecraft crashed after startup. Check the session log.".into());
+        }
+        return Ok(true);
+    }
     if let Some(reason) = crate::diagnostics::diagnose(&log) {
         return Err(reason.into());
     }
@@ -493,6 +512,14 @@ impl<'a> Launch<'a> {
 }
 
 mod join;
+pub(crate) fn supports_quick_play(version: &str) -> bool {
+    !version
+        .strip_prefix("1.")
+        .and_then(|v| v.split('.').next()?.parse::<u32>().ok())
+        .is_some_and(|minor| minor < 20)
+}
+mod quick_play;
+pub use quick_play::{RecentPlay, recent_play};
 
 pub(super) fn valid_server_address(address: &str) -> bool {
     join::valid(address)
@@ -536,26 +563,19 @@ fn record_played(root: &Path, id: &str, development: bool) -> Result<(), String>
     library::played(&root.join("instances"), id)
 }
 
+pub(crate) mod world_lease;
+
 #[cfg(unix)]
-fn spawn_locked(
+fn inherit_locks(
     cmd: &mut Command,
-    root: &Path,
-    instance: &File,
-) -> io::Result<std::process::Child> {
-    use std::os::{fd::AsRawFd, unix::process::CommandExt};
-    let storage = File::options()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(root.join("storage.lock"))?;
-    storage.try_lock_shared()?;
-    let descriptors = [instance.as_raw_fd(), storage.as_raw_fd()];
-    // Only the forked child clears CLOEXEC. Both open descriptions stay locked
-    // after launcher exit without leaking them to concurrent launcher spawns.
+    descriptors: impl AsRef<[std::os::fd::RawFd]> + Send + Sync + 'static,
+) {
+    use std::os::unix::process::CommandExt;
+    // Only the forked child clears CLOEXEC. The caller holds every file through
+    // spawn; fcntl is async-signal-safe and the descriptor list is built before fork.
     unsafe {
         cmd.pre_exec(move || {
-            for fd in descriptors {
+            for &fd in descriptors.as_ref() {
                 if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
                     return Err(io::Error::last_os_error());
                 }
@@ -563,7 +583,29 @@ fn spawn_locked(
             Ok(())
         });
     }
+}
+
+#[cfg(unix)]
+fn spawn_locked(
+    cmd: &mut Command,
+    root: &Path,
+    instance: &File,
+) -> io::Result<std::process::Child> {
+    use std::os::fd::AsRawFd;
+    let storage = File::options()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(root.join("storage.lock"))?;
+    storage.try_lock_shared()?;
+    inherit_locks(cmd, [instance.as_raw_fd(), storage.as_raw_fd()]);
     cmd.spawn()
+}
+
+pub struct Destination<'a> {
+    pub server: Option<&'a str>,
+    pub world_id: Option<&'a str>,
 }
 
 pub fn run(
@@ -573,12 +615,21 @@ pub fn run(
     mirror: bool,
     cancel: &AtomicBool,
     report: &Report<'_>,
-    server: Option<&str>,
+    target: Destination<'_>,
 ) -> Result<(), String> {
     let _instance = instance_lock(root, id)?;
     let preparation = lock(root)?;
     let row = instance(root, id)?;
     let development = migration::development(root, &row)?;
+    let Destination { server, world_id } = target;
+    if world_id.is_some()
+        && (server.is_some()
+            || development.is_some()
+            || matches!(mode, Launch::Demo | Launch::Verify))
+    {
+        return Err("Choose a saved world and a regular account without a server".into());
+    }
+    let regular = development.is_none() && !matches!(mode, Launch::Demo | Launch::Verify);
     validate_launch(&mode, development.is_some(), server)?;
     let cache = directory(root, "runtime")?;
     let installed = crate::network::with_settings(root, || {
@@ -644,15 +695,26 @@ pub fn run(
             .or(server),
     )?;
     cmd.stdout(log.try_clone().map_err(message)?).stderr(log);
+    // Even a server launch can return to the single-player menu.
+    let worlds = if development.is_none() {
+        world_lease::for_game(&game).map_err(|e| format!("Cannot secure saved worlds: {e}"))?
+    } else {
+        Vec::new()
+    };
+    let evidence = if regular {
+        quick_play::prepare(&mut cmd, root, &row, &game, temp.path(), world_id)?
+    } else {
+        None
+    };
     #[cfg(unix)]
-    let spawned = spawn_locked(&mut cmd, root, &_instance);
+    let spawned = world_lease::spawn(cmd, root, &_instance, &worlds);
     #[cfg(not(unix))]
     let spawned = cmd.spawn();
     let mut child = spawned.map_err(|e| format!("Could not start Java: {e}"))?;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let _record = reconnect::register(root, id, child.id(), identity.is_none());
     #[cfg(windows)]
-    let _record = match windows::handoff(root, &game, id, &mut child, identity.is_none()) {
+    let _record = match windows::handoff(root, &game, id, &mut child, identity.is_none(), &worlds) {
         Ok(record) => record,
         Err(error) => {
             drop(child.stdin.take());
@@ -668,8 +730,13 @@ pub fn run(
     drop(preparation);
     report(Phase::Running(child.id()), 0, 0, 0, 0);
     let status = child.wait().map_err(message)?;
-    if check_exit(&game, status)? {
-        record_played(root, id, development.is_some())?;
+    if check_exit(&game, status)? && regular && !cancel.load(Ordering::Acquire) {
+        let target = evidence
+            .as_deref()
+            .and_then(|file| quick_play::confirmed(root, &row, file));
+        drop(worlds);
+        drop(_instance);
+        quick_play::settle(root, id, target)?;
     }
     Ok(())
 }
@@ -1314,6 +1381,7 @@ mod tests {
             "[Render thread/INFO]: Stopping!"
         );
         assert!(exit(normal_quit).unwrap());
+        assert!(exit(&format!("{normal_quit}\n#@!@# Game crashed!")).is_err());
     }
 
     #[test]

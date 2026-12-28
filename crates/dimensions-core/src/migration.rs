@@ -419,9 +419,11 @@ impl Tree {
                 if relative
                     .parent()
                     .is_some_and(|p| p.as_os_str().eq_ignore_ascii_case("saves"))
-                    && let Some(lock) = crate::worlds::lock_session(&path.join("session.lock"))?
                 {
-                    world_locks.push(lock);
+                    world_locks.push(crate::runtime::world_lease::read(path)?);
+                    if let Some(lock) = crate::worlds::lock_session(&path.join("session.lock"))? {
+                        world_locks.push(lock);
+                    }
                 }
                 if !relative.as_os_str().is_empty() {
                     fs::create_dir(destination.join(relative))?;

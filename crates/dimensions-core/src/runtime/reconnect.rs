@@ -113,8 +113,14 @@ fn inspect(root: &Path, game: &Path, id: &str, path: &Path) -> Option<LiveGame> 
         return None;
     }
     if ended {
-        if let Ok(text) = super::read_tail(game)
+        if !record.demo
+            && let Ok(text) = super::read_tail(game)
             && text.contains("[Render thread/INFO]: Stopping!")
+            && !text.contains("---- Minecraft Crash Report ----")
+            && !text.contains("#@!@# Game crashed!")
+            && !text.contains("Encountered an unexpected exception")
+            && super::startup_log(game)
+                .is_ok_and(|bytes| super::rendered(&String::from_utf8_lossy(&bytes)))
             && let Ok(row) = super::instance(root, id)
             && let Ok(None) = migration::development(root, &row)
         {

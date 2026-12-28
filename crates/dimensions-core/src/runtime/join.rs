@@ -31,11 +31,7 @@ pub(super) fn valid(server: &str) -> bool {
 pub(super) fn arguments(cmd: &mut std::process::Command, version: &str, server: &str) {
     // Quick Play replaced --server/--port in 1.20. The address was validated
     // before preparation, including brackets around IPv6 literals.
-    if version
-        .strip_prefix("1.")
-        .and_then(|v| v.split('.').next()?.parse::<u32>().ok())
-        .is_some_and(|minor| minor < 20)
-    {
+    if !super::supports_quick_play(version) {
         let (host, port) = server
             .rsplit_once(':')
             .filter(|(_, port)| !port.contains(']'))

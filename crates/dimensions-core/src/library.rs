@@ -150,6 +150,8 @@ pub struct Instance {
     pub(crate) development: bool,
     #[serde(default)]
     pub last_played: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) last_target: Option<PlayedTarget>,
     #[serde(default)]
     pub pinned: bool,
     #[serde(default)]
@@ -221,6 +223,11 @@ fn load(root: &Path, id: &str) -> Result<Record, String> {
         return Err("Not an instance file".into());
     }
     read_record(&path, id)
+}
+
+// Removal also needs archived records, including while holding the library lock.
+pub(crate) fn removal_instance(root: &Path, id: &str) -> Result<Instance, String> {
+    Ok(load(root, id)?.instance)
 }
 
 fn scan(root: &Path, mut visit: impl FnMut(Record)) -> Result<(), String> {
@@ -447,6 +454,7 @@ fn create_record(
         launch,
         development,
         last_played: 0,
+        last_target: None,
         pinned: false,
         icon,
         group,
@@ -481,7 +489,7 @@ fn lock_exists(path: &Path) -> io::Result<bool> {
 
 // Lock a stable file, not the JSON inode replaced by each edit. This also
 // serializes pin ordering and prevents a launch from reverting a settings edit.
-fn lock(root: &Path) -> io::Result<File> {
+pub(crate) fn lock(root: &Path) -> io::Result<File> {
     check_root(root)?;
     let path = root.join(".lock");
     lock_exists(&path)?;
@@ -672,8 +680,23 @@ fn write_batch(root: &Path, changes: &[Record]) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum PlayedTarget {
+    World(String),
+    Server { id: String, address: String },
+}
+
 pub fn played(root: &Path, id: &str) -> Result<(), String> {
+    record_success(root, id, None)
+}
+
+pub(crate) fn record_success(
+    root: &Path,
+    id: &str,
+    target: Option<PlayedTarget>,
+) -> Result<(), String> {
     change(root, id, |record| {
+        record.instance.last_target = target;
         record.instance.last_played = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|e| e.to_string())?
@@ -879,6 +902,7 @@ mod tests {
             java: JavaSettings::default(),
             icon: None,
             group: String::new(),
+            last_target: None,
             ..original
         };
         assert_eq!(

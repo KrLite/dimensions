@@ -29,6 +29,7 @@ pub mod preferences;
 mod process_stamp;
 pub mod projects;
 pub mod quilt;
+pub mod removal;
 pub mod requirements;
 pub mod reuse;
 pub mod runtime;

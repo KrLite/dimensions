@@ -251,92 +251,69 @@ class _PlayerHead extends StatefulWidget {
 }
 
 class _PlayerHeadState extends State<_PlayerHead> {
-  ui.Image? face;
-  int revision = 0;
-  bool uploading = false;
+  OfflineSkin? local;
+  ImageProvider? skin;
+
   @override
   void initState() {
     super.initState();
     load();
   }
 
-  Future<void> load({String? source}) async {
-    final request = ++revision;
-    final id = widget.profile.id;
-    try {
-      final path = source == null
-          ? await accountSkin(preview: _preview, id: id)
-          : await importAccountSkin(preview: _preview, id: id, path: source);
-      if (path == null || !mounted || request != revision) return;
-      final codec = await ui.instantiateImageCodec(
-        await File(path).readAsBytes(),
-      );
+  Future<void> load() async {
+    final profile = widget.profile;
+    if (profile.local) {
       try {
-        final next = (await codec.getNextFrame()).image;
-        if (!mounted || request != revision) {
-          next.dispose();
-          return;
-        }
-        face?.dispose();
-        setState(() => face = next);
-      } finally {
-        codec.dispose();
+        final current = await offlineSkin(preview: _preview, id: profile.id);
+        if (mounted) apply(current);
+      } on AnyhowException catch (error) {
+        if (mounted) await widget.guard(() => Future.error(error));
       }
+      return;
+    }
+    String? path;
+    try {
+      path = await accountSkin(preview: _preview, id: profile.id);
     } on AnyhowException {
-      // Missing remote art must not block selecting an account while offline.
-      if (source != null) rethrow;
-    } on FileSystemException {
-      if (source != null) rethrow;
+      // An online profile can still use its default skin without a network.
+    }
+    if (mounted) {
+      setState(
+        () => skin = path == null
+            ? _javaDefault(profile.id)
+            : FileImage(File(path)),
+      );
     }
   }
 
-  Future<void> pick() => widget.guard(() async {
-    if (uploading) return;
-    uploading = true;
-    try {
-      final file = await openFile(
-        acceptedTypeGroups: const [
-          XTypeGroup(label: 'PNG', extensions: ['png']),
-        ],
-      );
-      if (mounted && file != null) await load(source: file.path);
-    } finally {
-      uploading = false;
-    }
+  void apply(OfflineSkin current) => setState(() {
+    local = current;
+    skin = _skinProvider(current);
   });
-  @override
-  void dispose() {
-    revision++;
-    face?.dispose();
-    super.dispose();
+
+  Future<void> pick() async {
+    final selected = await showFloatingDialog<OfflineSkin>(
+      context: context,
+      dismissible: false,
+      child: _SkinPicker(id: widget.profile.id, initial: local!),
+    );
+    if (mounted && selected != null) apply(selected);
   }
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.colorScheme;
-    final child = ClipRRect(
-      borderRadius: BorderRadius.circular(9),
-      child: ColoredBox(
-        color: colors.secondaryContainer,
-        child: SizedBox.square(
-          dimension: 44,
-          child: face == null
-              ? Center(
-                  child: GlyphIcon(_person, color: colors.onSecondaryContainer),
-                )
-              : CustomPaint(painter: _HeadPainter(face!)),
-        ),
-      ),
-    );
+    final source = skin;
+    if (source == null) return const SizedBox.square(dimension: 44);
+    final child = _SkinFace(source, key: ObjectKey(source), size: 44);
     if (!widget.profile.local) return IgnorePointer(child: child);
-    final label = tr('Choose skin PNG', '选取皮肤 PNG');
+    final label = tr('Change skin', '更换皮肤');
     return Tooltip(
       message: label,
       child: Semantics(
         label: label,
         child: PressSurface(
-          fill: colors.secondaryContainer,
-          shape: AppShape.all(9),
+          fill: context.colorScheme.secondaryContainer,
+          shape: AppShape.all(8),
           onPressed: widget.enabled ? pick : null,
           child: child,
         ),

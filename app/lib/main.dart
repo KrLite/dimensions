@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show AppExitResponse, ImageFilter;
-import 'dart:ui' as ui show Image, instantiateImageCodec;
+import 'dart:ui' as ui show Image;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
@@ -23,6 +23,7 @@ import 'src/rust/frb_generated.dart';
 import 'strings.dart';
 
 part 'accounts.dart';
+part 'skins.dart';
 part 'create.dart';
 part 'developer.dart';
 part 'projects.dart';

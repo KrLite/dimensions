@@ -71,7 +71,12 @@ bool _testWorlds() {
   assert(save.matches('山谷') && snapshot.matches('valley (2)'));
   assert(!save.matches(snapshot.kind.toLowerCase()));
   assert(
-    snapshot.details == '${snapshot.kind} · Valley (2) · 2026-04-12 15:05',
+    save.details ==
+        [save.kind, 'Valley (2)', '2026-04-12 14:05'].join(tr(', ', '，')),
+  );
+  assert(
+    snapshot.details ==
+        [snapshot.kind, 'Valley (2)', '2026-04-12 15:05'].join(tr(', ', '，')),
   );
   return true;
 }

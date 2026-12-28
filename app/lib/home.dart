@@ -216,7 +216,9 @@ class _HomeState extends State<Home> {
         ),
         const SizedBox(height: 7),
         Text(
-          '${current.loaderLabel}   ·   ${current.version}',
+          current.loader == 'Vanilla'
+              ? 'Minecraft ${current.version}'
+              : 'Minecraft ${current.version} (${current.loaderLabel})',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(

@@ -30,8 +30,8 @@ class _GradleRun {
     if (!finished) return tr('Running $task', '正在运行 $task');
     if (cancelled) return tr('$task stopped', '$task 已停止');
     return success
-        ? tr('Succeeded · $task', '成功 · $task')
-        : tr('Failed · $task', '失败 · $task');
+        ? tr('$task succeeded', '$task 已完成')
+        : tr('$task failed', '$task 失败');
   }
 }
 
@@ -482,8 +482,12 @@ class _ProjectsState extends State<_Projects> {
                 style: AppTextStyle.title3.of(context, emphasized: true),
               ),
               TooltipLabel(
-                [...info.environments, target.root].join(' · '),
-                maxLines: 1,
+                [
+                  if (info.environments.isNotEmpty)
+                    info.environments.join(', '),
+                  target.root,
+                ].join('\n'),
+                maxLines: 2,
                 style: context.listCaptionStyle,
               ),
             ],
@@ -716,9 +720,7 @@ class _ProjectsState extends State<_Projects> {
                     setState(() => log.origin = line);
                   }
                 },
-                child: Text(
-                  tr('Jump to error · ${line + 1}', '跳至错误 · 第 ${line + 1} 行'),
-                ),
+                child: Text(tr('Go to line ${line + 1}', '跳至第 ${line + 1} 行')),
               ),
             if (busy)
               TextButton(

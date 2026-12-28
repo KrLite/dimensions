@@ -63,6 +63,9 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
   Future<void> save({
     String? language,
     String? appearance,
+    String? appIcon,
+    String? darkAppIcon,
+    bool? useDarkAppIcon,
     int? memory,
     String? java21,
     String? java25,
@@ -74,6 +77,9 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
     final next = AppSettings(
       language: language ?? config.language,
       appearance: appearance ?? config.appearance,
+      appIcon: appIcon ?? config.appIcon,
+      darkAppIcon: darkAppIcon ?? config.darkAppIcon,
+      useDarkAppIcon: useDarkAppIcon ?? config.useDarkAppIcon,
       memoryMb: memory ?? config.memoryMb,
       java21: java21 ?? config.java21,
       java25: java25 ?? config.java25,
@@ -183,6 +189,27 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
               _Appearance(
                 value: config.appearance,
                 select: (v) => save(appearance: v),
+              ),
+              _AppIconPicker(
+                title: tr('App icon', '应用图标'),
+                value: config.appIcon,
+                select: (v) => save(appIcon: v),
+              ),
+              AnimatedSize(
+                duration: context.motionDuration(
+                  const Duration(milliseconds: 210),
+                ),
+                curve: Curves.easeOutCubic,
+                alignment: Alignment.topCenter,
+                child: config.appearance == 'system'
+                    ? _AppIconPicker(
+                        title: tr('Dark mode app icon', '深色模式应用图标'),
+                        value: config.darkAppIcon,
+                        enabled: config.useDarkAppIcon,
+                        toggle: (v) => save(useDarkAppIcon: v),
+                        select: (v) => save(darkAppIcon: v),
+                      )
+                    : const SizedBox.shrink(),
               ),
               _SettingMenu<String>(
                 glyph: _globe,
@@ -478,6 +505,122 @@ class _NetworkOptionsState extends State<_NetworkOptions> {
       );
     },
   );
+}
+
+String _activeAppIcon(AppSettings config, Brightness system) =>
+    config.appearance == 'system' &&
+        config.useDarkAppIcon &&
+        system == Brightness.dark
+    ? config.darkAppIcon
+    : config.appIcon;
+
+final _iconFolder = File(Platform.resolvedExecutable).parent.uri
+    .resolve(Platform.isMacOS ? '../Resources/icons/' : 'data/icons/');
+
+Future<void> _applyAppIcon(String id) async {
+  const channel = MethodChannel('dev.krlite.dimensions/icon');
+  final path = _iconFolder.resolve('$id.${Platform.isWindows ? 'ico' : 'png'}');
+  if (await channel.invokeMethod<bool>('set', path.toFilePath()) != true) {
+    throw tr('Could not change the app icon.', '无法更改应用图标。');
+  }
+}
+
+class _AppIconPicker extends StatelessWidget {
+  const _AppIconPicker({
+    required this.title,
+    required this.value,
+    required this.select,
+    this.enabled = true,
+    this.toggle,
+  });
+  final String title;
+  final bool enabled;
+  final ValueChanged<bool>? toggle;
+  final String value;
+  final ValueChanged<String> select;
+
+  @override
+  Widget build(BuildContext context) {
+    final names = {
+      'obsidian': tr('Obsidian', '黑曜石'),
+      'black_wool': tr('Black Wool', '黑色羊毛'),
+      'blackstone': tr('Blackstone', '黑石'),
+      'bedrock': tr('Bedrock', '基岩'),
+      'andesite': tr('Andesite', '安山岩'),
+      'diorite': tr('Diorite', '闪长岩'),
+      'calcite': tr('Calcite', '方解石'),
+      'white_wool': tr('White Wool', '白色羊毛'),
+    };
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+      child: Column(
+        spacing: 8,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Row(
+              children: [
+                Expanded(child: Text(title, style: context.listTitleStyle)),
+                if (enabled)
+                  Text(names[value]!, style: context.listSubtitleStyle),
+                if (toggle != null) ...[
+                  const SizedBox(width: 8),
+                  Semantics(
+                    label: title,
+                    child: Switch(value: enabled, onChanged: toggle),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          AnimatedOpacity(
+            opacity: enabled ? 1 : .38,
+            duration: context.motionDuration(const Duration(milliseconds: 160)),
+            child: Row(
+              spacing: 4,
+              children: [
+                for (final entry in names.entries)
+                  Expanded(
+                    child: Tooltip(
+                      message: entry.value,
+                      child: Semantics(
+                        label: entry.value,
+                        child: PressSurface(
+                          shape: AppShape.all(10),
+                          selected: entry.key == value,
+                          side: entry.key == value
+                              ? BorderSide(
+                                  color: context.colorScheme.primary,
+                                  width: 2,
+                                )
+                              : BorderSide.none,
+                          fill: const Color(0x00000000),
+                          onPressed: enabled
+                              ? () {
+                                  if (entry.key != value) select(entry.key);
+                                }
+                              : null,
+                          child: AspectRatio(
+                            aspectRatio: 1,
+                            child: Image.file(
+                              File.fromUri(
+                                _iconFolder.resolve('${entry.key}.png'),
+                              ),
+                              cacheWidth: 128,
+                              excludeFromSemantics: true,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _Appearance extends StatelessWidget {

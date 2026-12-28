@@ -5,6 +5,7 @@
 #include <flutter/flutter_view_controller.h>
 
 #include <memory>
+#include <string>
 
 #include "win32_window.h"
 
@@ -23,6 +24,10 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
+  bool SetAppIcon(const std::string& path);
+  HICON large_icon_ = nullptr;
+  HICON small_icon_ = nullptr;
+
   // The project to run.
   flutter::DartProject project_;
 

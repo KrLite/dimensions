@@ -85,6 +85,18 @@ class MainFlutterWindow: NSWindow {
       reply(nil)
     }
 
+    let icons = FlutterMethodChannel(
+      name: "dev.krlite.dimensions/icon",
+      binaryMessenger: flutterViewController.engine.binaryMessenger)
+    icons.setMethodCallHandler { call, reply in
+      guard call.method == "set", let path = call.arguments as? String else {
+        return reply(FlutterMethodNotImplemented)
+      }
+      guard let icon = NSImage(contentsOfFile: path) else { return reply(false) }
+      NSApp.applicationIconImage = icon
+      reply(true)
+    }
+
     let games = FlutterMethodChannel(
       name: "dev.krlite.dimensions/game-window",
       binaryMessenger: flutterViewController.engine.binaryMessenger)

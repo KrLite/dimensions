@@ -166,6 +166,20 @@ static void game_window_call(FlMethodChannel* channel, FlMethodCall* call,
   fl_method_call_respond_success(call, result, nullptr);
 }
 
+static void app_icon_call(FlMethodChannel* channel, FlMethodCall* call,
+                          gpointer user_data) {
+  FlValue* args = fl_method_call_get_args(call);
+  if (!g_str_equal(fl_method_call_get_name(call), "set") || !args ||
+      fl_value_get_type(args) != FL_VALUE_TYPE_STRING) {
+    fl_method_call_respond_not_implemented(call, nullptr);
+    return;
+  }
+  gboolean applied = gtk_window_set_icon_from_file(
+      GTK_WINDOW(user_data), fl_value_get_string(args), nullptr);
+  g_autoptr(FlValue) result = fl_value_new_bool(applied);
+  fl_method_call_respond_success(call, result, nullptr);
+}
+
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
@@ -212,6 +226,10 @@ static void my_application_activate(GApplication* application) {
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
 
   g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
+  g_autoptr(FlMethodChannel) icons = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "dev.krlite.dimensions/icon", FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(icons, app_icon_call, window, nullptr);
   g_autoptr(FlMethodChannel) channel = fl_method_channel_new(
       fl_engine_get_binary_messenger(fl_view_get_engine(view)),
       "dev.krlite.dimensions/game-window", FL_METHOD_CODEC(codec));

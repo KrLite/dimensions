@@ -114,7 +114,7 @@ class Workspace extends StatefulWidget {
   State<Workspace> createState() => _WorkspaceState();
 }
 
-class _WorkspaceState extends State<Workspace> {
+class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   List<Instance> rows = [];
   List<Profile> profiles = [];
   late final tabs = _SessionTabs(start: run, discard: discard);
@@ -140,9 +140,34 @@ class _WorkspaceState extends State<Workspace> {
   Timer? gameWatch;
   static const _titlebar = MethodChannel('dev.krlite.dimensions/titlebar');
 
+  String? _appliedIcon = Platform.isLinux ? null : 'obsidian';
+
+  @override
+  void didChangePlatformBrightness() => _syncAppIcon();
+
+  void _syncAppIcon() {
+    final config = _preferences.value;
+    if (config == null) return;
+    final icon = _activeAppIcon(
+      config,
+      WidgetsBinding.instance.platformDispatcher.platformBrightness,
+    );
+    if (icon == _appliedIcon) return;
+    _appliedIcon = icon;
+    unawaited(
+      _applyAppIcon(icon).catchError((Object e) {
+        if (!mounted || _appliedIcon != icon) return;
+        _appliedIcon = null;
+        setState(() => error = _message(e));
+      }),
+    );
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _preferences.addListener(_syncAppIcon);
     if (Platform.isMacOS) {
       _titlebar.setMethodCallHandler((call) async {
         if (ModalRoute.of(context)?.isCurrent != true) return;
@@ -209,6 +234,8 @@ class _WorkspaceState extends State<Workspace> {
 
   @override
   void dispose() {
+    _preferences.removeListener(_syncAppIcon);
+    WidgetsBinding.instance.removeObserver(this);
     if (Platform.isMacOS) _titlebar.setMethodCallHandler(null);
     gameWatch?.cancel();
     lifecycle.dispose();

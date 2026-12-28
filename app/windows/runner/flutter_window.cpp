@@ -5,6 +5,7 @@
 #include <tlhelp32.h>
 
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
@@ -130,7 +131,34 @@ void RegisterGameWindowChannel(flutter::FlutterEngine* engine) {
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
 
-FlutterWindow::~FlutterWindow() {}
+FlutterWindow::~FlutterWindow() {
+  if (large_icon_) DestroyIcon(large_icon_);
+  if (small_icon_) DestroyIcon(small_icon_);
+}
+
+bool FlutterWindow::SetAppIcon(const std::string& path) {
+  const auto file = std::filesystem::u8path(path);
+  auto load = [&](int metric) {
+    const int size = GetSystemMetrics(metric);
+    return static_cast<HICON>(LoadImageW(nullptr, file.c_str(), IMAGE_ICON,
+                                         size, size, LR_LOADFROMFILE));
+  };
+  HICON large = load(SM_CXICON);
+  HICON small = load(SM_CXSMICON);
+  if (!large || !small) {
+    if (large) DestroyIcon(large);
+    if (small) DestroyIcon(small);
+    return false;
+  }
+  SendMessage(GetHandle(), WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(large));
+  SendMessage(GetHandle(), WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(small));
+  // Only the file-loaded handles belong to us, not the original class icon.
+  if (large_icon_) DestroyIcon(large_icon_);
+  if (small_icon_) DestroyIcon(small_icon_);
+  large_icon_ = large;
+  small_icon_ = small;
+  return true;
+}
 
 bool FlutterWindow::OnCreate() {
   if (!Win32Window::OnCreate()) {
@@ -149,6 +177,17 @@ bool FlutterWindow::OnCreate() {
   }
   RegisterPlugins(flutter_controller_->engine());
   RegisterGameWindowChannel(flutter_controller_->engine());
+  flutter::MethodChannel<flutter::EncodableValue> icons(
+      flutter_controller_->engine()->messenger(), "dev.krlite.dimensions/icon",
+      &flutter::StandardMethodCodec::GetInstance());
+  icons.SetMethodCallHandler([this](const auto& call, auto result) {
+    const auto* path = std::get_if<std::string>(call.arguments());
+    if (call.method_name() != "set" || !path) {
+      result->NotImplemented();
+      return;
+    }
+    result->Success(flutter::EncodableValue(SetAppIcon(*path)));
+  });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {

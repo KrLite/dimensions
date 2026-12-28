@@ -134,6 +134,15 @@ pub fn cancel_gradle(id: String) -> Result<(), String> {
     dimensions_core::gradle::cancel(&id)
 }
 
+pub struct JavaRuntimeSetting {
+    pub major: u32,
+    pub path: String,
+}
+
+pub fn java_runtime_major(path: String) -> Result<u32, String> {
+    preferences::runtime_major(Path::new(&path))
+}
+
 pub struct AppSettings {
     pub app_icon: String,
     pub dark_app_icon: String,
@@ -141,8 +150,7 @@ pub struct AppSettings {
     pub language: String,
     pub appearance: String,
     pub memory_mb: u32,
-    pub java21: String,
-    pub java25: String,
+    pub java_runtimes: Vec<JavaRuntimeSetting>,
     pub games: String,
 }
 
@@ -158,8 +166,13 @@ pub fn settings_get(preview: bool) -> Result<AppSettings, String> {
         language: value.language,
         appearance: value.appearance,
         memory_mb: value.memory_mb,
-        java21: value.java21,
-        java25: value.java25,
+        java_runtimes: preferences::runtime_settings(&root.join("runtime"), value.java_runtimes)
+            .into_iter()
+            .map(|v| JavaRuntimeSetting {
+                major: v.major,
+                path: v.path,
+            })
+            .collect(),
         games: value.games,
     })
 }
@@ -186,8 +199,14 @@ pub fn settings_save(preview: bool, value: AppSettings) -> Result<(), String> {
             language: value.language,
             appearance: value.appearance,
             memory_mb: value.memory_mb,
-            java21: value.java21,
-            java25: value.java25,
+            java_runtimes: value
+                .java_runtimes
+                .into_iter()
+                .map(|v| preferences::JavaRuntimeSetting {
+                    major: v.major,
+                    path: v.path,
+                })
+                .collect(),
             games: value.games,
         },
     )

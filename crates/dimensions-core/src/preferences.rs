@@ -7,7 +7,16 @@ use tempfile::NamedTempFile;
 
 mod relocation;
 
+pub use crate::java::{runtime_major, runtime_settings};
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JavaRuntimeSetting {
+    pub major: u32,
+    pub path: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "StoredPreferences")]
 pub struct Preferences {
     pub language: String,
     pub appearance: String,
@@ -18,9 +27,45 @@ pub struct Preferences {
     #[serde(default)]
     pub use_dark_app_icon: bool,
     pub memory_mb: u32,
-    pub java21: String,
-    pub java25: String,
+    pub java_runtimes: Vec<JavaRuntimeSetting>,
     pub games: String,
+}
+
+#[derive(Deserialize)]
+struct StoredPreferences {
+    language: String,
+    appearance: String,
+    #[serde(default = "default_app_icon")]
+    app_icon: String,
+    #[serde(default = "default_app_icon")]
+    dark_app_icon: String,
+    #[serde(default)]
+    use_dark_app_icon: bool,
+    memory_mb: u32,
+    java_runtimes: Option<Vec<JavaRuntimeSetting>>,
+    java21: Option<String>,
+    java25: Option<String>,
+    games: String,
+}
+
+impl From<StoredPreferences> for Preferences {
+    fn from(p: StoredPreferences) -> Self {
+        Self {
+            language: p.language,
+            appearance: p.appearance,
+            app_icon: p.app_icon,
+            dark_app_icon: p.dark_app_icon,
+            use_dark_app_icon: p.use_dark_app_icon,
+            memory_mb: p.memory_mb,
+            games: p.games,
+            java_runtimes: p.java_runtimes.unwrap_or_else(|| {
+                [(21, p.java21), (25, p.java25)]
+                    .into_iter()
+                    .filter_map(|(major, path)| path.map(|path| JavaRuntimeSetting { major, path }))
+                    .collect()
+            }),
+        }
+    }
 }
 
 fn default_app_icon() -> String {
@@ -36,8 +81,7 @@ impl Default for Preferences {
             dark_app_icon: default_app_icon(),
             use_dark_app_icon: false,
             memory_mb: 2048,
-            java21: String::new(),
-            java25: String::new(),
+            java_runtimes: Vec::new(),
             games: String::new(),
         }
     }
@@ -69,7 +113,18 @@ impl Preferences {
         if !(1024..=32768).contains(&self.memory_mb) {
             return Err(io::Error::other("Memory must be 1024–32768 MB"));
         }
-        for path in [&self.java21, &self.java25, &self.games] {
+        let mut seen = std::collections::BTreeSet::new();
+        for entry in &self.java_runtimes {
+            if entry.major < 8 || !seen.insert(entry.major) {
+                return Err(io::Error::other("Invalid or duplicate Java major"));
+            }
+        }
+        for path in self
+            .java_runtimes
+            .iter()
+            .map(|j| &j.path)
+            .chain([&self.games])
+        {
             if !path.is_empty() {
                 absolute(Path::new(path))?;
             }
@@ -199,12 +254,10 @@ fn store(root: &Path, mut value: Preferences) -> io::Result<()> {
     };
     let moving = source.as_deref().unwrap_or(&default) != destination;
     // An unavailable JDK must not prevent resetting the other one.
-    for (path, old, major) in [
-        (&value.java21, &previous.java21, 21),
-        (&value.java25, &previous.java25, 25),
-    ] {
-        if !path.is_empty() && (moving || path != old) {
-            crate::java::configured(Path::new(path), major).map_err(io::Error::other)?;
+    for entry in &value.java_runtimes {
+        if !entry.path.is_empty() && (moving || !previous.java_runtimes.contains(entry)) {
+            crate::java::configured(Path::new(&entry.path), entry.major)
+                .map_err(io::Error::other)?;
         }
     }
     fs::create_dir_all(root)?;
@@ -461,8 +514,16 @@ mod tests {
         let target = root.join("new");
         fs::create_dir(&original).unwrap();
         let stale = Preferences {
-            java21: root.join("removed-21").to_str().unwrap().into(),
-            java25: root.join("removed-25").to_str().unwrap().into(),
+            java_runtimes: [21, 25]
+                .map(|major| JavaRuntimeSetting {
+                    major,
+                    path: root
+                        .join(format!("removed-{major}"))
+                        .to_str()
+                        .unwrap()
+                        .into(),
+                })
+                .into(),
             ..Preferences::default()
         };
         for reset_21 in [true, false] {
@@ -477,9 +538,9 @@ mod tests {
             save(&root, value.clone()).unwrap();
             value.games.clear();
             if reset_21 {
-                value.java21.clear();
+                value.java_runtimes[0].path.clear();
             } else {
-                value.java25.clear();
+                value.java_runtimes[1].path.clear();
             }
             save(&root, value.clone()).unwrap();
             assert!(save(&root, stale.clone()).is_err());

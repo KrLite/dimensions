@@ -97,6 +97,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   InstanceLayout dco_decode_instance_layout(dynamic raw);
 
   @protected
+  JavaRuntimeSetting dco_decode_java_runtime_setting(dynamic raw);
+
+  @protected
   LaunchSettings dco_decode_launch_settings(dynamic raw);
 
   @protected
@@ -125,6 +128,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<InstanceLayout> dco_decode_list_instance_layout(dynamic raw);
+
+  @protected
+  List<JavaRuntimeSetting> dco_decode_list_java_runtime_setting(dynamic raw);
 
   @protected
   List<LauncherProfile> dco_decode_list_launcher_profile(dynamic raw);
@@ -375,6 +381,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   InstanceLayout sse_decode_instance_layout(SseDeserializer deserializer);
 
   @protected
+  JavaRuntimeSetting sse_decode_java_runtime_setting(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   LaunchSettings sse_decode_launch_settings(SseDeserializer deserializer);
 
   @protected
@@ -405,6 +416,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<InstanceLayout> sse_decode_list_instance_layout(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<JavaRuntimeSetting> sse_decode_list_java_runtime_setting(
     SseDeserializer deserializer,
   );
 
@@ -698,6 +714,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_java_runtime_setting(
+    JavaRuntimeSetting self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_launch_settings(
     LaunchSettings self,
     SseSerializer serializer,
@@ -739,6 +761,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_instance_layout(
     List<InstanceLayout> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_java_runtime_setting(
+    List<JavaRuntimeSetting> self,
     SseSerializer serializer,
   );
 

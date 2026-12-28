@@ -82,11 +82,14 @@ impl JavaSettings {
         let path = if !self.path.is_empty() {
             &self.path
         } else {
-            match major {
-                21 => &global.java21,
-                25 => &global.java25,
-                _ => return Ok(None),
-            }
+            let Some(entry) = global
+                .java_runtimes
+                .iter()
+                .find(|entry| entry.major == major)
+            else {
+                return Ok(None);
+            };
+            &entry.path
         };
         if path.is_empty() {
             return Ok(None);
@@ -281,7 +284,10 @@ mod tests {
     #[test]
     fn explicit_paths_never_silently_fall_back_or_apply_to_unrelated_majors() {
         let global = preferences::Preferences {
-            java25: "missing".into(),
+            java_runtimes: vec![preferences::JavaRuntimeSetting {
+                major: 25,
+                path: "missing".into(),
+            }],
             ..Default::default()
         };
         let mut settings = JavaSettings::default();

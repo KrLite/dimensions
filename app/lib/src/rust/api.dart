@@ -49,6 +49,9 @@ Future<GradleStatus> gradleStatus({required String id}) =>
 Future<void> cancelGradle({required String id}) =>
     RustLib.instance.api.crateApiCancelGradle(id: id);
 
+Future<int> javaRuntimeMajor({required String path}) =>
+    RustLib.instance.api.crateApiJavaRuntimeMajor(path: path);
+
 Future<AppSettings> settingsGet({required bool preview}) =>
     RustLib.instance.api.crateApiSettingsGet(preview: preview);
 
@@ -900,8 +903,7 @@ class AppSettings {
   final String language;
   final String appearance;
   final int memoryMb;
-  final String java21;
-  final String java25;
+  final List<JavaRuntimeSetting> javaRuntimes;
   final String games;
 
   const AppSettings({
@@ -911,8 +913,7 @@ class AppSettings {
     required this.language,
     required this.appearance,
     required this.memoryMb,
-    required this.java21,
-    required this.java25,
+    required this.javaRuntimes,
     required this.games,
   });
 
@@ -924,8 +925,7 @@ class AppSettings {
       language.hashCode ^
       appearance.hashCode ^
       memoryMb.hashCode ^
-      java21.hashCode ^
-      java25.hashCode ^
+      javaRuntimes.hashCode ^
       games.hashCode;
 
   @override
@@ -939,8 +939,7 @@ class AppSettings {
           language == other.language &&
           appearance == other.appearance &&
           memoryMb == other.memoryMb &&
-          java21 == other.java21 &&
-          java25 == other.java25 &&
+          javaRuntimes == other.javaRuntimes &&
           games == other.games;
 }
 
@@ -1248,6 +1247,24 @@ class InstanceLayout {
           icon == other.icon &&
           group == other.group &&
           template == other.template;
+}
+
+class JavaRuntimeSetting {
+  final int major;
+  final String path;
+
+  const JavaRuntimeSetting({required this.major, required this.path});
+
+  @override
+  int get hashCode => major.hashCode ^ path.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is JavaRuntimeSetting &&
+          runtimeType == other.runtimeType &&
+          major == other.major &&
+          path == other.path;
 }
 
 class LaunchSettings {

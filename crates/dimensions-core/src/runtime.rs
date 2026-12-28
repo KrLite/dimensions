@@ -248,11 +248,13 @@ fn command(
     if !(1024..=32768).contains(&row.memory_mb) {
         return Err("Invalid memory limit".into());
     }
+    row.launch.validate(row.memory_mb)?;
     let mut cmd = game_process(&install.java, game, temp);
     if cfg!(target_os = "macos") {
         cmd.arg("-XstartOnFirstThread");
     }
-    cmd.arg("-Xms256m").arg(format!("-Xmx{}M", row.memory_mb));
+    cmd.arg(format!("-Xms{}m", row.launch.min_memory_mb))
+        .arg(format!("-Xmx{}M", row.memory_mb));
     cmd.args(&row.java.args);
     if !install.natives.is_empty() {
         let mut property = std::ffi::OsString::from("-Djava.library.path=");
@@ -340,14 +342,13 @@ fn command(
     .arg(game)
     .arg("--assetsDir")
     .arg(cache.join("assets"))
-    .args([
-        "--assetIndex",
-        &install.index,
-        "--width",
-        "960",
-        "--height",
-        "540",
-    ]);
+    .args(["--assetIndex", &install.index, "--width"])
+    .arg(row.launch.width.to_string())
+    .arg("--height")
+    .arg(row.launch.height.to_string());
+    if row.launch.fullscreen {
+        cmd.arg("--fullscreen");
+    }
     forge::game_args(&mut cmd, row)?;
     if let Loader::NeoForge(version) = &row.loader {
         cmd.args([
@@ -845,6 +846,77 @@ mod tests {
                     .contains("0.30.1")
             );
         });
+    }
+
+    #[test]
+    fn launch_options_apply_to_the_next_session_and_never_exceed_its_budget() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let id = create_instance(root);
+        let current = instance(root, &id).unwrap();
+        let settings = library::LaunchSettings {
+            width: 1440,
+            height: 900,
+            fullscreen: true,
+            min_memory_mb: 1536,
+        };
+        let guard = instance_lock(root, &id).unwrap();
+        library::save_launch(root, &id, settings).unwrap();
+        drop(guard);
+        let args = |row: &Instance| {
+            command(
+                installation(25, "release", "34"),
+                row,
+                root,
+                root,
+                root,
+                None,
+                None,
+            )
+            .unwrap()
+            .get_args()
+            .map(|a| a.to_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+        };
+        assert!(!args(&current).iter().any(|s| s == "--fullscreen"));
+        let next = instance(root, &id).unwrap();
+        let launched = args(&next);
+        assert!(launched.windows(2).any(|s| s == ["-Xms1536m", "-Xmx2048M"]));
+        assert!(
+            launched
+                .windows(5)
+                .any(|s| s == ["--width", "1440", "--height", "900", "--fullscreen"])
+        );
+        for invalid in [
+            library::LaunchSettings {
+                width: 0,
+                ..settings
+            },
+            library::LaunchSettings {
+                height: 16385,
+                ..settings
+            },
+            library::LaunchSettings {
+                min_memory_mb: 2049,
+                ..settings
+            },
+        ] {
+            assert!(library::save_launch(root, &id, invalid).is_err());
+        }
+        let dir = root.join("instances");
+        assert!(library::update(&dir, &id, "Less".into(), 1024, false, false).is_err());
+        assert_eq!(instance(root, &id).unwrap(), next);
+        assert_eq!(
+            migration::duplicate(root, &id, "Copy".into())
+                .unwrap()
+                .launch,
+            settings
+        );
+        for player in migration::develop(root, &id, 2, 1024, None).unwrap() {
+            assert_eq!(player.launch.min_memory_mb, 1024);
+            assert_eq!(player.launch.width, settings.width);
+            assert!(library::save_launch(root, &player.id, settings).is_err());
+        }
     }
 
     #[test]

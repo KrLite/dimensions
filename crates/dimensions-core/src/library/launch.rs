@@ -9,6 +9,50 @@ pub struct JavaSettings {
     pub args: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LaunchSettings {
+    pub width: u32,
+    pub height: u32,
+    pub fullscreen: bool,
+    pub min_memory_mb: u32,
+}
+
+impl Default for LaunchSettings {
+    fn default() -> Self {
+        Self {
+            width: 960,
+            height: 540,
+            fullscreen: false,
+            min_memory_mb: 256,
+        }
+    }
+}
+
+impl LaunchSettings {
+    pub(crate) fn validate(self, memory_mb: u32) -> Result<(), String> {
+        if !(320..=16384).contains(&self.width) || !(240..=16384).contains(&self.height) {
+            return Err("Choose a game resolution between 320×240 and 16384×16384".into());
+        }
+        if !(128..=memory_mb).contains(&self.min_memory_mb) {
+            return Err(format!("Initial memory must be 128–{memory_mb} MB"));
+        }
+        Ok(())
+    }
+}
+
+pub fn save_launch(root: &Path, id: &str, settings: LaunchSettings) -> Result<(), String> {
+    change(&root.join("instances"), id, |record| {
+        let row = &mut record.instance;
+        if row.archived || migration::development(root, row)?.is_some() {
+            return Err("Select an active, non-development instance".into());
+        }
+        settings.validate(row.memory_mb)?;
+        row.launch = settings;
+        Ok(())
+    })?;
+    Ok(())
+}
+
 impl JavaSettings {
     pub(super) fn inherited(&self) -> bool {
         self.path.is_empty() && self.args.is_empty()

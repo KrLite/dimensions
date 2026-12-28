@@ -215,20 +215,20 @@ fn descriptor(path: &Path) -> io::Result<(String, Stamp)> {
 #[derive(Clone, Copy)]
 enum Contents {
     Instance,
-    Development,
+    Inputs,
     Archive,
     Worlds,
 }
 
 impl Contents {
     // The game directory also serves as Java's home. Only seed game inputs;
-    // player data goes into full copies and discard archives, never test clients.
+    // player data goes into full copies and discard archives, never templates or test clients.
     fn root(self, name: &str) -> Option<Self> {
         match name {
-            "saves" | "backups" if !matches!(self, Self::Development) => Some(Self::Worlds),
+            "saves" | "backups" if !matches!(self, Self::Inputs) => Some(Self::Worlds),
             "screenshots" | "servers.dat" | "servers.dat_old" | "hotbar.nbt" | "schematics"
             | "journeymap" | "xaerowaypoints" | "xaeroworldmap" | "replay_recordings" => {
-                (!matches!(self, Self::Development)).then_some(self)
+                (!matches!(self, Self::Inputs)).then_some(self)
             }
             "launcher.log" | "logs" | "crash-reports" => {
                 matches!(self, Self::Archive).then_some(self)
@@ -244,7 +244,7 @@ impl Contents {
 
     fn excluded(self, name: &str) -> bool {
         let stem = name.trim_start_matches('.').split('.').next().unwrap();
-        if matches!(self, Self::Development)
+        if matches!(self, Self::Inputs)
             && (matches!(
                 stem,
                 "servers"
@@ -263,6 +263,7 @@ impl Contents {
                     | "replay_recordings"
                     | "runtime"
                     | "libraries"
+                    | "development"
             ) || matches!(name.rsplit_once('.'), Some((_, "mca" | "mcr" | "mcc"))))
         {
             return true;
@@ -294,6 +295,32 @@ impl Contents {
     }
 }
 
+// A mod may save a private world outside saves/. Never discard such a player
+// just because its world is not in the list of normal archived outputs.
+fn preserve_unknown_world(path: &Path, depth: usize) -> io::Result<()> {
+    if depth > 64 {
+        return Err(io::Error::other(
+            "Instance directory nesting exceeds 64 levels",
+        ));
+    }
+    if path.file_name().is_some_and(|name| {
+        name.eq_ignore_ascii_case("level.dat") || name.eq_ignore_ascii_case("level.dat_old")
+    }) {
+        return Err(io::Error::other(format!(
+            "Move the world at {} to a safe location before discarding this player",
+            path.display()
+        )));
+    }
+    let stamp = Stamp::read(path)?;
+    if stamp.directory {
+        for entry in fs::read_dir(path)? {
+            preserve_unknown_world(&entry?.path(), depth + 1)?;
+        }
+        stamp.verify(path)?;
+    }
+    Ok(())
+}
+
 #[derive(Default, Hash)]
 struct Tree {
     entries: Vec<(PathBuf, Stamp)>,
@@ -321,6 +348,10 @@ impl Tree {
             let assets = path
                 .file_name()
                 .is_some_and(|n| n.eq_ignore_ascii_case("assets"));
+            let mods = depth == 1
+                && path
+                    .file_name()
+                    .is_some_and(|n| n.eq_ignore_ascii_case("mods"));
             let mut pending = Vec::new();
             for entry in fs::read_dir(&path)? {
                 let entry = entry?;
@@ -344,10 +375,15 @@ impl Tree {
                 if depth == 0 {
                     if let Some(child) = contents.root(name) {
                         self.visit(entry.path(), depth + 1, child)?;
+                    } else if matches!(contents, Contents::Archive) {
+                        preserve_unknown_world(&entry.path(), 1)?;
                     }
                     continue;
                 }
-                if contents.excluded(name)
+                let mod_file = mods
+                    && (name.ends_with(".jar") || name.ends_with(".jar.disabled"))
+                    && entry.file_type()?.is_file();
+                if (!mod_file && contents.excluded(name))
                     || (assets
                         && matches!(
                             name,
@@ -356,7 +392,7 @@ impl Tree {
                 {
                     continue;
                 }
-                if matches!(contents, Contents::Development) {
+                if matches!(contents, Contents::Inputs) {
                     // A mod's world can have any folder name. Don't visit siblings
                     // until we know there's no level.dat in this directory.
                     if matches!(name, "level.dat" | "level.dat_old") {
@@ -601,6 +637,58 @@ fn cover(root: &Path, id: &str) -> io::Result<Option<(PathBuf, Stamp)>> {
     Ok(Some((path, stamp)))
 }
 
+pub(crate) struct GameGuard {
+    game: PathBuf,
+    lock: Option<File>,
+}
+
+impl GameGuard {
+    fn stamp(game: &Path) -> io::Result<Option<Stamp>> {
+        let Some(dir) = optional(game)? else {
+            return Ok(None);
+        };
+        if !dir.directory {
+            return Err(io::Error::other("Invalid game directory"));
+        }
+        match optional(&game.join("runtime.lock"))? {
+            Some(stamp) if stamp.directory => Err(io::Error::other("Invalid game lock")),
+            stamp => Ok(stamp),
+        }
+    }
+
+    pub(crate) fn existing(_root: &Path, games: &Path, id: &str) -> Result<Self, String> {
+        let game = games.join(id);
+        let lock = if Self::stamp(&game).map_err(message)?.is_some() {
+            // Windows also checks the lease inherited by an orphaned JVM.
+            #[cfg(windows)]
+            let file = runtime::instance_lock(_root, id)?;
+            #[cfg(not(windows))]
+            let file = {
+                let file = File::open(game.join("runtime.lock")).map_err(message)?;
+                file.try_lock()
+                    .map_err(|_| "A game or installation is already active")?;
+                file
+            };
+            Some(file)
+        } else {
+            None
+        };
+        Ok(Self { game, lock })
+    }
+
+    pub(crate) fn verify(&self) -> io::Result<()> {
+        let held = self
+            .lock
+            .as_ref()
+            .map(|f| Stamp::new(f.metadata()?))
+            .transpose()?;
+        if Self::stamp(&self.game)? != held {
+            return Err(io::Error::other("Game lock changed during the edit"));
+        }
+        Ok(())
+    }
+}
+
 fn locked_game(root: &Path, id: &str) -> Result<(PathBuf, File), String> {
     Stamp::directory(root).map_err(message)?;
     runtime::instance(root, id)?;
@@ -631,26 +719,46 @@ pub fn duplicate_as(
 ) -> Result<Instance, String> {
     let (game, _lock) = locked_game(root, id)?;
     let original = runtime::instance(root, id)?;
-    let (version, loader) = if let Some((version, loader)) = target {
+    if let Some((version, loader)) = &target {
         if development(root, &original)?.is_some() {
             return Err("Choose a non-development instance".into());
         }
-        crate::prepare_instance(&root.join("runtime"), &version, &loader)?;
-        (version, loader)
-    } else {
-        (original.version.clone(), original.loader.clone())
-    };
+        crate::prepare_instance(&root.join("runtime"), version, loader)?;
+    }
+    copy_instance(root, &game, original, name, target, Contents::Instance)
+}
+
+pub fn from_template(root: &Path, id: &str, name: String) -> Result<Instance, String> {
+    let original = runtime::instance(root, id)?;
+    if !original.template || development(root, &original)?.is_some() {
+        return Err("Select an active, non-development template".into());
+    }
+    let (game, _lock) = locked_game(root, id)?;
+    copy_instance(root, &game, original, name, None, Contents::Inputs)
+}
+
+fn copy_instance(
+    root: &Path,
+    game: &Path,
+    original: Instance,
+    name: String,
+    target: Option<(String, Loader)>,
+    contents: Contents,
+) -> Result<Instance, String> {
+    let id = &original.id;
+    let (version, loader) =
+        target.unwrap_or_else(|| (original.version.clone(), original.loader.clone()));
     let java = if manifest::java_major(&version) == manifest::java_major(&original.version) {
         original.java.clone()
     } else {
         library::JavaSettings::default()
     };
-    let tree = Tree::scan(&game, Contents::Instance).map_err(message)?;
+    let tree = Tree::scan(game, contents).map_err(message)?;
     let image = cover(root, id).map_err(message)?;
     publish(
         root,
         game.parent().unwrap(),
-        &game,
+        game,
         &tree,
         image.as_ref(),
         |stage| {
@@ -660,13 +768,17 @@ pub fn duplicate_as(
                 version,
                 loader,
                 original.memory_mb,
-                java,
+                (java, original.launch),
                 false,
             )
         },
         || {
             if cover(root, id)? != image
                 || runtime::instance(root, id).map_err(io::Error::other)? != original
+                || (matches!(contents, Contents::Inputs)
+                    && development(root, &original)
+                        .map_err(io::Error::other)?
+                        .is_some())
             {
                 return Err(io::Error::other(CHANGED));
             }
@@ -747,7 +859,7 @@ pub fn develop(
     let dir = root.join("development");
     separate(games, &dir).map_err(message)?;
     directory(&dir).map_err(message)?;
-    let tree = Tree::scan(&source, Contents::Development).map_err(message)?;
+    let tree = Tree::scan(&source, Contents::Inputs).map_err(message)?;
     let instances = root.join("instances");
     let stage = tempfile::tempdir_in(&instances).map_err(message)?;
     let mut rows = Vec::with_capacity(count as usize);
@@ -760,7 +872,13 @@ pub fn develop(
             original.version.clone(),
             original.loader.clone(),
             memory,
-            original.java.clone(),
+            (
+                original.java.clone(),
+                library::LaunchSettings {
+                    min_memory_mb: original.launch.min_memory_mb.min(memory),
+                    ..original.launch
+                },
+            ),
             true,
         )?;
         let game = stage_game(games, &row.id, &source, &tree).map_err(message)?;
@@ -982,6 +1100,211 @@ mod tests {
     }
 
     #[test]
+    fn template_seeds_independent_inputs_and_cover_without_player_or_launcher_state() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().canonicalize().unwrap();
+        let root = &base.join("data");
+        let games = base.join("external");
+        crate::preferences::save(
+            root,
+            crate::preferences::Preferences {
+                games: games.to_str().unwrap().into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let instances = root.join("instances");
+        let row = library::create_configured(
+            &instances,
+            "Base".into(),
+            "1.21.11".into(),
+            Loader::Fabric("0.16.14".into()),
+            6144,
+            (
+                library::JavaSettings {
+                    path: base.join("jdk").to_string_lossy().into_owned(),
+                    args: vec!["-XX:+UseG1GC".into()],
+                },
+                library::LaunchSettings {
+                    width: 1280,
+                    ..Default::default()
+                },
+            ),
+            false,
+        )
+        .unwrap();
+        let id = &row.id;
+        library::organize(root, std::slice::from_ref(id), "Bases").unwrap();
+        library::set_template(root, id, true).unwrap();
+        library::update(&instances, id, row.name, row.memory_mb, false, true).unwrap();
+        library::played(&instances, id).unwrap();
+        let original = runtime::instance(root, id).unwrap();
+        let game = games.join(id);
+        let inputs = [
+            "mods/active.jar",
+            "mods/disabled.jar.disabled",
+            "mods/cache-fix.jar",
+            "mods/skin-cache.jar.disabled",
+            "config/mod/common.json",
+            "defaultconfigs/client.toml",
+            "options.txt",
+            "resourcepacks/Sky.zip",
+            "shaderpacks/Water.zip",
+            "kubejs/scripts/setup.js",
+        ];
+        let private = [
+            "accounts.json",
+            "config/Accounts.json",
+            "config/mod/auth/user.json",
+            "config/mod/accessToken.json",
+            "config/mod/.sessions/client.json",
+            "config/development/player.json",
+            "config/Valley/level.dat",
+            "config/Valley/icon.png",
+            "config/mod/region/r.0.0.mca",
+            "config/mod/old.LOG.1.gz",
+            "saves/Valley/level.dat",
+            "backups/Valley.zip",
+            "servers.dat",
+            "screenshots/user.png",
+            "logs/latest.log",
+            "launcher.log",
+            "crash-reports/crash.txt",
+            "runtime/libraries/shared.jar",
+            ".dimensions-backups/old.zip",
+            "unknown/private.txt",
+        ];
+        write_files(&game, &inputs);
+        write_files(&game, &private);
+        let covers = root.join("covers");
+        fs::create_dir(&covers).unwrap();
+        fs::write(covers.join(id), "cover").unwrap();
+        let copy = from_template(root, id, "  New  ".into()).unwrap();
+        assert_ne!(copy.id, *id);
+        assert_eq!(copy.name, "New");
+        assert_eq!(copy.version, original.version);
+        assert_eq!(copy.loader, original.loader);
+        assert_eq!(copy.memory_mb, original.memory_mb);
+        assert_eq!(copy.java, original.java);
+        assert_eq!(copy.launch, original.launch);
+        assert!(copy.group.is_empty() && !copy.template && !copy.archived && !copy.pinned);
+        assert_eq!(copy.last_played, 0);
+        assert_eq!(development(root, &copy).unwrap(), None);
+        assert_eq!(runtime::instance(root, &copy.id).unwrap(), copy);
+        let destination = games.join(&copy.id);
+        for file in private {
+            assert!(!destination.join(file).exists(), "{file}");
+        }
+        for file in inputs {
+            assert_eq!(fs::read_to_string(destination.join(file)).unwrap(), file);
+            fs::write(destination.join(file), "changed").unwrap();
+            assert_eq!(fs::read_to_string(game.join(file)).unwrap(), file);
+        }
+        assert_eq!(fs::read(covers.join(&copy.id)).unwrap(), b"cover");
+        fs::write(covers.join(&copy.id), "changed").unwrap();
+        assert_eq!(fs::read(covers.join(id)).unwrap(), b"cover");
+        assert_eq!(runtime::instance(root, id).unwrap(), original);
+        assert!(!root.join("games").exists());
+    }
+
+    #[test]
+    fn only_marked_idle_regular_instances_can_seed_a_template_copy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let instances = root.join("instances");
+        let base = source(root);
+        let id = &base.id;
+        let copy = || from_template(root, id, "Copy".into());
+        assert!(copy().is_err());
+        assert!(!root.join("games").exists());
+        library::set_template(root, id, true).unwrap();
+        let lock = runtime::instance_lock(root, id).unwrap();
+        assert!(copy().is_err());
+        drop(lock);
+        library::batch_archive(&instances, std::slice::from_ref(id), true).unwrap();
+        assert!(copy().is_err());
+        library::batch_archive(&instances, std::slice::from_ref(id), false).unwrap();
+        library::set_template(root, id, false).unwrap();
+        assert!(copy().is_err());
+        assert_eq!(runtime::instance(root, id).unwrap(), base);
+        let players = develop(root, id, 2, 2048, None).unwrap();
+        let player = &players[0];
+        let ids = [id.clone(), player.id.clone()];
+        assert!(library::organize(root, &ids, "Team").is_err());
+        assert!(library::set_template(root, &player.id, true).is_err());
+        let mut marked = serde_json::to_value(player).unwrap();
+        marked["template"] = true.into();
+        let file = instances.join(format!("{}.json", player.id));
+        fs::write(file, marked.to_string()).unwrap();
+        assert!(from_template(root, &player.id, "Copy".into()).is_err());
+        fs::remove_file(root.join("development").join(format!("{}.json", player.id))).unwrap();
+        assert!(from_template(root, &player.id, "Copy".into()).is_err());
+        assert!(library::set_template(root, &player.id, false).is_err());
+        assert!(runtime::instance(root, id).unwrap().group.is_empty());
+        assert_eq!(library::list(&instances).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn unused_template_is_reusable_and_failures_publish_no_partial_copy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let id = source(root).id;
+        library::set_template(root, &id, true).unwrap();
+        let first = from_template(root, &id, "First".into()).unwrap();
+        let second = from_template(root, &id, "Second".into()).unwrap();
+        assert_ne!(first.id, second.id);
+        let dir = root.join("instances");
+        let before = library::list(&dir).unwrap();
+        assert!(from_template(root, &id, "   ".into()).is_err());
+        let game = runtime::game_dir(root, &id).unwrap();
+        write_files(&game, &["config/normal.json", "saves/Base/level.dat"]);
+        fs::hard_link(game.join("saves/Base/level.dat"), game.join("config/alias")).unwrap();
+        assert!(from_template(root, &id, "Unsafe".into()).is_err());
+        assert_eq!(library::list(&dir).unwrap(), before);
+        assert_eq!(fs::read_dir(root.join("games")).unwrap().count(), 3);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn template_operations_do_not_follow_game_lock_input_or_cover_links() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let base = source(root);
+        let id = &base.id;
+        library::set_template(root, id, true).unwrap();
+        let games = root.join("games");
+        let outside = root.join("outside");
+        fs::create_dir(&games).unwrap();
+        fs::create_dir(&outside).unwrap();
+        let game = games.join(id);
+        let reject = || {
+            assert!(library::organize(root, std::slice::from_ref(id), "Other").is_err());
+            assert!(library::set_template(root, id, false).is_err());
+            assert!(from_template(root, id, "Copy".into()).is_err());
+        };
+        symlink(&outside, &game).unwrap();
+        reject();
+        fs::remove_file(&game).unwrap();
+        fs::create_dir(&game).unwrap();
+        let lock = game.join("runtime.lock");
+        symlink(outside.join("lock"), &lock).unwrap();
+        reject();
+        fs::remove_file(lock).unwrap();
+        fs::create_dir(root.join("covers")).unwrap();
+        for path in [game.join("mods"), root.join("covers").join(id)] {
+            symlink(&outside, &path).unwrap();
+            assert!(from_template(root, id, "Copy".into()).is_err());
+            fs::remove_file(path).unwrap();
+        }
+        assert!(fs::read_dir(outside).unwrap().next().is_none());
+        assert_eq!(fs::read_dir(games).unwrap().count(), 1);
+        let rows = library::list(&root.join("instances")).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].template && rows[0].group.is_empty());
+    }
+
+    #[test]
     fn version_trial_publishes_a_separate_world_only_after_validation() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
@@ -1125,6 +1448,24 @@ mod tests {
             discard(root, id).unwrap();
             assert!(!game.exists());
             assert_eq!(fs::read(dir.join(id).join(world)).unwrap(), b"new world");
+        }
+    }
+
+    #[test]
+    fn discard_retains_development_worlds_outside_the_standard_save_tree() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let base = source(root);
+        let players = develop(root, &base.id, 2, 2048, None).unwrap();
+        for (row, path) in players
+            .iter()
+            .zip(["config/Valley/level.dat", "custom/LEVEL.DAT_OLD"])
+        {
+            let game = runtime::game_dir(root, &row.id).unwrap();
+            write_files(&game, &[path]);
+            assert!(discard(root, &row.id).is_err());
+            assert_eq!(fs::read_to_string(game.join(path)).unwrap(), path);
+            assert_eq!(runtime::instance(root, &row.id).unwrap(), *row);
         }
     }
 

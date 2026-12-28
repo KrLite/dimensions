@@ -109,7 +109,13 @@ fn preserves_explicit_java_and_rejects_development_players_missing_their_marker(
             "26.3".into(),
             Loader::Vanilla,
             4096,
-            java.clone(),
+            (
+                java.clone(),
+                library::LaunchSettings {
+                    width: 1100,
+                    ..Default::default()
+                },
+            ),
             development,
         )
         .unwrap();

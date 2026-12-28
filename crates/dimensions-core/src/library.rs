@@ -11,7 +11,7 @@ use tempfile::NamedTempFile;
 use uuid::Uuid;
 
 mod launch;
-pub use launch::{JavaSettings, save_java};
+pub use launch::{JavaSettings, LaunchSettings, save_java, save_launch};
 
 pub(crate) const FABRIC_VERSION: &str = "0.20.1";
 
@@ -145,11 +145,17 @@ pub struct Instance {
     #[serde(default, skip_serializing_if = "JavaSettings::inherited")]
     pub java: JavaSettings,
     #[serde(default)]
+    pub launch: LaunchSettings,
+    #[serde(default)]
     pub(crate) development: bool,
     #[serde(default)]
     pub last_played: u64,
     #[serde(default)]
     pub pinned: bool,
+    #[serde(default)]
+    pub group: String,
+    #[serde(default)]
+    pub template: bool,
 }
 
 fn default_memory_mb() -> u32 {
@@ -216,11 +222,6 @@ fn load(root: &Path, id: &str) -> Result<Record, String> {
 }
 
 fn scan(root: &Path, mut visit: impl FnMut(Record)) -> Result<(), String> {
-    match check_root(root) {
-        Ok(()) => (),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e.to_string()),
-    }
     for entry in fs::read_dir(root).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
         let filename = entry.file_name();
@@ -238,6 +239,27 @@ fn scan(root: &Path, mut visit: impl FnMut(Record)) -> Result<(), String> {
 }
 
 pub fn list(root: &Path) -> Result<Vec<Instance>, String> {
+    match check_root(root) {
+        Ok(()) => (),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.to_string()),
+    }
+    // A batch replaces several records under the same exclusive lock. Readers
+    // must not observe a partial group, even during rollback. Don't create a lock
+    // just to read an untouched library; detect its first writer after the scan.
+    let path = root.join(".lock");
+    if !lock_exists(&path).map_err(|e| e.to_string())? {
+        let rows = read_list(root)?;
+        if !lock_exists(&path).map_err(|e| e.to_string())? {
+            return Ok(rows);
+        }
+    }
+    let guard = File::open(path).map_err(|e| e.to_string())?;
+    guard.lock_shared().map_err(|e| e.to_string())?;
+    read_list(root)
+}
+
+fn read_list(root: &Path) -> Result<Vec<Instance>, String> {
     let mut instances = Vec::new();
     let mut latest = (0, None);
     scan(root, |mut record| {
@@ -283,7 +305,7 @@ pub fn duplicate(root: &Path, id: &str, name: String) -> Result<Instance, String
         source.version,
         source.loader,
         source.memory_mb,
-        source.java,
+        (source.java, source.launch),
         false,
     )
 }
@@ -301,7 +323,7 @@ pub fn create_with_memory(
         version,
         loader,
         memory_mb,
-        JavaSettings::default(),
+        Default::default(),
         false,
     )
 }
@@ -312,10 +334,11 @@ pub(crate) fn create_configured(
     version: String,
     loader: Loader,
     memory_mb: u32,
-    java: JavaSettings,
+    (java, launch): (JavaSettings, LaunchSettings),
     development: bool,
 ) -> Result<Instance, String> {
     let name = settings(name, memory_mb)?;
+    launch.validate(memory_mb)?;
     loader.validate()?;
     if !crate::manifest::supported_id(&version) {
         return Err(format!("Unsupported version: {version}"));
@@ -328,9 +351,12 @@ pub(crate) fn create_configured(
         archived: false,
         memory_mb,
         java,
+        launch,
         development,
         last_played: 0,
         pinned: false,
+        group: String::new(),
+        template: false,
     };
     publish(root, &instance).map_err(|e| e.to_string())?;
     Ok(instance)
@@ -350,17 +376,21 @@ fn publish(root: &Path, instance: &Instance) -> io::Result<()> {
     Ok(())
 }
 
+fn lock_exists(path: &Path) -> io::Result<bool> {
+    match metadata(path) {
+        Ok(meta) if meta.is_file() => Ok(true),
+        Ok(_) => Err(io::Error::other("Not a library lock file")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 // Lock a stable file, not the JSON inode replaced by each edit. This also
 // serializes pin ordering and prevents a launch from reverting a settings edit.
 fn lock(root: &Path) -> io::Result<File> {
     check_root(root)?;
     let path = root.join(".lock");
-    match metadata(&path) {
-        Ok(meta) if meta.is_file() => (),
-        Ok(_) => return Err(io::Error::other("Not a library lock file")),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-        Err(e) => return Err(e),
-    }
+    lock_exists(&path)?;
     let file = File::options()
         .read(true)
         .write(true)
@@ -403,12 +433,83 @@ pub fn update(
             scan(root, |other| newest = newest.max(other.pin_order))?;
             record.pin_order = newest.checked_add(1).ok_or("Pin order exhausted")?;
         }
+        record.instance.launch.validate(memory_mb)?;
         record.instance.name = name;
         record.instance.memory_mb = memory_mb;
         record.instance.archived = archived;
         record.instance.pinned = pinned;
         Ok(())
     })
+}
+
+pub fn organize(root: &Path, ids: &[String], group: &str) -> Result<(), String> {
+    let group = group.trim();
+    if group.chars().nth(80).is_some()
+        || group.contains(char::is_control)
+        || group.contains(['\u{2028}', '\u{2029}'])
+    {
+        return Err("Group names must be at most 80 characters on one line".into());
+    }
+    if ids.is_empty() {
+        return Ok(());
+    }
+    edit_selection(root, ids.iter().map(String::as_str), |row| {
+        if row.group == group {
+            return false;
+        }
+        group.clone_into(&mut row.group);
+        true
+    })
+}
+
+pub fn set_template(root: &Path, id: &str, value: bool) -> Result<(), String> {
+    edit_selection(root, std::iter::once(id), |row| {
+        std::mem::replace(&mut row.template, value) != value
+    })
+}
+
+fn editable(root: &Path, row: &Instance) -> Result<(), String> {
+    if row.archived || crate::migration::development(root, row)?.is_some() {
+        return Err("Select an active, non-development instance".into());
+    }
+    Ok(())
+}
+
+fn edit_selection<'a>(
+    root: &Path,
+    ids: impl Iterator<Item = &'a str>,
+    edit: impl Fn(&mut Instance) -> bool,
+) -> Result<(), String> {
+    let instances = root.join("instances");
+    let configured = crate::preferences::load(root)?.games;
+    let games = if configured.is_empty() {
+        root.join("games")
+    } else {
+        configured.into()
+    };
+    // Take game locks before the library lock, in the same order as a launch.
+    // A metadata edit must not create a game directory or seed a runtime lock.
+    let mut seen = HashSet::new();
+    let mut targets = Vec::new();
+    for id in ids {
+        if !seen.insert(id) {
+            continue;
+        }
+        editable(root, &load(&instances, id)?.instance)?;
+        let guard = crate::migration::GameGuard::existing(root, &games, id)?;
+        targets.push((id, guard));
+    }
+    let _lock = lock(&instances).map_err(|e| e.to_string())?;
+    let mut changes = Vec::new();
+    for (id, guard) in &targets {
+        let mut record = load(&instances, id)?;
+        editable(root, &record.instance)?;
+        guard.verify().map_err(|e| e.to_string())?;
+        if edit(&mut record.instance) {
+            changes.push(record);
+        }
+    }
+    write_batch(&instances, &changes)
 }
 
 pub fn batch_archive(root: &Path, ids: &[String], archived: bool) -> Result<(), String> {
@@ -439,6 +540,10 @@ pub fn batch_archive(root: &Path, ids: &[String], archived: bool) -> Result<(), 
 fn write_batch(root: &Path, changes: &[Record]) -> Result<(), String> {
     if changes.is_empty() {
         return Ok(());
+    }
+    if let [record] = changes {
+        let path = root.join(format!("{}.json", record.instance.id));
+        return replace(root, &path, record).map_err(|e| e.to_string());
     }
     // Replacements never modify the old inode. Keep it for byte-exact rollback
     // without needing to allocate disk space for another copy on failure.
@@ -628,6 +733,7 @@ mod tests {
             version: "26.4.1".into(),
             loader: Loader::Fabric("0.20.1".into()),
             java: JavaSettings::default(),
+            group: String::new(),
             ..original
         };
         assert_eq!(
@@ -650,6 +756,7 @@ mod tests {
         let old = list(root).unwrap().pop().unwrap();
         assert_eq!((old.memory_mb, old.last_played), (2048, 0));
         assert!(!old.archived && !old.pinned);
+        assert!(old.group.is_empty() && !old.template);
         let now = || {
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -669,6 +776,79 @@ mod tests {
             assert!(update(root, &id, name.into(), memory, false, false).is_err());
         }
         assert_eq!(list(root).unwrap(), [edited]);
+    }
+
+    #[test]
+    fn groups_and_template_flags_survive_edits_archiving_and_restore() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let dir = root.join("instances");
+        let a = create(&dir, "A".into(), "26.3".into(), Loader::Vanilla).unwrap();
+        let b = create(&dir, "B".into(), "26.3".into(), Loader::Vanilla).unwrap();
+        let ids = [a.id.clone(), b.id.clone(), a.id.clone()];
+        let group = "界".repeat(80);
+        organize(root, &ids, &format!("  {group}  ")).unwrap();
+        set_template(root, &a.id, true).unwrap();
+        update(&dir, &a.id, "Renamed".into(), 4096, false, true).unwrap();
+        played(&dir, &a.id).unwrap();
+        let rows = list(&dir).unwrap();
+        assert!(rows.iter().all(|r| r.group == group));
+        assert!(!rows[0].template && rows[1].template && rows[1].pinned);
+        assert!(rows[1].last_played > 0);
+        organize(root, &ids, "  合作 服务器  ").unwrap();
+        batch_archive(&dir, &ids, true).unwrap();
+        let archived = list(&dir).unwrap();
+        assert!(
+            archived
+                .iter()
+                .all(|r| r.archived && r.group == "合作 服务器")
+        );
+        assert!(archived[1].template && !archived[1].pinned);
+        assert!(set_template(root, &a.id, false).is_err());
+        assert!(organize(root, &ids, "").is_err());
+        assert_eq!(list(&dir).unwrap(), archived);
+        batch_archive(&dir, &ids, false).unwrap();
+        organize(root, &ids[..1], " \t ").unwrap();
+        set_template(root, &a.id, false).unwrap();
+        let rows = list(&dir).unwrap();
+        assert!(rows[1].group.is_empty() && !rows[1].template);
+        assert_eq!(rows[0].group, "合作 服务器");
+        assert_eq!(rows[1].memory_mb, 4096);
+        assert_eq!(rows[1].last_played, archived[1].last_played);
+        assert!(!root.join("games").exists());
+    }
+
+    #[test]
+    fn invalid_group_or_unavailable_member_leaves_the_entire_selection_unchanged() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let dir = root.join("instances");
+        let a = create(&dir, "A".into(), "26.3".into(), Loader::Vanilla).unwrap();
+        let b = create(&dir, "B".into(), "26.3".into(), Loader::Vanilla).unwrap();
+        let ids = [a.id.clone(), b.id.clone()];
+        organize(root, &ids, "First").unwrap();
+        let before = list(&dir).unwrap();
+        for invalid in ["a\nb", "a\0b", "a\u{2028}b", &"界".repeat(81)] {
+            assert!(organize(root, &ids, invalid).is_err());
+        }
+        let unknown = Uuid::now_v7().to_string();
+        let orphan = root.join("games").join(&unknown);
+        fs::create_dir_all(&orphan).unwrap();
+        for bad in ["../other".to_string(), unknown] {
+            assert!(set_template(root, &bad, true).is_err());
+            assert!(organize(root, &[a.id.clone(), bad], "Second").is_err());
+        }
+        assert!(fs::read_dir(orphan).unwrap().next().is_none());
+        let lock = crate::runtime::instance_lock(root, &b.id).unwrap();
+        assert!(organize(root, &ids, "Second").is_err());
+        assert!(set_template(root, &b.id, true).is_err());
+        drop(lock);
+        let markers = root.join("development");
+        fs::create_dir(&markers).unwrap();
+        fs::write(markers.join(format!("{}.json", b.id)), "{").unwrap();
+        assert!(organize(root, &ids, "").is_err());
+        assert!(set_template(root, &b.id, true).is_err());
+        assert_eq!(list(&dir).unwrap(), before);
     }
 
     #[test]

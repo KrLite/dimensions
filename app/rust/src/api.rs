@@ -1817,6 +1817,8 @@ pub fn open_packs(id: String, preview: bool, shaders: bool) -> Result<(), String
 }
 
 pub struct PackProject {
+    pub project_url: Option<String>,
+    pub author_url: Option<String>,
     pub icon_url: Option<String>,
     pub id: String,
     pub title: String,
@@ -1834,6 +1836,8 @@ pub struct PackRelease {
 fn projects(rows: Vec<pack::PackProject>) -> Vec<PackProject> {
     rows.into_iter()
         .map(|v| PackProject {
+            project_url: v.project_url,
+            author_url: v.author_url,
             icon_url: v.icon_url,
             id: v.id,
             title: v.title,
@@ -1854,13 +1858,42 @@ fn releases(rows: Vec<pack::PackRelease>) -> Vec<PackRelease> {
         })
         .collect()
 }
-pub fn search_packs(
+pub struct PackTag {
+    pub id: String,
+    pub name: String,
+}
+
+pub fn modpack_tags(preview: bool, curseforge: bool) -> Result<Vec<PackTag>, String> {
+    let tags = network::with_settings(&data(preview)?, || {
+        if curseforge {
+            curseforge::modpack_tags()
+        } else {
+            pack::modpack_tags()
+        }
+    })?;
+    Ok(tags
+        .into_iter()
+        .map(|tag| PackTag {
+            id: tag.id,
+            name: tag.name,
+        })
+        .collect())
+}
+
+pub fn search_modpacks(
+    preview: bool,
+    curseforge: bool,
     query: String,
     offset: u32,
-    preview: Option<bool>,
+    sort: String,
+    tags: Vec<String>,
 ) -> Result<Vec<PackProject>, String> {
-    network::with_settings(&data(preview.unwrap_or_default())?, || {
-        pack::search(&query, offset)
+    network::with_settings(&data(preview)?, || {
+        if curseforge {
+            curseforge::search_modpacks(&query, offset, &sort, &tags)
+        } else {
+            pack::search_modpacks(&query, offset, &sort, &tags)
+        }
     })
     .map(projects)
 }

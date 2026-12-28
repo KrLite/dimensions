@@ -111,8 +111,9 @@ fn request<T: DeserializeOwned>(
     api(path, body)?
         .with_config()
         .limit(16 * MIB)
-        .read_json()
-        .map_err(|_| INVALID.into())
+        .read_to_vec()
+        .map_err(|e| format!("CurseForge response read failed: {e}"))
+        .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|_| INVALID.into()))
 }
 
 #[derive(Deserialize)]
@@ -127,6 +128,7 @@ struct Project {
     name: String,
     summary: String,
     authors: Vec<Author>,
+    links: Option<Links>,
     logo: Option<Logo>,
     download_count: u64,
 }
@@ -141,6 +143,53 @@ struct Logo {
 #[derive(Deserialize)]
 struct Author {
     name: String,
+    url: Option<String>,
+}
+#[derive(Deserialize)]
+struct Links {
+    #[serde(rename = "websiteUrl")]
+    website_url: Option<String>,
+}
+fn official(url: &str) -> bool {
+    url.strip_prefix("https://")
+        .and_then(|s| s.split_once('/'))
+        .is_some_and(|(host, path)| {
+            matches!(host, "www.curseforge.com" | "curseforge.com") && !path.is_empty()
+        })
+        && !url.contains('\\')
+        && url.bytes().all(|b| b.is_ascii_graphic())
+        && Url::parse(url).is_ok()
+}
+
+pub fn modpack_tags() -> Result<Vec<pack::PackTag>, String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Tag {
+        id: u32,
+        game_id: u32,
+        class_id: Option<u32>,
+        name: String,
+    }
+    let tags: Vec<Tag> = request(&api()?, "categories?gameId=432&classId=4471", None)?.data;
+    Ok(tags
+        .into_iter()
+        .filter(|t| {
+            t.game_id == MINECRAFT && t.class_id == Some(MODPACK) && t.id != MODPACK && t.id != 0
+        })
+        .map(|t| pack::PackTag {
+            id: t.id.to_string(),
+            name: t.name,
+        })
+        .collect())
+}
+
+pub fn search_modpacks(
+    query: &str,
+    offset: u32,
+    sort: &str,
+    tags: &[String],
+) -> Result<Vec<PackProject>, String> {
+    filtered(&api()?, MODPACK, query, offset, Some(sort), tags)
 }
 
 impl Project {
@@ -167,11 +216,46 @@ fn search_with(
     query: &str,
     offset: u32,
 ) -> Result<Vec<PackProject>, String> {
+    filtered(api, class, query, offset, None, &[])
+}
+
+fn filtered(
+    api: &Api<'_>,
+    class: u32,
+    query: &str,
+    offset: u32,
+    sort: Option<&str>,
+    tags: &[String],
+) -> Result<Vec<PackProject>, String> {
     if offset >= 10_000 {
         return Ok(Vec::new());
     }
     let size = 30.min(10_000 - offset);
-    let params = url::form_urlencoded::Serializer::new(String::new())
+    let mut params = url::form_urlencoded::Serializer::new(String::new());
+    if let Some(sort) = sort {
+        let n = [
+            "featured",
+            "popularity",
+            "updated",
+            "name",
+            "author",
+            "downloads",
+            "category",
+            "gameVersion",
+        ]
+        .iter()
+        .position(|s| *s == sort)
+        .ok_or("Invalid CurseForge sort")?
+            + 1;
+        params
+            .append_pair("sortField", &n.to_string())
+            .append_pair("sortOrder", "desc");
+    }
+    if !tags.is_empty() {
+        let ids = tags.iter().map(|s| id(s)).collect::<Result<Vec<_>, _>>()?;
+        params.append_pair("categoryIds", &json!(ids).to_string());
+    }
+    let params = params
         .append_pair("gameId", &MINECRAFT.to_string())
         .append_pair("classId", &class.to_string())
         .append_pair("searchFilter", query)
@@ -191,6 +275,13 @@ fn search_with(
         })
         .take(size as usize)
         .map(|p| PackProject {
+            project_url: p.links.and_then(|l| l.website_url).filter(|s| official(s)),
+            author_url: p
+                .authors
+                .first()
+                .and_then(|a| a.url.as_ref())
+                .filter(|s| official(s))
+                .cloned(),
             icon_url: p.logo.and_then(|logo| {
                 logo.thumbnail_url
                     .filter(|u| allowed(u))

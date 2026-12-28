@@ -45,6 +45,31 @@ fn missing_or_invalid_authorization_does_not_expose_input() {
 }
 
 #[test]
+fn filtered_modpacks_use_platform_ids_and_only_official_links() {
+    let rows = filtered(
+        &|path, _| {
+            let args: HashMap<_, _> =
+                url::form_urlencoded::parse(path.split_once('?').unwrap().1.as_bytes()).collect();
+            assert_eq!(args["sortField"], "6");
+            assert_eq!(args["sortOrder"], "desc");
+            assert_eq!(args["categoryIds"], "[12,34]");
+            let mut p = project(MODPACK);
+            p["links"] = json!({"websiteUrl":"https://www.curseforge.com/minecraft/modpacks/test"});
+            p["authors"][0]["url"] = json!("https://www.curseforge.com@evil.test/a");
+            Ok(body(json!([p])))
+        },
+        MODPACK,
+        "",
+        30,
+        Some("downloads"),
+        &["12".into(), "34".into()],
+    )
+    .unwrap();
+    assert!(rows[0].project_url.is_some());
+    assert!(rows[0].author_url.is_none());
+}
+
+#[test]
 fn search_prefers_trusted_thumbnails_and_falls_back_to_the_logo() {
     let thumb = "https://media.forgecdn.net/avatars/thumbnails/1/2/icon.png";
     let full = "https://mediafilez.forgecdn.net/avatars/1/2/icon.png";
@@ -90,6 +115,8 @@ fn search_scopes_minecraft_and_releases_retain_loader_and_game() {
     assert_eq!(
         rows,
         [PackProject {
+            project_url: None,
+            author_url: None,
             icon_url: None,
             id: "7".into(),
             title: "Snow".into(),

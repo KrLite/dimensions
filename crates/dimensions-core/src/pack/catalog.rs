@@ -20,6 +20,8 @@ const INVALID: &str = "Modrinth returned invalid pack information";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PackProject {
+    pub project_url: Option<String>,
+    pub author_url: Option<String>,
     pub icon_url: Option<String>,
     pub id: String,
     pub title: String,
@@ -37,8 +39,43 @@ pub struct PackRelease {
     pub loaders: Vec<String>,
 }
 
-pub fn search(query: &str, offset: u32) -> Result<Vec<PackProject>, String> {
-    search_with(&client("Modrinth"), None, query, offset)
+pub struct PackTag {
+    pub id: String,
+    pub name: String,
+}
+
+fn slug(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+pub fn modpack_tags() -> Result<Vec<PackTag>, String> {
+    #[derive(Deserialize)]
+    struct Tag {
+        project_type: String,
+        name: String,
+    }
+    let tags: Vec<Tag> = api(&client("Modrinth"), "tag/category", &[])?;
+    Ok(tags
+        .into_iter()
+        .filter(|t| t.project_type == "modpack" && slug(&t.name))
+        .map(|t| PackTag {
+            name: t.name.replace('-', " "),
+            id: t.name,
+        })
+        .collect())
+}
+
+pub fn search_modpacks(
+    query: &str,
+    offset: u32,
+    sort: &str,
+    tags: &[String],
+) -> Result<Vec<PackProject>, String> {
+    filtered(&client("Modrinth"), None, query, offset, sort, tags)
 }
 
 pub fn releases(project: &str) -> Result<Vec<PackRelease>, String> {
@@ -69,8 +106,9 @@ fn api<T: DeserializeOwned>(
     request(url.as_str())?
         .with_config()
         .limit(8 * MIB)
-        .read_json()
-        .map_err(|_| INVALID.into())
+        .read_to_vec()
+        .map_err(|e| format!("Modrinth response read failed: {e}"))
+        .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|_| INVALID.into()))
 }
 
 fn search_with(
@@ -79,12 +117,34 @@ fn search_with(
     query: &str,
     offset: u32,
 ) -> Result<Vec<PackProject>, String> {
+    filtered(request, content, query, offset, "relevance", &[])
+}
+
+fn filtered(
+    request: &Request<'_>,
+    content: Option<Content<'_>>,
+    query: &str,
+    offset: u32,
+    sort: &str,
+    tags: &[String],
+) -> Result<Vec<PackProject>, String> {
+    if !matches!(
+        sort,
+        "relevance" | "downloads" | "follows" | "newest" | "updated"
+    ) || !tags.iter().all(|t| slug(t))
+    {
+        return Err("Invalid Modrinth filter".into());
+    }
     #[derive(Deserialize)]
     struct Results {
         hits: Vec<Hit>,
     }
     #[derive(Deserialize)]
     struct Hit {
+        slug: Option<String>,
+        author_id: Option<String>,
+        organization_id: Option<String>,
+        organization: Option<String>,
         icon_url: Option<String>,
         project_type: String,
         project_id: String,
@@ -98,16 +158,18 @@ fn search_with(
         downloads: u64,
     }
 
-    let facets = content.map(Content::facets);
+    let facets = content.map(Content::facets).unwrap_or_else(|| {
+        let mut clauses = vec![["project_type:modpack".to_owned()]];
+        clauses.extend(tags.iter().map(|tag| [format!("categories:{tag}")]));
+        serde_json::to_string(&clauses).unwrap()
+    });
     let results: Results = api(
         request,
         "search",
         &[
             ("query", query),
-            (
-                "facets",
-                facets.as_deref().unwrap_or(r#"[["project_type:modpack"]]"#),
-            ),
+            ("facets", &facets),
+            ("index", sort),
             ("offset", &offset.to_string()),
             ("limit", "30"),
         ],
@@ -125,11 +187,24 @@ fn search_with(
                 .any(|p: &PackProject| p.id == hit.project_id)
         {
             projects.push(PackProject {
+                project_url: hit
+                    .slug
+                    .filter(|s| slug(s))
+                    .map(|s| format!("https://modrinth.com/{}/{s}", hit.project_type)),
+                author_url: match hit.organization_id {
+                    Some(id) => {
+                        valid_id(&id).then(|| format!("https://modrinth.com/organization/{id}"))
+                    }
+                    None => hit
+                        .author_id
+                        .filter(|s| valid_id(s))
+                        .map(|s| format!("https://modrinth.com/user/{s}")),
+                },
                 icon_url: hit.icon_url.filter(|url| allowed(url)),
                 id: hit.project_id,
                 title: hit.title,
                 description: hit.description,
-                author: hit.author,
+                author: hit.organization.unwrap_or(hit.author),
                 downloads: hit.downloads,
             });
             if projects.len() == 30 {
@@ -390,6 +465,8 @@ mod tests {
         assert_eq!(
             search_with(&request, None, "A+B &offset=0 #雪", 60).unwrap(),
             [PackProject {
+                project_url: None,
+                author_url: None,
                 icon_url: Some("https://cdn.modrinth.com/data/P1/icon.png".into()),
                 id: "P1".into(),
                 title: "Winter".into(),
@@ -398,6 +475,26 @@ mod tests {
                 downloads: 5_000_000_000,
             }]
         );
+    }
+
+    #[test]
+    fn modpack_tags_intersect_and_organization_links_use_ids() {
+        let rows=filtered(&|url|{
+            let url=Url::parse(url).unwrap();
+            let args:std::collections::HashMap<_,_>=url.query_pairs().collect();
+            assert_eq!(args["index"],"updated");
+            assert_eq!(args["facets"],r#"[["project_type:modpack"],["categories:quests"],["categories:magic"]]"#);
+            Ok(body(&json!({"hits":[{"project_type":"modpack","project_id":"P1","slug":"real-pack","organization":"Team","organization_id":"o1","title":"Pack","author":"A","description":"","downloads":1}]})))
+        },None,"",30,"updated",&["quests".into(),"magic".into()]).unwrap();
+        assert_eq!(
+            rows[0].project_url.as_deref(),
+            Some("https://modrinth.com/modpack/real-pack")
+        );
+        assert_eq!(
+            rows[0].author_url.as_deref(),
+            Some("https://modrinth.com/organization/o1")
+        );
+        assert_eq!(rows[0].author, "Team");
     }
 
     #[test]

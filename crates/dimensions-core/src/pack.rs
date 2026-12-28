@@ -23,7 +23,9 @@ mod catalog;
 mod manifest;
 #[cfg(test)]
 mod manifest_tests;
-pub use catalog::{PackProject, PackRelease, fetch, releases, search};
+pub use catalog::{
+    PackProject, PackRelease, PackTag, fetch, modpack_tags, releases, search_modpacks,
+};
 pub use catalog::{content_releases, fetch_content, search_content};
 
 pub(crate) const MIB: u64 = 1024 * 1024;

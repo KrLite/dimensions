@@ -160,6 +160,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PackRelease> dco_decode_list_pack_release(dynamic raw);
 
   @protected
+  List<PackTag> dco_decode_list_pack_tag(dynamic raw);
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
@@ -236,6 +239,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PackReview dco_decode_pack_review(dynamic raw);
+
+  @protected
+  PackTag dco_decode_pack_tag(dynamic raw);
 
   @protected
   Profile dco_decode_profile(dynamic raw);
@@ -460,6 +466,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PackRelease> sse_decode_list_pack_release(SseDeserializer deserializer);
 
   @protected
+  List<PackTag> sse_decode_list_pack_tag(SseDeserializer deserializer);
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
@@ -544,6 +553,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PackReview sse_decode_pack_review(SseDeserializer deserializer);
+
+  @protected
+  PackTag sse_decode_pack_tag(SseDeserializer deserializer);
 
   @protected
   Profile sse_decode_profile(SseDeserializer deserializer);
@@ -822,6 +834,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_pack_tag(List<PackTag> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
     SseSerializer serializer,
@@ -928,6 +943,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_pack_review(PackReview self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_pack_tag(PackTag self, SseSerializer serializer);
 
   @protected
   void sse_encode_profile(Profile self, SseSerializer serializer);

@@ -766,14 +766,28 @@ Future<void> openPacks({
   shaders: shaders,
 );
 
-Future<List<PackProject>> searchPacks({
+Future<List<PackTag>> modpackTags({
+  required bool preview,
+  required bool curseforge,
+}) => RustLib.instance.api.crateApiModpackTags(
+  preview: preview,
+  curseforge: curseforge,
+);
+
+Future<List<PackProject>> searchModpacks({
+  required bool preview,
+  required bool curseforge,
   required String query,
   required int offset,
-  bool? preview,
-}) => RustLib.instance.api.crateApiSearchPacks(
+  required String sort,
+  required List<String> tags,
+}) => RustLib.instance.api.crateApiSearchModpacks(
+  preview: preview,
+  curseforge: curseforge,
   query: query,
   offset: offset,
-  preview: preview,
+  sort: sort,
+  tags: tags,
 );
 
 Future<List<PackRelease>> packReleases({
@@ -1674,6 +1688,8 @@ class PackEvent {
 }
 
 class PackProject {
+  final String? projectUrl;
+  final String? authorUrl;
   final String? iconUrl;
   final String id;
   final String title;
@@ -1682,6 +1698,8 @@ class PackProject {
   final BigInt downloads;
 
   const PackProject({
+    this.projectUrl,
+    this.authorUrl,
     this.iconUrl,
     required this.id,
     required this.title,
@@ -1692,6 +1710,8 @@ class PackProject {
 
   @override
   int get hashCode =>
+      projectUrl.hashCode ^
+      authorUrl.hashCode ^
       iconUrl.hashCode ^
       id.hashCode ^
       title.hashCode ^
@@ -1704,6 +1724,8 @@ class PackProject {
       identical(this, other) ||
       other is PackProject &&
           runtimeType == other.runtimeType &&
+          projectUrl == other.projectUrl &&
+          authorUrl == other.authorUrl &&
           iconUrl == other.iconUrl &&
           id == other.id &&
           title == other.title &&
@@ -1788,6 +1810,24 @@ class PackReview {
           optional == other.optional &&
           overrides == other.overrides &&
           digest == other.digest;
+}
+
+class PackTag {
+  final String id;
+  final String name;
+
+  const PackTag({required this.id, required this.name});
+
+  @override
+  int get hashCode => id.hashCode ^ name.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PackTag &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name;
 }
 
 class Profile {

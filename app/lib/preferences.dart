@@ -564,7 +564,7 @@ class _MenuRoute extends AnchoredPopupRoute<void> {
 class _SettingMenu<T> extends StatelessWidget {
   const _SettingMenu({
     required this.title,
-    required this.glyph,
+    this.glyph,
     required this.selected,
     required this.choices,
     required this.onChanged,
@@ -573,7 +573,7 @@ class _SettingMenu<T> extends StatelessWidget {
     this.separateFirst = false,
   });
   final String title;
-  final Glyph glyph;
+  final Glyph? glyph;
   final String? subtitle;
   final T selected;
   final Map<T, String> choices;
@@ -584,8 +584,9 @@ class _SettingMenu<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     final value = subtitle ?? choices[selected]!;
     return ListRow(
-      leading: GlyphIcon(glyph, size: 20),
-      minHeight: 52,
+      leading: glyph == null ? null : GlyphIcon(glyph!, size: 20),
+      padding: EdgeInsets.symmetric(horizontal: glyph == null ? 0 : 16),
+      minHeight: glyph == null ? 38 : 52,
       title: Text(title),
       trailing: Builder(
         builder: (anchor) => Semantics(

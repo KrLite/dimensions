@@ -100,6 +100,14 @@ class _SkinFaceState extends State<_SkinFace> {
   );
 }
 
+const _picture = Glyph([
+  GlyphPath(
+    'M6 4 H18 Q21 4 21 7 V17 Q21 20 18 20 H6 Q3 20 3 17 V7 Q3 4 6 4 Z M3 17 L9 11 L14 16 L17 13 L21 17',
+    role: GlyphRole.line,
+  ),
+  GlyphCircle(15.5, 8.5, 1.5, role: GlyphRole.line),
+]);
+
 class _SkinPicker extends StatefulWidget {
   const _SkinPicker({required this.id, required this.initial});
   final String id;
@@ -282,36 +290,14 @@ class _SkinPickerState extends State<_SkinPicker> {
                       tr('Skin', '皮肤'),
                       style: AppTextStyle.title2.of(context, emphasized: true),
                     ),
-                    ConnectedButtonGroup(
-                      children: [
-                        for (final (value, label) in [
-                          (false, tr('Steve (wide)', 'Steve 标准手臂')),
-                          (true, tr('Alex (slim)', 'Alex 细手臂')),
-                        ])
-                          Expanded(
-                            child: ConnectedButton(
-                              first: !value,
-                              last: value,
-                              selected: slim == value,
-                              outer: 19,
-                              inner: 6,
-                              background: colors.secondaryContainer,
-                              semanticLabel: label,
-                              onTap: () => model(value),
-                              builder: (color) => SizedBox(
-                                height: 38,
-                                child: Center(
-                                  child: Text(
-                                    label,
-                                    style: AppTextStyle.subheadline
-                                        .of(context, emphasized: true)
-                                        .copyWith(color: color),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
+                    _SettingMenu<bool>(
+                      title: tr('Player Model', '玩家模型'),
+                      selected: slim,
+                      choices: {
+                        false: tr('Steve (Standard Arms)', 'Steve（标准手臂）'),
+                        true: tr('Alex (Thin Arms)', 'Alex（细手臂）'),
+                      },
+                      onChanged: model,
                     ),
                     Flexible(
                       child: SingleChildScrollView(
@@ -348,9 +334,10 @@ class _SkinPickerState extends State<_SkinPicker> {
                                   option('', tr('Custom', '自定义'), custom!),
                                 Expanded(
                                   flex: 2,
-                                  child: TextButton(
+                                  child: TextButton.icon(
                                     onPressed: choose,
-                                    child: Text(tr('Choose PNG…', '选取 PNG…')),
+                                    icon: const GlyphIcon(_picture, size: 18),
+                                    label: Text(tr('Choose PNG…', '选取 PNG…')),
                                   ),
                                 ),
                               ],

@@ -42,6 +42,7 @@ class _AccountsPanel extends StatelessWidget {
                 height: height,
                 child: _AccountCard(
                   profile: profile,
+                  height: height,
                   enabled: enabled,
                   choose: choose,
                   guard: guard,
@@ -115,11 +116,13 @@ class _AccountsPanel extends StatelessWidget {
 class _AccountCard extends StatefulWidget {
   const _AccountCard({
     required this.profile,
+    required this.height,
     required this.enabled,
     required this.choose,
     required this.guard,
   });
   final Profile profile;
+  final double height;
   final bool enabled;
   final void Function(Profile, bool) choose;
   final _Guard guard;
@@ -145,9 +148,12 @@ class _AccountCardState extends State<_AccountCard> {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            PressSurface(
-              shape: AppShape.lg,
-              fill: SurfaceLevel.card.colorOf(colors),
+            SelectionSurface(
+              height: widget.height,
+              corner: AppCorner.lg,
+              fill: p.selected
+                  ? colors.primaryContainer
+                  : SurfaceLevel.card.colorOf(colors),
               selected: p.selected,
               onPressed: widget.enabled
                   ? () {
@@ -160,13 +166,17 @@ class _AccountCardState extends State<_AccountCard> {
                 children: [
                   SizedBox(
                     width: 30,
-                    child: p.selected
-                        ? GlyphIcon(
-                            Glyphs.check,
-                            size: 28,
-                            color: colors.primary,
-                          )
-                        : null,
+                    child: AnimatedOpacity(
+                      duration: context.motionDuration(
+                        const Duration(milliseconds: 150),
+                      ),
+                      opacity: p.selected ? 1 : 0,
+                      child: GlyphIcon(
+                        Glyphs.check,
+                        size: 28,
+                        color: colors.onPrimaryContainer,
+                      ),
+                    ),
                   ),
                   const SizedBox(width: 44),
                   Expanded(
@@ -177,13 +187,23 @@ class _AccountCardState extends State<_AccountCard> {
                       children: [
                         Text(
                           p.name,
-                          style: context.listTitleStyle,
+                          style: context.listTitleStyle.copyWith(
+                            color: p.selected
+                                ? colors.onPrimaryContainer
+                                : colors.onSurface,
+                          ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
                         Text(
                           p.local ? tr('Offline', '离线账户') : 'Microsoft',
-                          style: context.listSubtitleStyle,
+                          style: context.listSubtitleStyle.copyWith(
+                            color: p.selected
+                                ? colors.onPrimaryContainer.withValues(
+                                    alpha: .8,
+                                  )
+                                : colors.onSurfaceVariant,
+                          ),
                         ),
                       ],
                     ),

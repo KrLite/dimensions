@@ -70,11 +70,6 @@ int _frameAt(int ms) => ms * _fps ~/ Duration.millisecondsPerSecond;
 double _turnsAt(int frame) => frame % _framesPerTurn / _framesPerTurn;
 
 class _PanoramaState extends State<Panorama> {
-  static final _blur = ui.ImageFilter.blur(
-    sigmaX: 1.8,
-    sigmaY: 1.8,
-    tileMode: TileMode.clamp,
-  );
   final _pan = ValueNotifier<double>(0);
   final _clock = Stopwatch();
   late final AppLifecycleListener _lifecycle;
@@ -204,7 +199,12 @@ class _PanoramaState extends State<Panorama> {
   }
 
   Future<ImageInfo?> _firstFrame(FileImage file) {
-    final stream = file.resolve(ImageConfiguration.empty);
+    // Soften the scene once at decode instead of blurring every frame.
+    final stream = ResizeImage(
+      file,
+      width: 512,
+      allowUpscaling: false,
+    ).resolve(ImageConfiguration.empty);
     final result = Completer<ImageInfo?>();
     late final ImageStreamListener listener;
     void finish(ImageInfo? info) {
@@ -260,13 +260,10 @@ class _PanoramaState extends State<Panorama> {
     child: _painter == null
         ? widget.fallback
         : ClipRect(
-            child: ImageFiltered(
-              imageFilter: _blur,
-              child: CustomPaint(
-                size: Size.infinite,
-                painter: _painter,
-                willChange: !_reduceMotion,
-              ),
+            child: CustomPaint(
+              size: Size.infinite,
+              painter: _painter,
+              willChange: !_reduceMotion,
             ),
           ),
   );

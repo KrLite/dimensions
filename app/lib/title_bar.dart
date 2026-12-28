@@ -39,13 +39,53 @@ enum _Tool {
   };
 }
 
+// A retained widget layer alone still rasterizes its backdrop filters on each
+// frame of the slide. Only capture the scene while the modal barrier covers it.
+class _DrawerBackdrop extends StatefulWidget {
+  const _DrawerBackdrop({required this.covered, required this.child});
+  final bool covered;
+  final Widget child;
+  @override
+  State<_DrawerBackdrop> createState() => _DrawerBackdropState();
+}
+
+class _DrawerBackdropState extends State<_DrawerBackdrop> {
+  late final snapshot = SnapshotController(allowSnapshotting: widget.covered);
+  @override
+  void didUpdateWidget(_DrawerBackdrop oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    snapshot.allowSnapshotting = widget.covered;
+  }
+
+  @override
+  void dispose() {
+    snapshot.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ExcludeFocus(
+    excluding: widget.covered,
+    child: TickerMode(
+      enabled: !widget.covered,
+      child: SnapshotWidget(
+        controller: snapshot,
+        autoresize: true,
+        child: widget.child,
+      ),
+    ),
+  );
+}
+
 class _ToolDrawer extends StatelessWidget {
   const _ToolDrawer({
     required this.tool,
     required this.close,
+    required this.background,
     required this.child,
   });
   final _Tool? tool;
+  final Widget background;
   final VoidCallback close;
   final Widget? child;
 
@@ -54,6 +94,21 @@ class _ToolDrawer extends StatelessWidget {
     final current = tool;
     final dismiss = tr('Close', '关闭');
     return AnimatedSwitcher(
+      // Keep the underlying scene still until the last outgoing panel is gone.
+      layoutBuilder: (current, outgoing) {
+        final covered =
+            current != null ||
+            outgoing.isNotEmpty ||
+            ModalRoute.isCurrentOf(context) == false;
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            _DrawerBackdrop(covered: covered, child: background),
+            ...outgoing,
+            ?current,
+          ],
+        );
+      },
       duration: context.disableAnimations
           ? Duration.zero
           : const Duration(milliseconds: 220),
@@ -146,16 +201,19 @@ class _WorkspacePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => TweenAnimationBuilder<double>(
-    // Only composite the entering page. Keep the other pages mounted offstage.
+    // Translate the retained layer instead of fading an offscreen full-window copy.
     tween: Tween(end: active ? 1 : 0),
     duration: active
-        ? context.motionDuration(const Duration(milliseconds: 160))
+        ? context.motionDuration(const Duration(milliseconds: 140))
         : Duration.zero,
     curve: Curves.easeOutCubic,
     builder: (context, amount, child) => Visibility(
       visible: active,
       maintainState: true,
-      child: Opacity(opacity: amount, child: child),
+      child: Transform.translate(
+        offset: Offset(0, 5 * (1 - amount)),
+        child: child,
+      ),
     ),
     child: RepaintBoundary(child: child),
   );
@@ -191,7 +249,7 @@ class _TitleBar extends StatelessWidget {
     final pages = [
       (_Page.home, tr('Home', '主页')),
       (_Page.library, tr('Library', '实例库')),
-      (_Page.projects, tr('Projects', '项目空间')),
+      if (tabs.page == _Page.projects) (_Page.projects, 'Gradle'),
     ];
     return SizedBox(
       height: 38,

@@ -7,6 +7,19 @@ ThemeData _theme(Brightness brightness) => ThemeData(
   ),
 );
 
+const _homeIcon = Glyph([
+  GlyphPath(
+    'M3 10 L10.5 3.8 Q12 2.6 13.5 3.8 L21 10 V18.5 Q21 21 18.5 21 H15 V14 H9 V21 H5.5 Q3 21 3 18.5 Z',
+    role: GlyphRole.line,
+  ),
+]);
+const _libraryIcon = Glyph([
+  GlyphBox(3, 3, 10, 10, 2, role: GlyphRole.line),
+  GlyphBox(14, 3, 21, 10, 2, role: GlyphRole.line),
+  GlyphBox(3, 14, 10, 21, 2, role: GlyphRole.line),
+  GlyphBox(14, 14, 21, 21, 2, role: GlyphRole.line),
+]);
+
 const _activity = Glyph([
   GlyphPolyline([
     GlyphVertex(2, 12),
@@ -143,6 +156,7 @@ class _ToolDrawer extends StatelessWidget {
                         Expanded(
                           child: _DrawerScrollEdge(
                             key: ValueKey(current),
+                            fade: current != _Tool.accounts,
                             child: LiquidGlassScope(
                               enabled: current == _Tool.settings,
                               quality: LiquidGlassQuality.standard,
@@ -197,19 +211,23 @@ class _DismissButton extends StatelessWidget {
 }
 
 class _DrawerScrollEdge extends StatefulWidget {
-  const _DrawerScrollEdge({super.key, required this.child});
+  const _DrawerScrollEdge({super.key, required this.fade, required this.child});
+  final bool fade;
   final Widget child;
   @override
   State<_DrawerScrollEdge> createState() => _DrawerScrollEdgeState();
 }
 
 class _DrawerScrollEdgeState extends State<_DrawerScrollEdge> {
-  bool raised = false;
+  static const fadeHeight = 24.0;
+  double extent = 0;
   bool update(ScrollMetrics metrics, int depth) {
-    final next = metrics.extentBefore > 0;
-    if (depth == 0 && metrics.axis == Axis.vertical && next != raised) {
-      setState(() => raised = next);
-    }
+    if (depth != 0 || metrics.axis != Axis.vertical) return false;
+    final next = metrics.extentBefore.clamp(
+      0.0,
+      widget.fade ? fadeHeight : 1.0,
+    );
+    if (next != extent) setState(() => extent = next);
     return false;
   }
 
@@ -219,28 +237,42 @@ class _DrawerScrollEdgeState extends State<_DrawerScrollEdge> {
         onNotification: (n) => update(n.metrics, n.depth),
         child: NotificationListener<ScrollNotification>(
           onNotification: (n) => update(n.metrics, n.depth),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              widget.child,
-              Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                child: IgnorePointer(
-                  child: AnimatedContainer(
-                    duration: context.motionDuration(
-                      const Duration(milliseconds: 120),
+          child: widget.fade
+              ? ShaderMask(
+                  blendMode: BlendMode.dstIn,
+                  shaderCallback: (bounds) => LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      const Color(0xff000000)
+                          .withValues(alpha: 1 - extent / fadeHeight),
+                      const Color(0xff000000),
+                    ],
+                  ).createShader(Rect.fromLTWH(0, 0, bounds.width, fadeHeight)),
+                  child: widget.child,
+                )
+              : Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    widget.child,
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      child: IgnorePointer(
+                        child: AnimatedContainer(
+                          duration: context.motionDuration(
+                            const Duration(milliseconds: 120),
+                          ),
+                          height: 1 / MediaQuery.devicePixelRatioOf(context),
+                          color: context.colorScheme.onSurface.withValues(
+                            alpha: extent > 0 ? 0.24 : 0,
+                          ),
+                        ),
+                      ),
                     ),
-                    height: 1 / MediaQuery.devicePixelRatioOf(context),
-                    color: context.colorScheme.onSurface.withValues(
-                      alpha: raised ? 0.24 : 0,
-                    ),
-                  ),
+                  ],
                 ),
-              ),
-            ],
-          ),
         ),
       );
 }
@@ -349,11 +381,26 @@ class _TitleBar extends StatelessWidget {
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 19,
                                 ),
-                                child: Text(
-                                  label,
-                                  style: AppTextStyle.subheadline
-                                      .of(context, emphasized: true)
-                                      .copyWith(color: color),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  spacing: 7,
+                                  children: [
+                                    GlyphIcon(
+                                      switch (page) {
+                                        _Page.home => _homeIcon,
+                                        _Page.library => _libraryIcon,
+                                        _Page.projects => _terminal,
+                                      },
+                                      size: 17,
+                                      color: color,
+                                    ),
+                                    Text(
+                                      label,
+                                      style: AppTextStyle.subheadline
+                                          .of(context, emphasized: true)
+                                          .copyWith(color: color),
+                                    ),
+                                  ],
                                 ),
                               );
                               // Filter inside the raised button's animated clip, after

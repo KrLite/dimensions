@@ -1,7 +1,6 @@
-use std::{collections::BTreeMap, sync::LazyLock, time::Duration};
+use std::collections::BTreeMap;
 
 use serde::Deserialize;
-use ureq::Agent;
 
 pub(crate) const NEOFORGE: &str =
     "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml";
@@ -34,19 +33,13 @@ pub(crate) fn metadata(url: &str, loader: &str) -> Result<String, String> {
 }
 
 pub(crate) fn fetch(url: &str) -> Result<ureq::Body, String> {
-    static AGENT: LazyLock<Agent> = LazyLock::new(|| {
-        Agent::new_with_config(
-            Agent::config_builder()
-                .https_only(true)
-                .max_redirects(0)
-                .timeout_global(Some(Duration::from_secs(20)))
-                .build(),
-        )
-    });
     if crate::download::offline() {
         return Err("Loader metadata is unavailable offline".into());
     }
-    let response = AGENT.get(url).call().map_err(|e| e.to_string())?;
+    let response = crate::network::metadata_agent()
+        .get(url)
+        .call()
+        .map_err(|e| e.to_string())?;
     if response.status() != 200 {
         return Err(format!(
             "Loader request failed (HTTP {})",

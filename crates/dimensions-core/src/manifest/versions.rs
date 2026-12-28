@@ -5,9 +5,7 @@ use sha1::{Digest, Sha1};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
-    time::Duration,
 };
-use ureq::Agent;
 
 const MANIFEST: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 pub(super) const CATALOG: &str = "versions/version_manifest_v2.json";
@@ -219,14 +217,7 @@ fn entries(bytes: &[u8]) -> Result<Vec<Entry<'_>>, String> {
 }
 
 fn get(url: &str, limit: u64) -> Result<Vec<u8>, String> {
-    let agent = Agent::new_with_config(
-        Agent::config_builder()
-            .https_only(true)
-            .max_redirects(0)
-            .timeout_global(Some(Duration::from_secs(20)))
-            .build(),
-    );
-    let mut response = agent
+    let mut response = crate::network::metadata_agent()
         .get(url)
         .header("Accept-Encoding", "identity")
         .call()

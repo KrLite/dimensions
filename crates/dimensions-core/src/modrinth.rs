@@ -118,9 +118,7 @@ type Request<'a> = dyn Fn(&str) -> Result<Response<Body>, ureq::Error> + 'a;
 fn client() -> impl Fn(&str) -> Result<Response<Body>, ureq::Error> {
     let timeout = Some(Duration::from_secs(15));
     let agent = Agent::new_with_config(
-        Agent::config_builder()
-            .https_only(true)
-            .max_redirects(0)
+        crate::network::builder()
             .timeout_resolve(timeout)
             .timeout_connect(timeout)
             .timeout_per_read(Some(Duration::from_secs(60)))

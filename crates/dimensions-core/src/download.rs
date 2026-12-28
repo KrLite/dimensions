@@ -25,7 +25,8 @@ thread_local! {
 }
 
 pub(crate) fn offline() -> bool {
-    CACHE_ONLY.get()
+    // Launch::Offline and the root's download policy can each forbid network access.
+    CACHE_ONLY.get() || crate::network::offline()
 }
 
 pub(crate) fn cache_only<T>(offline: bool, f: impl FnOnce() -> T) -> T {
@@ -87,12 +88,12 @@ fn download(
     progress: &Progress<'_>,
     policy: Policy,
 ) -> Result<(), String> {
+    // The first caller of the lazy agent is a worker, not the settings thread.
+    let builder = crate::network::builder();
     let agent = LazyLock::new(|| {
         let timeout = Some(Duration::from_secs(10));
         Agent::new_with_config(
-            Agent::config_builder()
-                .https_only(true)
-                .max_redirects(0)
+            builder
                 .timeout_resolve(timeout)
                 .timeout_connect(timeout)
                 // Limit stalls, not the total duration of a progressing download.

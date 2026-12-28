@@ -574,9 +574,7 @@ pub(crate) type Request<'a> = dyn Fn(&str) -> Result<Body, String> + 'a;
 pub(crate) fn agent() -> Agent {
     let timeout = Some(Duration::from_secs(10));
     Agent::new_with_config(
-        Agent::config_builder()
-            .https_only(true)
-            .max_redirects(0)
+        crate::network::builder()
             .timeout_resolve(timeout)
             .timeout_connect(timeout)
             .timeout_per_read(timeout)

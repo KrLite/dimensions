@@ -576,8 +576,10 @@ pub fn run(
     let development = migration::development(root, &row)?;
     validate_launch(&mode, development.is_some(), server)?;
     let cache = directory(root, "runtime")?;
-    let installed = download::cache_only(matches!(mode, Launch::Offline(_)), || {
-        install(&cache, &row, mirror, cancel, report)
+    let installed = crate::network::with_settings(root, || {
+        download::cache_only(matches!(mode, Launch::Offline(_)), || {
+            install(&cache, &row, mirror, cancel, report)
+        })
     })?;
     let game = game_dir(root, id)?;
     let temp = tempfile::tempdir_in(&game).map_err(message)?;

@@ -21,6 +21,7 @@ pub mod mods;
 pub mod neo;
 mod neo_mod;
 mod neo_patch;
+pub mod network;
 pub mod pack;
 pub mod panorama;
 pub mod preferences;

@@ -1,6 +1,7 @@
-use std::{collections::BTreeMap, path::Path, time::Duration};
+use std::{collections::BTreeMap, path::Path};
 
 use crate::download::{self, Artifact};
+use crate::network::metadata_agent;
 use serde::{Deserialize, Serialize};
 use ureq::{Agent, Body, http::Response};
 
@@ -182,16 +183,6 @@ pub fn libraries(version: &str) -> Result<Vec<Artifact>, String> {
     ))
 }
 
-fn agent() -> Agent {
-    Agent::new_with_config(
-        Agent::config_builder()
-            .https_only(true)
-            .max_redirects(0)
-            .timeout_global(Some(Duration::from_secs(20)))
-            .build(),
-    )
-}
-
 fn response(result: Result<Response<Body>, ureq::Error>) -> Result<Response<Body>, String> {
     let response = result.map_err(|e| format!("Could not fetch Fabric metadata: {e}"))?;
     if response.status() != 200 {
@@ -244,7 +235,11 @@ pub fn versions(cache: &Path, game: &str) -> Result<Vec<String>, String> {
     let mut versions = if download::offline() {
         cache::versions(cache, target)?
     } else {
-        let bytes = get(&agent(), &format!("{META}/{game}"), 4 * 1024 * 1024)?;
+        let bytes = get(
+            &metadata_agent(),
+            &format!("{META}/{game}"),
+            4 * 1024 * 1024,
+        )?;
         meta::versions(target, &bytes)?
     };
     if pinned(game) {
@@ -277,7 +272,7 @@ pub fn resolve(cache: &Path, game: &str, loader: &str) -> Result<Vec<Artifact>, 
             "Fabric {loader} for Minecraft {game} is not cached"
         ));
     }
-    let agent = agent();
+    let agent = metadata_agent();
     let bytes = get(&agent, &format!("{META}/{game}/{loader}"), MAX_PROFILE)?;
     let meta = Meta::parse(&bytes, target, loader)?;
     let profile = Profile {

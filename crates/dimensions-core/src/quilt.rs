@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, path::Path, time::Duration};
+use std::{collections::BTreeMap, path::Path};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use ureq::Agent;
@@ -126,13 +126,7 @@ pub fn resolve(cache: &Path, game: &str, loader: &str) -> Result<Vec<Artifact>, 
     if download::offline() {
         return Err(format!("Quilt {loader} for Minecraft {game} is not cached"));
     }
-    let agent = Agent::new_with_config(
-        Agent::config_builder()
-            .https_only(true)
-            .max_redirects(0)
-            .timeout_global(Some(Duration::from_secs(20)))
-            .build(),
-    );
+    let agent = crate::network::metadata_agent();
     // The selected loader endpoint includes checksums and works even when
     // Quilt has not published a launcher /profile/json for the game yet.
     let mut profile: Profile = get(&agent, &format!("{META}/{game}/{loader}"))?

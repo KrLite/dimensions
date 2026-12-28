@@ -31,7 +31,7 @@ class _Library extends StatefulWidget {
   final ValueChanged<Instance> onSelect, onHome;
   final ValueChanged<Instance> onDevelop;
   final Future<void> Function([String?]) onChange;
-  final void Function(Instance, {_LaunchMode mode}) onPlay;
+  final void Function(Instance, {_LaunchMode mode, String? server}) onPlay;
   final void Function({bool pack}) onAdd;
   final _Guard guard;
   @override
@@ -360,9 +360,65 @@ class _LibraryState extends State<_Library> {
     );
   }
 
+  Future<void> joinServer(Instance row) async {
+    var input = '';
+    final address = await showFloatingDialog<String>(
+      context: context,
+      child: StatefulBuilder(
+        builder: (context, setState) {
+          final error = _serverError(input.trim());
+          void submit() {
+            final value = input.trim();
+            if (_serverError(value) == null &&
+                ModalRoute.isCurrentOf(context) == true) {
+              Navigator.pop(context, value);
+            }
+          }
+
+          return AlertDialog(
+            title: tr('Join Server', '加入服务器'),
+            hasFields: true,
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(tr('Cancel', '取消')),
+              ),
+              TextButton(
+                key: ValueKey(error == null),
+                onPressed: error == null ? submit : null,
+                child: Text(tr('Join', '加入')),
+              ),
+            ],
+            child: Semantics(
+              label: tr('Server address', '服务器地址'),
+              child: TextFormField(
+                autofocus: true,
+                decoration: InputDecoration(
+                  hintText: tr('Host[:port]', '主机[:端口]'),
+                  errorText: input.isEmpty ? null : error,
+                ),
+                onChanged: (text) => setState(() => input = text),
+                onEditingComplete: submit,
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    if (address != null && mounted && widget.signedIn && !widget.locked) {
+      widget.onPlay(row, server: address);
+    }
+  }
+
   Widget detail(Instance row, bool compact, {bool narrow = false}) {
     final mode = widget.signedIn ? _LaunchMode.offline : _LaunchMode.demo;
     final actions = [
+      if (widget.signedIn)
+        TextButton(
+          key: ValueKey(('join', widget.locked)),
+          onPressed: widget.locked ? null : () => joinServer(row),
+          child: Text(tr('Join Server…', '加入服务器…')),
+        ),
       TextButton(
         key: ValueKey((mode, widget.locked)),
         onPressed: widget.locked ? null : () => widget.onPlay(row, mode: mode),
@@ -505,7 +561,11 @@ class _LibraryState extends State<_Library> {
     final row = widget.current;
     if (size.maxWidth < 720) {
       return compactDetail && row != null && !archived && selection == null
-          ? transition(row, true, narrow: size.maxWidth < 420)
+          ? transition(
+              row,
+              true,
+              narrow: size.maxWidth < (widget.signedIn ? 560 : 420),
+            )
           : sidebar();
     }
     return Row(
@@ -519,7 +579,11 @@ class _LibraryState extends State<_Library> {
                   excluding: selection != null,
                   child: Offstage(
                     offstage: selection != null,
-                    child: transition(row, false),
+                    child: transition(
+                      row,
+                      false,
+                      narrow: widget.signedIn && size.maxWidth < 830,
+                    ),
                   ),
                 ),
         ),
@@ -554,6 +618,32 @@ class _LibraryState extends State<_Library> {
         ),
     ],
   );
+}
+
+final _serverParts = RegExp(r'^(?:\[([0-9a-fA-F:.]+)\]|([^:]+))(?::([^:]*))?$');
+final _dnsLabel = RegExp(r'^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$');
+final _numericHost = RegExp(r'^[0-9.]+$');
+
+String? _serverError(String address) {
+  final parts = _serverParts.firstMatch(address);
+  final ipv6 = parts?[1];
+  final host = parts?[2];
+  final valid = ipv6 != null
+      ? InternetAddress.tryParse(ipv6)?.type == InternetAddressType.IPv6
+      : host != null &&
+            host.length <= 253 &&
+            (_numericHost.hasMatch(host)
+                ? InternetAddress.tryParse(host)?.type ==
+                      InternetAddressType.IPv4
+                : host.split('.').every(_dnsLabel.hasMatch));
+  if (!valid) {
+    return tr('Enter a host or [IPv6] address.', '请输入主机名、IPv4 或 [IPv6] 地址。');
+  }
+  final port = parts?[3];
+  if (port != null && _ClientSettings._number(port, 1, 65535) == null) {
+    return tr('Enter a port from 1 to 65535.', '请输入 1 到 65535 之间的端口号。');
+  }
+  return null;
 }
 
 typedef _ImportOptions = ({String name, bool reuse});

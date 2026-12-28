@@ -96,7 +96,9 @@ class _Session implements _Destination {
     this.mirror,
     this.mode, {
     this.development = false,
+    this.server,
   });
+  final String? server;
   // Recovered ordinary games don't report whether they launched offline.
   final _LaunchMode? mode;
   final bool development;
@@ -337,6 +339,7 @@ class _SessionTabs {
     Profile? account,
     bool mirror, {
     _LaunchMode mode = _LaunchMode.online,
+    String? server,
   }) {
     final existing = sessions[row.id];
     if (existing != null &&
@@ -358,6 +361,7 @@ class _SessionTabs {
       needsAccount ? account : null,
       mirror,
       mode,
+      server: server,
     );
     sessions[row.id] = session;
     focused = session;
@@ -998,13 +1002,17 @@ class _WorkspaceState extends State<Workspace> {
     }
   }
 
-  void play(Instance row, {_LaunchMode mode = _LaunchMode.online}) {
+  void play(
+    Instance row, {
+    _LaunchMode mode = _LaunchMode.online,
+    String? server,
+  }) {
     final existing = tabs.sessions[row.id];
     if (existing != null && existing.running) {
       go(existing);
       return;
     }
-    tabs.open(row, user, mirror, mode: mode);
+    tabs.open(row, user, mirror, mode: mode, server: server);
     setState(() => error = note = null);
     revealTab();
   }
@@ -1020,6 +1028,7 @@ class _WorkspaceState extends State<Workspace> {
         demo: session.demo,
         offline: session.offline,
         mirror: session.mirror,
+        server: session.server,
       )) {
         if (!mounted || !tabs.isCurrent(session)) return;
         setState(() => tabs.progress(session, event));
@@ -1254,6 +1263,7 @@ class _WorkspaceState extends State<Workspace> {
                           child: Text(
                             [
                               ?session.modeLabel,
+                              ?session.server,
                               if (session.development)
                                 session.row.server ?? tr('Main menu', '主菜单')
                               else

@@ -29,7 +29,9 @@ pub(super) fn valid(server: &str) -> bool {
 }
 
 fn valid_port(port: &str) -> bool {
-    port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok_and(|n| n != 0)
+    port.len() <= 5
+        && port.bytes().all(|b| b.is_ascii_digit())
+        && port.parse::<u16>().is_ok_and(|n| n != 0)
 }
 
 #[cfg(test)]
@@ -60,6 +62,7 @@ mod tests {
         for server in [
             "",
             ":25565",
+            "localhost:000001",
             "https://example.org",
             "host/path",
             "host\\path",

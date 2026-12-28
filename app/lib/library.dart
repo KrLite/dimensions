@@ -640,7 +640,8 @@ String? _serverError(String address) {
     return tr('Enter a host or [IPv6] address.', '请输入主机名、IPv4 或 [IPv6] 地址。');
   }
   final port = parts?[3];
-  if (port != null && _ClientSettings._number(port, 1, 65535) == null) {
+  if (port != null &&
+      (port.length > 5 || _ClientSettings._number(port, 1, 65535) == null)) {
     return tr('Enter a port from 1 to 65535.', '请输入 1 到 65535 之间的端口号。');
   }
   return null;

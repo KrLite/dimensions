@@ -166,6 +166,21 @@ impl Stamp {
         if self.directory || *self != Self::new(file.metadata()?)? {
             return Err(io::Error::other(CHANGED));
         }
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            use windows_sys::Win32::Storage::FileSystem::{
+                BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+            };
+            let mut info = BY_HANDLE_FILE_INFORMATION::default();
+            // SAFETY: the open file and output buffer outlive this synchronous query.
+            if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if info.nNumberOfLinks != 1 {
+                return Err(io::Error::other("Unexpected hard link in instance"));
+            }
+        }
         Ok(file.take(self.len.saturating_add(1)))
     }
 
@@ -196,80 +211,82 @@ fn descriptor(path: &Path) -> io::Result<(String, Stamp)> {
 enum Contents {
     Instance,
     Development,
-    Reports,
+    Archive,
+    Worlds,
 }
 
-// The game directory also serves as Java's home. Never import its entire contents.
-fn selected(name: &str, depth: usize, contents: Contents) -> bool {
-    if matches!(contents, Contents::Reports) {
-        return depth > 0
-            || matches!(
-                name,
-                "launcher.log" | "crash-reports" | "saves" | "screenshots"
-            );
-    }
-    if depth == 0 {
-        if matches!(
-            name,
-            "saves" | "screenshots" | "servers.dat" | "servers.dat_old"
-        ) {
-            return matches!(contents, Contents::Instance);
+impl Contents {
+    // The game directory also serves as Java's home. Only seed game inputs;
+    // player data goes into full copies and discard archives, never test clients.
+    fn root(self, name: &str) -> Option<Self> {
+        match name {
+            "saves" | "backups" if !matches!(self, Self::Development) => Some(Self::Worlds),
+            "screenshots" | "servers.dat" | "servers.dat_old" | "hotbar.nbt" | "schematics"
+            | "journeymap" | "xaerowaypoints" | "xaeroworldmap" | "replay_recordings" => {
+                (!matches!(self, Self::Development)).then_some(self)
+            }
+            "launcher.log" | "logs" | "crash-reports" => {
+                matches!(self, Self::Archive).then_some(self)
+            }
+            "mods" | "config" | "defaultconfigs" | "resourcepacks" | "shaderpacks"
+            | "datapacks" | "texturepacks" | "assets" | "kubejs" | "scripts" | "options.txt"
+            | "optionsof.txt" | "optionsshaders.txt" => {
+                (!matches!(self, Self::Archive)).then_some(self)
+            }
+            _ => None,
         }
-        return matches!(
-            name,
-            "mods"
-                | "config"
-                | "defaultconfigs"
-                | "resourcepacks"
-                | "shaderpacks"
-                | "datapacks"
-                | "texturepacks"
-                | "assets"
-                | "schematics"
-                | "kubejs"
-                | "scripts"
-                | "journeymap"
-                | "XaeroWaypoints"
-                | "XaeroWorldMap"
-                | "options.txt"
-                | "optionsof.txt"
-                | "optionsshaders.txt"
-                | "hotbar.nbt"
-        );
     }
-    let lower = name.to_ascii_lowercase();
-    let stem = lower.trim_start_matches('.').split('.').next().unwrap();
-    if matches!(contents, Contents::Development)
-        && matches!(stem, "servers" | "saves" | "screenshots")
-    {
-        return false;
+
+    fn excluded(self, name: &str) -> bool {
+        let stem = name.trim_start_matches('.').split('.').next().unwrap();
+        if matches!(self, Self::Development)
+            && (matches!(
+                stem,
+                "servers"
+                    | "saves"
+                    | "backups"
+                    | "world"
+                    | "worlds"
+                    | "playerdata"
+                    | "screenshots"
+                    | "hotbar"
+                    | "schematics"
+                    | "journeymap"
+                    | "xaerowaypoints"
+                    | "xaeroworldmap"
+                    | "waypoints"
+                    | "replay_recordings"
+                    | "runtime"
+                    | "libraries"
+            ) || matches!(name.rsplit_once('.'), Some((_, "mca" | "mcr" | "mcc"))))
+        {
+            return true;
+        }
+        matches!(
+            stem,
+            "crash-reports" | "server-resource-packs" | "profilekeys" | "authme" | "ias" | "reauth"
+        ) || matches!(name, ".minecraft" | ".ds_store")
+            || stem.starts_with("launcher_profiles")
+            || name.contains("account")
+            || name.contains("credential")
+            || name.contains("token")
+            || name.contains("cache")
+            || name.ends_with(".lock")
+            || name.split('.').any(|part| part == "log")
+            || name.split(['.', '-', '_', ' ']).any(|part| {
+                matches!(
+                    part,
+                    "logs"
+                        | "tmp"
+                        | "temp"
+                        | "downloads"
+                        | "auth"
+                        | "oauth"
+                        | "session"
+                        | "sessions"
+                )
+            })
     }
-    !matches!(
-        stem,
-        "cache"
-            | "caches"
-            | "logs"
-            | "crash-reports"
-            | "tmp"
-            | "temp"
-            | "downloads"
-            | "server-resource-packs"
-            | "profilekeys"
-            | "usercache"
-            | "usernamecache"
-            | "launcher_profiles"
-            | "credentials"
-            | "tokens"
-            | "authme"
-            | "ias"
-            | "reauth"
-    ) && !lower.contains("account")
-        && !lower.ends_with(".lock")
-        && !lower.ends_with(".log")
-        && !lower.contains(".log.")
-        && !lower.ends_with(".cache")
-        && !lower.ends_with(".tmp")
-        && lower != ".ds_store"
 }
 
 #[derive(Default, Hash)]
@@ -296,32 +313,56 @@ impl Tree {
         }
         let stamp = Stamp::read(&path)?;
         if stamp.directory {
-            // World data is opaque: preserve mod-specific folders inside saves.
-            let in_save = depth > 0
-                && path
-                    .ancestors()
-                    .nth(depth - 1)
-                    .is_some_and(|dir| dir.ends_with("saves"));
-            let mut children = fs::read_dir(&path)?.collect::<io::Result<Vec<_>>>()?;
-            children.sort_unstable_by_key(|entry| entry.file_name());
-            for entry in children {
-                let name = entry.file_name();
+            let assets = path
+                .file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case("assets"));
+            let mut pending = Vec::new();
+            for entry in fs::read_dir(&path)? {
+                let entry = entry?;
+                if depth > 0 && matches!(contents, Contents::Archive | Contents::Worlds) {
+                    // World data is opaque, including mod-specific files named like caches.
+                    if matches!(contents, Contents::Worlds)
+                        && depth == 2
+                        && entry.file_name().eq_ignore_ascii_case("session.lock")
+                        && entry.file_type()?.is_file()
+                    {
+                        continue;
+                    }
+                    self.visit(entry.path(), depth + 1, contents)?;
+                    continue;
+                }
+                let mut name = entry.file_name();
+                name.make_ascii_lowercase();
                 let name = name
                     .to_str()
                     .ok_or_else(|| io::Error::other("Invalid instance filename"))?;
-                if (if in_save {
-                    name == "session.lock"
-                } else {
-                    !selected(name, depth, contents)
-                }) || (depth == 1
-                    && path.ends_with("assets")
-                    && matches!(
-                        name,
-                        "objects" | "indexes" | "virtual" | "log_configs" | "skins"
-                    ))
+                if depth == 0 {
+                    if let Some(child) = contents.root(name) {
+                        self.visit(entry.path(), depth + 1, child)?;
+                    }
+                    continue;
+                }
+                if contents.excluded(name)
+                    || (assets
+                        && matches!(
+                            name,
+                            "objects" | "indexes" | "virtual" | "log_configs" | "skins"
+                        ))
                 {
                     continue;
                 }
+                if matches!(contents, Contents::Development) {
+                    // A mod's world can have any folder name. Don't visit siblings
+                    // until we know there's no level.dat in this directory.
+                    if matches!(name, "level.dat" | "level.dat_old") {
+                        return Ok(());
+                    }
+                    pending.push(entry);
+                } else {
+                    self.visit(entry.path(), depth + 1, contents)?;
+                }
+            }
+            for entry in pending {
                 self.visit(entry.path(), depth + 1, contents)?;
             }
         } else {
@@ -339,10 +380,19 @@ impl Tree {
     }
 
     fn copy(&self, game: &Path, destination: &Path) -> io::Result<()> {
+        let mut world_locks = Vec::new();
         for (path, stamp) in &self.entries {
             let relative = path.strip_prefix(game).map_err(io::Error::other)?;
             if stamp.directory {
                 stamp.verify(path)?;
+                if relative
+                    .parent()
+                    .is_some_and(|p| p.as_os_str().eq_ignore_ascii_case("saves"))
+                {
+                    if let Some(lock) = crate::worlds::lock_session(&path.join("session.lock"))? {
+                        world_locks.push(lock);
+                    }
+                }
                 if !relative.as_os_str().is_empty() {
                     fs::create_dir(destination.join(relative))?;
                 }
@@ -705,23 +755,34 @@ pub fn develop(
 pub fn discard(root: &Path, id: &str) -> Result<(), String> {
     let identity = development(root, id).ok_or("Not a development instance")?;
     let (game, _lock) = locked_game(root, id)?;
-    if runtime::instance(root, id)?.name != identity.0 {
+    let row = runtime::instance(root, id)?;
+    // A marker matching an ordinary offline name must not authorize deletion.
+    if row.name != identity.0
+        || !matches!(
+            row.name.as_bytes(),
+            [b'D', b'e', b'v', b'1'..=b'4', suffix @ ..]
+                if suffix.len() == 12 && suffix.iter().all(u8::is_ascii_hexdigit)
+        )
+    {
         return Err("Development player does not match instance".into());
     }
     let dir = root.join("development");
     separate(game.parent().unwrap(), &dir).map_err(message)?;
-    let reports = Tree::scan(&game, Contents::Reports).map_err(message)?;
-    let archive = if reports.entries.len() > 1 {
-        Some(stage_game(&dir, id, &game, &reports).map_err(message)?)
+    let data = Tree::scan(&game, Contents::Archive).map_err(message)?;
+    let archive = if data.entries.len() > 1 {
+        Some(stage_game(&dir, id, &game, &data).map_err(message)?)
     } else {
         None
     };
-    reports.verify().map_err(message)?;
-    if development(root, id) != Some(identity) || runtime::games_root(root)?.join(id) != game {
+    data.verify().map_err(message)?;
+    if development(root, id) != Some(identity)
+        || runtime::games_root(root)?.join(id) != game
+        || runtime::instance(root, id)? != row
+    {
         return Err(CHANGED.into());
     }
     // Stop new launches before deleting the locked game. Keep the marker until
-    // its game is gone, and never delete diagnostics before securing a copy.
+    // its game is gone, and never delete player data before securing a copy.
     let filename = format!("{id}.json");
     fs::remove_file(root.join("instances").join(&filename)).map_err(message)?;
     if let Some(archive) = archive {
@@ -811,6 +872,70 @@ mod tests {
         .unwrap()
     }
 
+    fn write_files(game: &Path, paths: &[&str]) {
+        for path in paths {
+            let file = game.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, path).unwrap();
+        }
+    }
+
+    #[test]
+    fn full_copy_preserves_player_data_without_sharing_mutable_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = &tmp.path().canonicalize().unwrap();
+        let original = source(root);
+        let game = runtime::game_dir(root, &original.id).unwrap();
+        let included = [
+            "saves/session.lock/level.dat",
+            "saves/Valley/data/session.lock",
+            "backups/Valley/cache/map.dat",
+            "backups/Valley.zip",
+            "screenshots/Photo.png",
+            "servers.dat",
+            "hotbar.nbt",
+            "XaeroWaypoints/Valley/waypoints.txt",
+            "mods/Example.jar.disabled",
+            "options.txt",
+            "config/logging.toml",
+            "config/WorldEdit/settings.json",
+            "resourcepacks/Sky.zip",
+            "shaderpacks/Water.zip",
+        ];
+        let excluded = [
+            "saves/Valley/session.lock",
+            "backups/Valley/session.lock",
+            "config/auth/players.json",
+            "config/mod/refreshToken.json",
+            "config/mod/old.LOG.2.gz",
+            "config/mod/skin-cache/images.db",
+            "assets/Objects/ab/blob",
+            "logs/latest.log",
+        ];
+        write_files(&game, &included);
+        write_files(&game, &excluded);
+        let active = File::open(game.join("saves/Valley/session.lock")).unwrap();
+        active.lock().unwrap();
+        assert!(duplicate(root, &original.id, "In use".into()).is_err());
+        drop(active);
+        let covers = root.join("covers");
+        fs::create_dir(&covers).unwrap();
+        fs::write(covers.join(&original.id), "cover").unwrap();
+        let row = duplicate(root, &original.id, "Copy".into()).unwrap();
+        let copy = runtime::game_dir(root, &row.id).unwrap();
+        for path in included {
+            assert_eq!(fs::read_to_string(copy.join(path)).unwrap(), path);
+            fs::write(copy.join(path), "changed").unwrap();
+            assert_eq!(fs::read_to_string(game.join(path)).unwrap(), path);
+        }
+        for path in excluded {
+            assert!(!copy.join(path).exists(), "{path}");
+        }
+        assert_eq!(fs::read(covers.join(&row.id)).unwrap(), b"cover");
+        fs::write(covers.join(&row.id), "changed").unwrap();
+        assert_eq!(fs::read(covers.join(&original.id)).unwrap(), b"cover");
+    }
+
     #[test]
     fn development_players_have_private_game_files_and_persistent_identities() {
         let tmp = tempfile::tempdir().unwrap();
@@ -835,14 +960,38 @@ mod tests {
             "accounts.json",
             "config/Accounts.json",
             "config/servers.dat",
+            "backups/World.zip",
+            "schematics/base.litematic",
+            "hotbar.nbt",
+            "journeymap/data/sp/World/map.png",
+            "XaeroWaypoints/World/waypoints.txt",
+            "XaeroWorldMap/World/region.zip",
+            "config/mod/.SaVeS/World/data.dat",
+            "config/mod/Backups/old.zip",
+            "config/mod/Valley/level.dat",
+            "config/mod/Valley/icon.png",
+            "config/mod/region/r.0.0.mca",
+            "config/mod/Damaged/LEVEL.DAT_OLD",
+            "config/mod/Damaged/player.dat",
+            "config/mod/credentials-old.json",
+            "config/mod/access_token.json",
+            "config/mod/.Sessions/player.json",
+            "config/mod/debug-Logs/latest.txt",
+            "config/mod/texture.CACHE.bak",
+            "config/mod/Assets/Indexes/1.json",
+            "config/mod/runtime/libraries/game.jar",
+            "config/mod/launcher_profiles_microsoft_store.json",
             "launcher.log",
             "runtime/libraries/shared.jar",
         ];
-        let included = ["mods/test.jar", "config/test.json", "options.txt"];
-        for path in excluded.into_iter().chain(included) {
-            fs::create_dir_all(game.join(path).parent().unwrap()).unwrap();
-            fs::write(game.join(path), "source").unwrap();
-        }
+        let included = [
+            "mods/test.jar",
+            "config/test.json",
+            "options.txt",
+            "kubejs/assets/minecraft/textures/block/oak_log.png",
+        ];
+        write_files(&game, &excluded);
+        write_files(&game, &included);
         let rows = develop(root, &original.id, 4, 3072, Some("localhost:25565")).unwrap();
         assert_eq!(rows.len(), 4);
         let mut players = std::collections::HashSet::new();
@@ -859,12 +1008,12 @@ mod tests {
                 assert!(!copy.join(path).exists(), "{path}");
             }
             for path in included {
-                assert_eq!(fs::read_to_string(copy.join(path)).unwrap(), "source");
+                assert_eq!(fs::read_to_string(copy.join(path)).unwrap(), path);
                 fs::write(copy.join(path), "changed").unwrap();
             }
         }
         for path in included.into_iter().chain(excluded) {
-            assert_eq!(fs::read_to_string(game.join(path)).unwrap(), "source");
+            assert_eq!(fs::read_to_string(game.join(path)).unwrap(), path);
         }
     }
 
@@ -892,6 +1041,44 @@ mod tests {
             assert!(!game.exists());
             assert_eq!(fs::read(dir.join(id).join(world)).unwrap(), b"new world");
         }
+    }
+
+    #[test]
+    fn discard_archives_client_outputs_but_not_seed_files_or_cache() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = &tmp.path().canonicalize().unwrap();
+        let original = source(root);
+        let source = runtime::game_dir(root, &original.id).unwrap();
+        let seed = ["mods/test.jar", "config/test.json", "options.txt"];
+        write_files(&source, &seed);
+        let rows = develop(root, &original.id, 2, 2048, Some("[::1]:25565")).unwrap();
+        let id = &rows[0].id;
+        let game = runtime::game_dir(root, id).unwrap();
+        let created = [
+            "Saves/Valley/level.dat",
+            "Saves/Valley/data/session.lock",
+            "Backups/Valley/cache/data.bin",
+            "Backups/Valley.zip",
+            "screenshots/New.png",
+            "schematics/bridge.litematic",
+            "hotbar.nbt",
+            "servers.dat",
+            "journeymap/data/sp/Valley/map.png",
+            "logs/latest.log",
+        ];
+        let ignored = ["Saves/Valley/session.lock", "cache/file", "accounts.json"];
+        write_files(&game, &created);
+        write_files(&game, &ignored);
+        discard(root, id).unwrap();
+        let archive = root.join("development").join(id);
+        for path in created {
+            assert_eq!(fs::read_to_string(archive.join(path)).unwrap(), path);
+        }
+        for path in seed.into_iter().chain(ignored) {
+            assert!(!archive.join(path).exists(), "{path}");
+        }
+        discard(root, &rows[1].id).unwrap();
+        assert!(!root.join("development").join(&rows[1].id).exists());
     }
 
     #[test]
@@ -968,9 +1155,17 @@ mod tests {
         fs::write(game.join(crash), "report").unwrap();
         fs::write(game.join("launcher.log"), "log").unwrap();
         assert!(discard(root, &original.id).is_err());
-        fs::copy(&marker, dir.join(format!("{}.json", original.id))).unwrap();
+        let misplaced = dir.join(format!("{}.json", original.id));
+        fs::copy(&marker, &misplaced).unwrap();
         assert!(discard(root, &original.id).is_err());
         let json = fs::read_to_string(&marker).unwrap();
+        fs::write(
+            &misplaced,
+            json.replace(id, &original.id)
+                .replace(&rows[0].name, &original.name),
+        )
+        .unwrap();
+        assert!(discard(root, &original.id).is_err());
         fs::write(&marker, json.replace("127.0.0.1", "remote.example")).unwrap();
         assert_eq!(development(root, id), None);
         assert!(discard(root, id).is_err());
@@ -995,6 +1190,35 @@ mod tests {
         assert_eq!(runtime::instance(root, &original.id).unwrap(), original);
         discard(root, &rows[1].id).unwrap();
         assert!(!dir.join(&rows[1].id).exists());
+    }
+
+    #[test]
+    fn hard_links_cannot_smuggle_source_data_or_allow_partial_discard() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = &tmp.path().canonicalize().unwrap();
+        let original = source(root);
+        let game = runtime::game_dir(root, &original.id).unwrap();
+        write_files(&game, &["saves/Valley/level.dat", "config/settings.json"]);
+        let world = game.join("saves/Valley/level.dat");
+        let alias = game.join("config/mod.dat");
+        fs::hard_link(&world, &alias).unwrap();
+        assert!(develop(root, &original.id, 2, 2048, None).is_err());
+        assert!(duplicate(root, &original.id, "Copy".into()).is_err());
+        fs::remove_file(alias).unwrap();
+        let rows = develop(root, &original.id, 2, 2048, None).unwrap();
+        let id = &rows[0].id;
+        let client = runtime::game_dir(root, id).unwrap();
+        write_files(&client, &["screenshots/New.png", "backups/New/level.dat"]);
+        fs::hard_link(&world, client.join("backups/linked.dat")).unwrap();
+        assert!(discard(root, id).is_err());
+        assert_eq!(runtime::instance(root, id).unwrap(), rows[0]);
+        assert!(development(root, id).is_some());
+        assert!(!root.join("development").join(id).exists());
+        assert_eq!(
+            fs::read(client.join("screenshots/New.png")).unwrap(),
+            b"screenshots/New.png"
+        );
+        assert_eq!(fs::read(world).unwrap(), b"saves/Valley/level.dat");
     }
 
     #[cfg(unix)]

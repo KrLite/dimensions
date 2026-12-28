@@ -7,8 +7,8 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering},
         Mutex,
+        atomic::{AtomicBool, Ordering},
     },
 };
 
@@ -502,6 +502,7 @@ pub fn launch(
     demo: bool,
     offline: bool,
     mirror: bool,
+    server: Option<String>,
     sink: StreamSink<Progress>,
 ) {
     // The bridge pool can be as small as two workers. Waiting for the JVM
@@ -519,7 +520,7 @@ pub fn launch(
         .name("Minecraft session".into())
         .spawn(move || {
             let result = launch_mode(account.as_deref(), demo, offline)
-                .and_then(|mode| run(id, preview, mode, mirror, &sink, &cancel));
+                .and_then(|mode| run(id, preview, mode, mirror, &sink, &cancel, server.as_deref()));
             let mut guard = PREPARING.lock().unwrap();
             if guard
                 .as_ref()
@@ -570,6 +571,7 @@ fn run(
     mirror: bool,
     sink: &StreamSink<Progress>,
     cancel: &AtomicBool,
+    server: Option<&str>,
 ) -> Result<(), String> {
     let root = data(preview)?;
     let _stable = storage(&root, false)?;
@@ -620,6 +622,7 @@ fn run(
                 cancel.store(true, Ordering::Release);
             }
         },
+        server,
     );
     if cancel.load(Ordering::Acquire) {
         Ok(())
@@ -678,10 +681,18 @@ pub struct World {
     pub backup: bool,
 }
 
+fn world_game(root: &Path, id: &str) -> Result<PathBuf, String> {
+    runtime::instance(root, id)?;
+    if migration::development(root, id).is_some() {
+        return Err("Select an active library instance".into());
+    }
+    runtime::game_dir(root, id)
+}
+
 pub fn list_worlds(id: String, preview: bool) -> Result<Vec<World>, String> {
     let root = data(preview)?;
     let _stable = storage(&root, false)?;
-    Ok(dimensions_core::worlds::list(&game(preview, &id)?)?
+    Ok(dimensions_core::worlds::list(&world_game(&root, &id)?)?
         .into_iter()
         .map(|w| World {
             folder: w.folder,
@@ -702,7 +713,7 @@ pub fn copy_world(
     folder: String,
     target: String,
     action: String,
-) -> Result<(), String> {
+) -> Result<String, String> {
     if (action == "copy") == (target == id) {
         return Err("Invalid world destination".into());
     }
@@ -714,8 +725,8 @@ pub fn copy_world(
     } else {
         None
     };
-    let source = game(preview, &id)?;
-    let destination = game(preview, &target)?;
+    let source = world_game(&root, &id)?;
+    let destination = world_game(&root, &target)?;
     dimensions_core::worlds::copy(&source, &folder, &destination, &action)
 }
 

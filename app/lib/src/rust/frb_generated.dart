@@ -114,7 +114,7 @@ abstract class RustLibApi extends BaseApi {
     required String name,
   });
 
-  Future<void> crateApiCopyWorld({
+  Future<String> crateApiCopyWorld({
     required String id,
     required bool preview,
     required String folder,
@@ -219,6 +219,7 @@ abstract class RustLibApi extends BaseApi {
     required bool demo,
     required bool offline,
     required bool mirror,
+    String? server,
   });
 
   Future<List<Instance>> crateApiListInstances({required bool preview});
@@ -671,7 +672,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
-  Future<void> crateApiCopyWorld({
+  Future<String> crateApiCopyWorld({
     required String id,
     required bool preview,
     required String folder,
@@ -695,7 +696,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
         },
         codec: SseCodec(
-          decodeSuccessData: sse_decode_unit,
+          decodeSuccessData: sse_decode_String,
           decodeErrorData: sse_decode_String,
         ),
         constMeta: kCrateApiCopyWorldConstMeta,
@@ -1315,6 +1316,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required bool demo,
     required bool offline,
     required bool mirror,
+    String? server,
   }) {
     final sink = RustStreamSink<Progress>();
     unawaited(
@@ -1328,6 +1330,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             sse_encode_bool(demo, serializer);
             sse_encode_bool(offline, serializer);
             sse_encode_bool(mirror, serializer);
+            sse_encode_opt_String(server, serializer);
             sse_encode_StreamSink_progress_Sse(sink, serializer);
             pdeCallFfi(
               generalizedFrbRustBinding,
@@ -1341,7 +1344,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             decodeErrorData: null,
           ),
           constMeta: kCrateApiLaunchConstMeta,
-          argValues: [id, preview, account, demo, offline, mirror, sink],
+          argValues: [
+            id,
+            preview,
+            account,
+            demo,
+            offline,
+            mirror,
+            server,
+            sink,
+          ],
           apiImpl: this,
         ),
       ),
@@ -1351,7 +1363,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiLaunchConstMeta => const TaskConstMeta(
     debugName: "launch",
-    argNames: ["id", "preview", "account", "demo", "offline", "mirror", "sink"],
+    argNames: [
+      "id",
+      "preview",
+      "account",
+      "demo",
+      "offline",
+      "mirror",
+      "server",
+      "sink",
+    ],
   );
 
   @override

@@ -217,6 +217,7 @@ Stream<Progress> launch({
   required bool demo,
   required bool offline,
   required bool mirror,
+  String? server,
 }) => RustLib.instance.api.crateApiLaunch(
   id: id,
   preview: preview,
@@ -224,12 +225,13 @@ Stream<Progress> launch({
   demo: demo,
   offline: offline,
   mirror: mirror,
+  server: server,
 );
 
 Future<List<World>> listWorlds({required String id, required bool preview}) =>
     RustLib.instance.api.crateApiListWorlds(id: id, preview: preview);
 
-Future<void> copyWorld({
+Future<String> copyWorld({
   required String id,
   required bool preview,
   required String folder,

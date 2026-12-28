@@ -1093,6 +1093,7 @@ fn wire__crate__api__launch_impl(
             let api_demo = <bool>::sse_decode(&mut deserializer);
             let api_offline = <bool>::sse_decode(&mut deserializer);
             let api_mirror = <bool>::sse_decode(&mut deserializer);
+            let api_server = <Option<String>>::sse_decode(&mut deserializer);
             let api_sink = <StreamSink<
                 crate::api::Progress,
                 flutter_rust_bridge::for_generated::SseCodec,
@@ -1108,6 +1109,7 @@ fn wire__crate__api__launch_impl(
                             api_demo,
                             api_offline,
                             api_mirror,
+                            api_server,
                             api_sink,
                         );
                     })?;

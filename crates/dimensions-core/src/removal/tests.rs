@@ -302,6 +302,127 @@ fn failed_backup_copy_or_index_publication_keeps_the_original() {
     );
     assert_eq!(fs::read(record(root, &id)).unwrap(), raw);
     assert!(removed(root).unwrap().is_empty());
+
+    let published = entries(root).pop().unwrap();
+    fs::remove_dir(root.join(".world-index.lock")).unwrap();
+    let retry = preview(root, &id, Some(&target)).unwrap();
+    let receipt = apply(root, &retry, &[]).unwrap();
+    assert_eq!(receipt.copies.len(), 1);
+    assert_eq!(receipt.copies[0].id, published.id);
+    assert_eq!(receipt.copies[0].folder, "Play");
+    let active = entries(root);
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].default_instance.as_ref(), Some(&target));
+    assert_eq!(fs::read_dir(dest.join("saves")).unwrap().count(), 1);
+    assert_eq!(removed(root).unwrap(), [receipt]);
+}
+
+#[test]
+fn retry_preserves_later_play_and_rejects_identical_replacements() {
+    for replace in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let id = create(root, Loader::Vanilla);
+        let target = create(root, Loader::Vanilla);
+        let original = save(root, &id, "Play");
+        archive(root, &id, true);
+        let plan = preview(root, &id, Some(&target)).unwrap();
+        let lock = root.join(".world-index.lock");
+        fs::create_dir(&lock).unwrap();
+        assert!(apply(root, &plan, &[]).is_err());
+        fs::remove_dir(lock).unwrap();
+        let saves = root.join("games").join(&target).join("saves");
+        let copy = saves.join("Play");
+        let region = copy.join("region/r.0.0.mca");
+        if replace {
+            fs::rename(&copy, root.join("moved")).unwrap();
+            save(root, &target, "Play");
+        } else {
+            fs::write(&region, b"modified").unwrap();
+        }
+        let before = entries(root);
+        assert!(apply(root, &plan, &[]).is_err());
+        assert_eq!(entries(root), before);
+        assert_eq!(fs::read_dir(&saves).unwrap().count(), 1);
+        assert_eq!(
+            fs::read(region).unwrap(),
+            if replace { b"original" } else { b"modified" }
+        );
+        assert_eq!(
+            fs::read(original.join("region/r.0.0.mca")).unwrap(),
+            b"original"
+        );
+        assert!(record(root, &id).is_file() && removed(root).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn retry_after_failed_quarantine_does_not_reset_later_ownership() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let id = create(root, Loader::Vanilla);
+    let target = create(root, Loader::Vanilla);
+    save(root, &id, "Play");
+    archive(root, &id, true);
+    let plan = preview(root, &id, Some(&target)).unwrap();
+    let bin = root.join("instances/.removed");
+    fs::write(&bin, b"obstruction").unwrap();
+    assert!(apply(root, &plan, &[]).is_err());
+    fs::remove_file(bin).unwrap();
+    let copy = entries(root).pop().unwrap();
+    assert_eq!(copy.default_instance.as_ref(), Some(&target));
+    world_index::configure(root, &copy.id, false, None).unwrap();
+    assert!(apply(root, &plan, &[]).is_err());
+    let current = entries(root);
+    assert_eq!(current.len(), 1);
+    assert!(!current[0].independent && current[0].default_instance.is_none());
+    assert!(record(root, &id).is_file());
+    world_index::configure(root, &copy.id, true, Some(target)).unwrap();
+    let receipt = apply(root, &plan, &[]).unwrap();
+    assert_eq!(receipt.copies[0].id, copy.id);
+}
+
+#[test]
+fn retry_resumes_each_copy_across_publication_and_name_collisions() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let id = create(root, Loader::Vanilla);
+    let target = create(root, Loader::Fabric("0.20.1".into()));
+    save(root, &id, "One");
+    save(root, &id, "Two");
+    save(root, &target, "One");
+    save(root, &target, "One (2)");
+    archive(root, &id, true);
+    let plan = preview(root, &id, Some(&target)).unwrap();
+    let lock = root.join(".world-index.lock");
+    fs::create_dir(&lock).unwrap();
+    assert!(apply(root, &plan, &[]).is_err());
+    fs::remove_dir(lock).unwrap();
+    let dest = root.join("games").join(&target);
+    let saves = dest.join("saves");
+    let first = quarantine::directory_id(&saves.join("One (3)"))
+        .unwrap()
+        .unwrap();
+    let second = quarantine::directory_id(&saves.join("Two"))
+        .unwrap()
+        .unwrap();
+    // Simulate interruption after journaling the second world but before its rename.
+    let stage = dest.join(format!(".removal-{}", plan.worlds[1].id));
+    fs::rename(saves.join("Two"), stage.join("saves/Two")).unwrap();
+    let receipt = apply(root, &plan, &[]).unwrap();
+    assert_eq!(receipt.copies.len(), 2);
+    assert_eq!(receipt.copies[0].folder, "One (3)");
+    assert_eq!(receipt.copies[1].folder, "Two");
+    assert_eq!(
+        quarantine::directory_id(&saves.join("One (3)")).unwrap(),
+        Some(first)
+    );
+    assert_eq!(
+        quarantine::directory_id(&saves.join("Two")).unwrap(),
+        Some(second)
+    );
+    assert_eq!(entries(root).len(), 4);
+    assert!(!stage.exists());
 }
 
 #[test]

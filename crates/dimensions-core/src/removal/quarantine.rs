@@ -18,7 +18,7 @@ struct Stored {
     game: Option<(u64, u64)>,
 }
 
-fn directory_id(path: &Path) -> io::Result<Option<(u64, u64)>> {
+pub(super) fn directory_id(path: &Path) -> io::Result<Option<(u64, u64)>> {
     let Some(meta) = optional(path)? else {
         return Ok(None);
     };
@@ -62,7 +62,7 @@ fn directory_id(path: &Path) -> io::Result<Option<(u64, u64)>> {
 }
 
 // Even a racing empty directory must not be replaced by removal or rollback.
-fn move_new(from: &Path, to: &Path) -> io::Result<()> {
+pub(super) fn move_new(from: &Path, to: &Path) -> io::Result<()> {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         use std::{ffi::CString, os::unix::ffi::OsStrExt};

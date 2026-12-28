@@ -11,6 +11,7 @@ use tempfile::NamedTempFile;
 use uuid::Uuid;
 
 mod launch;
+mod pin;
 pub use launch::{JavaSettings, LaunchSettings, save_java, save_launch};
 
 pub(crate) const FABRIC_VERSION: &str = "0.20.1";
@@ -222,7 +223,11 @@ fn load(root: &Path, id: &str) -> Result<Record, String> {
     if !metadata(&path).map_err(|e| e.to_string())?.is_file() {
         return Err("Not an instance file".into());
     }
-    read_record(&path, id)
+    let mut record = read_record(&path, id)?;
+    if record.instance.pinned && record.pin_order < pin::floor(root).map_err(|e| e.to_string())? {
+        record.instance.pinned = false;
+    }
+    Ok(record)
 }
 
 // Removal also needs archived records, including while holding the library lock.
@@ -253,24 +258,42 @@ pub fn list(root: &Path) -> Result<Vec<Instance>, String> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e.to_string()),
     }
+    shared(root, || read_list(root))
+}
+
+pub(crate) fn lookup(root: &Path, id: &str) -> Result<Instance, String> {
+    shared(root, || {
+        let mut record = load(root, id)?;
+        if record.instance.pinned {
+            scan(root, |other| {
+                if other.pin_order > record.pin_order {
+                    record.instance.pinned = false;
+                }
+            })?;
+        }
+        Ok(record.instance)
+    })
+}
+
+fn shared<T>(root: &Path, read: impl Fn() -> Result<T, String>) -> Result<T, String> {
     // A batch replaces several records under the same exclusive lock. Readers
     // must not observe a partial group, even during rollback. Don't create a lock
     // just to read an untouched library; detect its first writer after the scan.
     let path = root.join(".lock");
     if !lock_exists(&path).map_err(|e| e.to_string())? {
-        let rows = read_list(root)?;
+        let rows = read()?;
         if !lock_exists(&path).map_err(|e| e.to_string())? {
             return Ok(rows);
         }
     }
     let guard = File::open(path).map_err(|e| e.to_string())?;
     guard.lock_shared().map_err(|e| e.to_string())?;
-    read_list(root)
+    read()
 }
 
 fn read_list(root: &Path) -> Result<Vec<Instance>, String> {
     let mut instances = Vec::new();
-    let mut latest = (0, None);
+    let mut latest = (pin::floor(root).map_err(|e| e.to_string())?, None);
     scan(root, |mut record| {
         let pinned = record.instance.pinned.then_some(instances.len());
         latest = latest.max((record.pin_order, pinned));
@@ -394,13 +417,14 @@ impl Creation {
         root: &Path,
         version: String,
         loader: Loader,
+        memory_mb: u32,
     ) -> Result<Instance, String> {
         create_record(
             root,
             self,
             version,
             loader,
-            default_memory_mb(),
+            memory_mb,
             Default::default(),
             false,
         )
@@ -487,9 +511,17 @@ fn lock_exists(path: &Path) -> io::Result<bool> {
     }
 }
 
+// Removal and restore move records intact. Preserve the ordering before a
+// record can leave the scan, without changing the reviewed record's hash.
+pub(crate) fn lock(root: &Path) -> io::Result<File> {
+    let guard = edit_lock(root)?;
+    pin::checkpoint(root)?;
+    Ok(guard)
+}
+
 // Lock a stable file, not the JSON inode replaced by each edit. This also
 // serializes pin ordering and prevents a launch from reverting a settings edit.
-pub(crate) fn lock(root: &Path) -> io::Result<File> {
+fn edit_lock(root: &Path) -> io::Result<File> {
     check_root(root)?;
     let path = root.join(".lock");
     lock_exists(&path)?;
@@ -513,7 +545,7 @@ fn change(
     id: &str,
     edit: impl FnOnce(&mut Record) -> Result<(), String>,
 ) -> Result<Instance, String> {
-    let _lock = lock(root).map_err(|e| e.to_string())?;
+    let _lock = edit_lock(root).map_err(|e| e.to_string())?;
     let mut record = load(root, id)?;
     edit(&mut record)?;
     replace(root, &root.join(format!("{id}.json")), &record).map_err(|e| e.to_string())?;
@@ -531,9 +563,7 @@ pub fn update(
     let name = settings(name, memory_mb)?;
     change(root, id, |record| {
         if pinned {
-            let mut newest = 0u64;
-            scan(root, |other| newest = newest.max(other.pin_order))?;
-            record.pin_order = newest.checked_add(1).ok_or("Pin order exhausted")?;
+            record.pin_order = pin::next(root)?;
         }
         record.instance.launch.validate(memory_mb)?;
         record.instance.name = name;
@@ -606,7 +636,7 @@ fn edit_selection<'a>(
         let guard = crate::migration::GameGuard::existing(root, &games, id)?;
         targets.push((id, guard));
     }
-    let _lock = lock(&instances).map_err(|e| e.to_string())?;
+    let _lock = edit_lock(&instances).map_err(|e| e.to_string())?;
     let mut changes = Vec::new();
     for (id, guard) in &targets {
         let mut record = load(&instances, id)?;
@@ -623,7 +653,7 @@ pub fn batch_archive(root: &Path, ids: &[String], archived: bool) -> Result<(), 
     if ids.is_empty() {
         return Ok(());
     }
-    let _lock = lock(root).map_err(|e| e.to_string())?;
+    let _lock = edit_lock(root).map_err(|e| e.to_string())?;
     let mut seen = HashSet::new();
     let mut changes = Vec::new();
     for id in ids {
@@ -1039,7 +1069,7 @@ mod tests {
     #[test]
     fn batch_archive_clears_the_pin_without_reviving_an_older_one() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
+        let root = &dir.path().join("instances");
         let a = create(root, "A".into(), "26.3".into(), Loader::Vanilla).unwrap();
         let b = create(
             root,
@@ -1060,11 +1090,71 @@ mod tests {
             row.pinned = false;
         }
         assert_eq!(list(root).unwrap(), expected);
+        let receipt = remove(dir.path(), &ids[0]);
+        let remaining = list(root).unwrap();
+        assert_eq!(remaining.len(), 2);
+        assert!(remaining.iter().all(|row| !row.pinned));
+        crate::removal::restore(dir.path(), &receipt.removal_id).unwrap();
+        assert_eq!(list(root).unwrap(), expected);
         batch_archive(root, &ids, false).unwrap();
         for row in &mut expected[..2] {
             row.archived = false;
         }
         assert_eq!(list(root).unwrap(), expected);
+        expected[2] = update(root, &a.id, a.name, 2048, false, true).unwrap();
+        assert_eq!(list(root).unwrap(), expected);
+    }
+
+    fn remove(root: &Path, id: &str) -> crate::removal::Receipt {
+        let plan = crate::removal::preview(root, id, None).unwrap();
+        crate::removal::confirm(root, id, None, &plan.fingerprint, &[]).unwrap()
+    }
+
+    #[test]
+    fn removal_preserves_legacy_pin_order_even_when_repinning_before_restore() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = &dir.path().join("instances");
+        fs::create_dir(root).unwrap();
+        let a = Uuid::now_v7().to_string();
+        let b = Uuid::now_v7().to_string();
+        fs::write(
+            root.join(format!("{a}.json")),
+            format!(r#"{{"id":"{a}","name":"A","version":"26.3","fabric":false,"pinned":true}}"#),
+        )
+        .unwrap();
+        assert!(list(root).unwrap()[0].pinned);
+        let archived = serde_json::json!({
+            "id": b, "name": "B", "version": "26.3", "fabric": false,
+            "archived": true, "pinned": true, "pin_order": 9
+        });
+        let path = root.join(format!("{b}.json"));
+        fs::write(&path, archived.to_string()).unwrap();
+        let receipt = remove(dir.path(), &b);
+        assert!(!list(root).unwrap()[0].pinned);
+        let pinned = update(root, &a, "A".into(), 2048, false, true).unwrap();
+        crate::removal::restore(dir.path(), &receipt.removal_id).unwrap();
+        assert_eq!(fs::read_to_string(path).unwrap(), archived.to_string());
+        let rows = list(root).unwrap();
+        assert!(!rows[0].pinned && rows[0].archived);
+        assert_eq!(rows[1], pinned);
+        update(root, &a, "A".into(), 2048, false, false).unwrap();
+        assert!(list(root).unwrap().iter().all(|row| !row.pinned));
+    }
+
+    #[test]
+    fn invalid_pin_checkpoint_blocks_removal_without_hiding_the_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = &dir.path().join("instances");
+        let row = create(root, "A".into(), "26.3".into(), Loader::Vanilla).unwrap();
+        update(root, &row.id, row.name, 2048, false, true).unwrap();
+        batch_archive(root, std::slice::from_ref(&row.id), true).unwrap();
+        let plan = crate::removal::preview(dir.path(), &row.id, None).unwrap();
+        fs::create_dir(root.join(".pin-order")).unwrap();
+        assert!(
+            crate::removal::confirm(dir.path(), &row.id, None, &plan.fingerprint, &[]).is_err()
+        );
+        assert!(root.join(format!("{}.json", row.id)).is_file());
+        assert!(crate::removal::removed(dir.path()).unwrap().is_empty());
     }
 
     #[test]

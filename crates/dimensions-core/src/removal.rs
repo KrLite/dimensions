@@ -11,6 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod pending;
 mod quarantine;
 mod scan;
 pub use quarantine::{removed, restore};
@@ -223,30 +224,36 @@ fn migrate(
     if optional(&to).map_err(message)?.is_none() {
         fs::create_dir(&to).map_err(message)?;
     }
+    let saves = to.join("saves");
+    match optional(&saves).map_err(message)? {
+        None => fs::create_dir(&saves).map_err(message)?,
+        Some(meta) if meta.is_dir() => (),
+        Some(_) => return Err("Invalid destination saves directory".into()),
+    }
     let mut pending = Vec::new();
     for world in preview.worlds.iter().filter(|w| w.independent) {
-        let folder = worlds::copy(&game, &world.folder, &to, "copy")?;
-        let (sha256, snapshot) = scan::verify_copy(
-            &game.join("saves").join(&world.folder),
-            &to.join("saves").join(&folder),
-        )
-        .map_err(message)?;
-        pending.push((world, folder, sha256, snapshot));
+        pending.push(pending::publish(&game, &to, world)?);
     }
     let entries = world_index::list(root, std::slice::from_ref(dest))?;
     let mut verified = Vec::with_capacity(pending.len());
     // configure takes its own target game lock under the index lock. We still
     // hold exclusive storage, so no bridge operation can launch or relocate it.
     drop(guard.take());
-    for (world, folder, sha256, snapshot) in pending {
+    for pending::Copy {
+        source_id,
+        folder,
+        sha256,
+        snapshot,
+    } in pending
+    {
         let entry = entries.iter().find(|e| e.folder == folder).ok_or(CHANGED)?;
         if preview.worlds.iter().any(|w| w.id == entry.id) {
             return Err("Destination aliases the original world".into());
         }
-        world_index::configure(root, &entry.id, true, Some(dest.id.clone()))?;
+        pending::configure(root, &to, &dest.id, &source_id, &entry.id)?;
         verified.push(Verified {
             copy: Migrated {
-                source_id: world.id.clone(),
+                source_id,
                 id: entry.id.clone(),
                 folder,
                 sha256,
@@ -329,7 +336,14 @@ pub fn confirm(
             copies.push(copy);
         }
     }
-    quarantine::store(root, &games, current, copies)
+    let receipt = quarantine::store(root, &games, current, copies)?;
+    if let Some(dest) = target {
+        let to = games.join(dest);
+        for copy in &receipt.copies {
+            pending::finish(&to, &copy.source_id);
+        }
+    }
+    Ok(receipt)
 }
 
 #[cfg(test)]

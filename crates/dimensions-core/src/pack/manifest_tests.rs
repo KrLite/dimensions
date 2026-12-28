@@ -49,6 +49,14 @@ fn offline_review_preserves_pins_and_installs_only_declared_overrides() {
     assert_eq!(review.optional, ["CurseForge 7/20"]);
     assert!(review.required.is_empty());
     assert_eq!(review.overrides, ["config/one"]);
+    crate::preferences::save(
+        dir.path(),
+        crate::preferences::Preferences {
+            memory_mb: 6144,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     assert_eq!(review.digest, format!("{:x}", Sha256::digest(&bytes)));
     let row = install_with(
         dir.path(),
@@ -67,6 +75,7 @@ fn offline_review_preserves_pins_and_installs_only_declared_overrides() {
     let game = dir.path().join("games").join(&row.id);
     assert_eq!(row.icon.as_deref(), Some("emerald"));
     assert_eq!(row.group, "Snow");
+    assert_eq!(row.memory_mb, 6144);
     assert_eq!(library::list(&dir.path().join("instances")).unwrap(), [row]);
     assert_eq!(fs::read(game.join("config/one")).unwrap(), b"config");
     assert!(!game.join("config/two").exists());

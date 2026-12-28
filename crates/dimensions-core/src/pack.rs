@@ -803,7 +803,14 @@ impl Plan<'_> {
         directory(&games)?;
         let staging = tempfile::tempdir_in(&instances)?;
         let instance = target
-            .create(staging.path(), self.version, self.loader)
+            .create(
+                staging.path(),
+                self.version,
+                self.loader,
+                crate::preferences::load(root)
+                    .map_err(io::Error::other)?
+                    .memory_mb,
+            )
             .map_err(io::Error::other)?;
         let cache = root.join("runtime");
         directory(&cache)?;
@@ -924,6 +931,14 @@ mod tests {
         ];
         for i in 0..2 {
             let root = dir.path().join(i.to_string());
+            crate::preferences::save(
+                &root,
+                crate::preferences::Preferences {
+                    memory_mb: 4096,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
             pack(
                 &path,
                 index(vec![
@@ -970,6 +985,7 @@ mod tests {
             .unwrap();
             let game = root.join("games").join(&installed.id);
             assert_eq!(installed.name, "Custom");
+            assert_eq!(installed.memory_mb, 4096);
             assert_eq!(installed.icon.as_deref(), Some("book"));
             assert_eq!(installed.group, "合作");
             assert_eq!(library::list(&instances).unwrap(), [installed]);

@@ -1,4 +1,4 @@
-use super::{CHANGED, World, optional};
+use super::{CHANGED, World, optional, quarantine};
 use crate::worlds;
 use flate2::bufread::GzDecoder;
 use sha2::{Digest, Sha256};
@@ -181,11 +181,21 @@ pub(super) fn inspect(
 // Match every relative path, type and file digest, including empty directories
 // and mod-specific files. Only the source's top-level Java lock is not copied.
 fn manifest(dir: &Path, source: bool, mut contents: Option<&mut Sha256>) -> io::Result<[u8; 32]> {
-    let meta = optional(dir)?
-        .filter(Metadata::is_dir)
-        .ok_or_else(|| invalid(dir))?;
+    // Publishing renames only the top directory, changing its Unix ctime.
+    // Pin its native identity instead; keep full stamps for every child.
+    let (device, file) = quarantine::directory_id(dir)?.ok_or_else(|| invalid(dir))?;
+    let meta = worlds::metadata(dir)?;
     let mut hash = Sha256::new();
-    stamp(&mut hash, &meta)?;
+    hash.update(device.to_le_bytes());
+    hash.update(file.to_le_bytes());
+    for time in [meta.modified()?, meta.created().unwrap_or(UNIX_EPOCH)] {
+        hash.update(
+            time.duration_since(UNIX_EPOCH)
+                .map_err(io::Error::other)?
+                .as_nanos()
+                .to_le_bytes(),
+        );
+    }
     walk(dir, 0, &mut |path, meta, depth| {
         if depth == 0 && path.file_name().unwrap() == "session.lock" {
             if source && meta.is_file() {

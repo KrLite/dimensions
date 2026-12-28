@@ -465,7 +465,21 @@ impl<'a> Launch<'a> {
     }
 }
 
-fn validate_launch(mode: &Launch<'_>, development: bool) -> Result<(), String> {
+mod join;
+
+fn validate_launch(
+    mode: &Launch<'_>,
+    development: bool,
+    server: Option<&str>,
+) -> Result<(), String> {
+    if let Some(server) = server {
+        if development || matches!(mode, Launch::Verify | Launch::Demo) {
+            return Err("Cannot join a server in this launch mode.".into());
+        }
+        if !join::valid(server) {
+            return Err("Invalid server address.".into());
+        }
+    }
     if development && !matches!(mode, Launch::Demo | Launch::Offline(_)) {
         return Err("Development instances require offline or demo mode.".into());
     }
@@ -528,12 +542,13 @@ pub fn run(
     mirror: bool,
     cancel: &AtomicBool,
     report: &Report<'_>,
+    server: Option<&str>,
 ) -> Result<(), String> {
     let _instance = instance_lock(root, id)?;
     let preparation = lock(root)?;
     let row = instance(root, id)?;
     let development = migration::development(root, id);
-    validate_launch(&mode, development.is_some())?;
+    validate_launch(&mode, development.is_some(), server)?;
     let cache = directory(root, "runtime")?;
     let installed = download::cache_only(matches!(mode, Launch::Offline(_)), || {
         install(&cache, &row, mirror, cancel, report)
@@ -589,7 +604,8 @@ pub fn run(
             .map(|(p, _)| (p.name.as_str(), p.id.as_str())),
         development
             .as_ref()
-            .and_then(|(_, server)| server.as_deref()),
+            .and_then(|(_, server)| server.as_deref())
+            .or(server),
     )?;
     cmd.stdout(log.try_clone().map_err(message)?).stderr(log);
     #[cfg(unix)]
@@ -876,7 +892,7 @@ mod tests {
             id: "1234567890abcdef1234567890abcdef".into(),
             name: "Owner".into(),
         };
-        validate_launch(&Launch::Offline(&owner.id), true).unwrap();
+        validate_launch(&Launch::Offline(&owner.id), true, None).unwrap();
         let mut ids = std::collections::HashSet::new();
         for slot in 1..=2 {
             let row = instance(root.path(), &create_instance(root.path())).unwrap();
@@ -919,10 +935,27 @@ mod tests {
     }
 
     #[test]
+    fn server_override_requires_an_ordinary_player_launch() {
+        let server = Some("play.example.org:25565");
+        for mode in [
+            Launch::Local("local"),
+            Launch::Profile("account"),
+            Launch::Offline("account"),
+        ] {
+            validate_launch(&mode, false, server).unwrap();
+            assert!(validate_launch(&mode, false, Some("host:0")).is_err());
+            assert!(validate_launch(&mode, true, server).is_err());
+        }
+        assert!(validate_launch(&Launch::Demo, true, server).is_err());
+        assert!(validate_launch(&Launch::Demo, false, server).is_err());
+        assert!(validate_launch(&Launch::Verify, false, server).is_err());
+    }
+
+    #[test]
     fn development_demo_joins_the_local_server() {
-        assert!(validate_launch(&Launch::Profile("account"), true).is_err());
-        assert!(validate_launch(&Launch::Verify, true).is_err());
-        validate_launch(&Launch::Demo, true).unwrap();
+        assert!(validate_launch(&Launch::Profile("account"), true, None).is_err());
+        assert!(validate_launch(&Launch::Verify, true, None).is_err());
+        validate_launch(&Launch::Demo, true, None).unwrap();
 
         let root = tempfile::tempdir().unwrap();
         let id = create_instance(root.path());

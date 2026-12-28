@@ -1,6 +1,6 @@
 part of 'main.dart';
 
-class _MemorySlider extends StatelessWidget {
+class _MemorySlider extends StatefulWidget {
   const _MemorySlider({
     required this.title,
     required this.value,
@@ -13,28 +13,112 @@ class _MemorySlider extends StatelessWidget {
   final ValueChanged<double>? onEnd;
 
   @override
-  Widget build(BuildContext context) => Column(
-    children: [
-      Row(
-        children: [
-          Expanded(child: Text(title, style: context.listTitleStyle)),
-          Text('${value.round()} MB', style: context.listSubtitleStyle),
-        ],
-      ),
-      Semantics(
-        label: title,
-        child: Slider(
-          min: 1024,
-          max: 32768,
-          divisions: 31,
-          value: value,
-          label: '${value.round()} MB',
-          onChanged: onChanged,
-          onChangeEnd: onEnd,
+  State<_MemorySlider> createState() => _MemorySliderState();
+}
+
+class _MemorySliderState extends State<_MemorySlider> {
+  final label = OverlayPortalController();
+  static const min = 1024.0, max = 32768.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = '${widget.value.round()} MB';
+    return Column(
+      children: [
+        Row(
+          children: [
+            Expanded(child: Text(widget.title, style: context.listTitleStyle)),
+            Text(text, style: context.listSubtitleStyle),
+          ],
         ),
-      ),
-    ],
+        // Prism paints its inline label outside the track. Keep the group
+        // clipped for row highlights and position the value in the overlay.
+        OverlayPortal.overlayChildLayoutBuilder(
+          controller: label,
+          overlayChildBuilder: (context, info) {
+            final t = (widget.value - min) / (max - min);
+            final fraction = Directionality.of(context) == TextDirection.rtl
+                ? 1 - t
+                : t;
+            final anchor = MatrixUtils.transformPoint(
+              info.childPaintTransform,
+              Offset(
+                info.childSize.width * fraction,
+                info.childSize.height / 2,
+              ),
+            );
+            return IgnorePointer(
+              child: CustomSingleChildLayout(
+                delegate: _MemoryLabelPosition(
+                  anchor,
+                  info.childSize.height / 2 + 10,
+                ),
+                child: DecoratedBox(
+                  decoration: ShapeDecoration(
+                    shape: AppShape.md,
+                    color: context.colorScheme.inverseSurface,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 7,
+                    ),
+                    child: Text(
+                      text,
+                      style: AppTextStyle.subheadline
+                          .of(context, emphasized: true)
+                          .copyWith(
+                            color: context.colorScheme.onInverseSurface,
+                          ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+          child: Listener(
+            onPointerDown: (_) => label.show(),
+            onPointerUp: (_) => label.hide(),
+            onPointerCancel: (_) => label.hide(),
+            child: Semantics(
+              label: widget.title,
+              child: Slider(
+                min: min,
+                max: max,
+                divisions: 31,
+                value: widget.value,
+                onChanged: widget.onChanged,
+                onChangeEnd: widget.onEnd,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _MemoryLabelPosition extends SingleChildLayoutDelegate {
+  const _MemoryLabelPosition(this.anchor, this.offset);
+  final Offset anchor;
+  final double offset;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      constraints.loosen();
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) => positionDependentBox(
+    size: size,
+    childSize: childSize,
+    target: anchor,
+    preferBelow: false,
+    verticalOffset: offset,
   );
+
+  @override
+  bool shouldRelayout(_MemoryLabelPosition oldDelegate) =>
+      anchor != oldDelegate.anchor || offset != oldDelegate.offset;
 }
 
 class _PreferencesPanel extends StatefulWidget {
@@ -130,7 +214,7 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
     if (ok == true && mounted) await save(games: destination);
   }
 
-  Widget location(String title, String value, {int? java}) {
+  Widget location(String title, String value, {int? java, bool last = false}) {
     final locked = java == null && widget.locked;
     Future<void> change(String path) async {
       if (java == null) {
@@ -157,6 +241,7 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
         ? tr('Default folder', '默认目录')
         : tr('Automatic', '自动');
     return _SettingMenu<String>(
+      last: last,
       glyph: java == null ? _folder : _coffee,
       title: title,
       subtitle: value.isEmpty ? automatic : value,
@@ -213,6 +298,7 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
               ),
               _SettingMenu<String>(
                 glyph: _globe,
+                last: true,
                 title: tr('Language', '语言'),
                 choices: {'system': system, 'zh': '简体中文', 'en': 'English'},
                 selected: config.language,
@@ -234,7 +320,7 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
               ),
               location(tr('Game files', '游戏目录'), config.games),
               location('Java 21', config.java21, java: 21),
-              location('Java 25', config.java25, java: 25),
+              location('Java 25', config.java25, java: 25, last: true),
             ],
           ),
           _SettingsGroup(
@@ -242,6 +328,7 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
             children: [
               _SettingMenu<bool>(
                 glyph: _download,
+                first: true,
                 title: tr('Download source', '下载源'),
                 choices: {
                   true: tr(
@@ -335,18 +422,26 @@ class _SettingMenu<T> extends StatelessWidget {
     required this.onChanged,
     this.subtitle,
     this.enabled = true,
+    this.first = false,
+    this.last = false,
   });
   final String title;
   final Glyph glyph;
   final String? subtitle;
   final T selected;
   final Map<T, String> choices;
+  final bool first, last;
   final ValueChanged<T> onChanged;
   final bool enabled;
   @override
   Widget build(BuildContext context) => PopupAnchor(
+    // PopupAnchor snapshots the target outside the group's clip.
+    bare: true,
     targetBuilder: (open) => PressSurface(
-      shape: AppShape.none,
+      shape: AppShape.vertical(
+        top: first ? AppCorner.lg : 0,
+        bottom: last ? AppCorner.lg : 0,
+      ),
       fill: const Color(0x00000000),
       onPressed: enabled ? open : null,
       child: ListRow(
@@ -576,45 +671,62 @@ class _AppIconPicker extends StatelessWidget {
           AnimatedOpacity(
             opacity: enabled ? 1 : .38,
             duration: context.motionDuration(const Duration(milliseconds: 160)),
-            child: Row(
-              spacing: 4,
-              children: [
-                for (final entry in names.entries)
-                  Expanded(
-                    child: Tooltip(
-                      message: entry.value,
-                      child: Semantics(
-                        label: entry.value,
-                        child: PressSurface(
-                          shape: AppShape.all(10),
-                          selected: entry.key == value,
-                          side: entry.key == value
-                              ? BorderSide(
-                                  color: context.colorScheme.primary,
-                                  width: 2,
-                                )
-                              : BorderSide.none,
-                          fill: const Color(0x00000000),
-                          onPressed: enabled
-                              ? () {
-                                  if (entry.key != value) select(entry.key);
-                                }
-                              : null,
-                          child: AspectRatio(
-                            aspectRatio: 1,
-                            child: Image.file(
-                              File.fromUri(
-                                _iconFolder.resolve('${entry.key}.png'),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                const gap = 4.0;
+                final side =
+                    (constraints.maxWidth - gap * (names.length - 1)) /
+                    names.length;
+                // Inset + corner radius of the generated platform tile, in 1024ths.
+                final center = Platform.isMacOS
+                    ? 285
+                    : Platform.isWindows
+                    ? 176
+                    : 240;
+                final shape = RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(side * center / 1024),
+                );
+                return Row(
+                  spacing: gap,
+                  children: [
+                    for (final entry in names.entries)
+                      Expanded(
+                        child: Tooltip(
+                          message: entry.value,
+                          child: Semantics(
+                            label: entry.value,
+                            child: PressSurface(
+                              shape: shape,
+                              selected: entry.key == value,
+                              side: entry.key == value
+                                  ? BorderSide(
+                                      color: context.colorScheme.primary,
+                                      width: 2,
+                                    )
+                                  : BorderSide.none,
+                              fill: const Color(0x00000000),
+                              onPressed: enabled
+                                  ? () {
+                                      if (entry.key != value) select(entry.key);
+                                    }
+                                  : null,
+                              child: AspectRatio(
+                                aspectRatio: 1,
+                                child: Image.file(
+                                  File.fromUri(
+                                    _iconFolder.resolve('${entry.key}.png'),
+                                  ),
+                                  cacheWidth: 128,
+                                  excludeFromSemantics: true,
+                                ),
                               ),
-                              cacheWidth: 128,
-                              excludeFromSemantics: true,
                             ),
                           ),
                         ),
                       ),
-                    ),
-                  ),
-              ],
+                  ],
+                );
+              },
             ),
           ),
         ],

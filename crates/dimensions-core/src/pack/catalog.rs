@@ -12,7 +12,11 @@ use url::Url;
 
 use super::{MAX_ARCHIVE, MIB, Request, allowed, client, directory, hex, transfer, validate_path};
 
-const INVALID: &str = "Modrinth returned invalid modpack information";
+mod content;
+use content::Content;
+pub use content::{content_releases, fetch_content, search_content};
+
+const INVALID: &str = "Modrinth returned invalid pack information";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PackProject {
@@ -33,15 +37,15 @@ pub struct PackRelease {
 }
 
 pub fn search(query: &str, offset: u32) -> Result<Vec<PackProject>, String> {
-    search_with(&client("Modrinth"), query, offset)
+    search_with(&client("Modrinth"), None, query, offset)
 }
 
 pub fn releases(project: &str) -> Result<Vec<PackRelease>, String> {
-    releases_with(&client("Modrinth"), project)
+    releases_with(&client("Modrinth"), None, project)
 }
 
 pub fn fetch(cache: &Path, project: &str, version: &str) -> Result<PathBuf, String> {
-    fetch_with(&client("Modrinth"), cache, project, version)
+    fetch_with(&client("Modrinth"), None, cache, project, version)
 }
 
 fn valid_id(id: &str) -> bool {
@@ -70,6 +74,7 @@ fn api<T: DeserializeOwned>(
 
 fn search_with(
     request: &Request<'_>,
+    content: Option<Content<'_>>,
     query: &str,
     offset: u32,
 ) -> Result<Vec<PackProject>, String> {
@@ -81,25 +86,37 @@ fn search_with(
     struct Hit {
         project_type: String,
         project_id: String,
+        #[serde(default)]
+        categories: Vec<String>,
+        #[serde(default)]
+        versions: Vec<String>,
         title: String,
         description: String,
         author: String,
         downloads: u64,
     }
 
+    let facets = content.map(Content::facets);
     let results: Results = api(
         request,
         "search",
         &[
             ("query", query),
-            ("facets", r#"[["project_type:modpack"]]"#),
+            (
+                "facets",
+                facets.as_deref().unwrap_or(r#"[["project_type:modpack"]]"#),
+            ),
             ("offset", &offset.to_string()),
             ("limit", "30"),
         ],
     )?;
     let mut projects = Vec::new();
     for hit in results.hits {
-        if hit.project_type == "modpack"
+        let compatible = match content {
+            Some(c) => c.matches_project(&hit.project_type, &hit.categories, &hit.versions),
+            None => hit.project_type == "modpack",
+        };
+        if compatible
             && valid_id(&hit.project_id)
             && !projects
                 .iter()
@@ -135,6 +152,7 @@ struct Version {
 #[derive(Deserialize)]
 struct Archive {
     filename: String,
+    file_type: Option<String>,
     primary: bool,
     url: String,
     size: u64,
@@ -147,29 +165,47 @@ struct Hashes {
 }
 
 impl Version {
-    fn archive(&self, project: &str) -> Option<&Archive> {
+    fn archive(&self, project: &str, content: Option<Content<'_>>) -> Option<&Archive> {
         if self.project_id != project
             || !valid_id(&self.id)
             || !matches!(self.status.as_str(), "listed" | "unlisted")
         {
             return None;
         }
+        if content.is_some_and(|c| !c.compatible(self)) {
+            return None;
+        }
+        // For content, select the primary file before checking its extension:
+        // a secondary ZIP attached to a mod can be a different kind of pack.
         let packs = self
             .files
             .iter()
-            .filter(|f| f.filename.ends_with(".mrpack"));
+            .filter(|f| content.is_some() || f.filename.ends_with(".mrpack"));
         let primary = packs.clone().any(|f| f.primary);
         let mut candidates = packs.filter(|f| f.primary == primary);
         let file = candidates.next()?;
         if candidates.next().is_some() {
             return None;
         }
+        let limit = if content.is_some() {
+            if file.file_type.is_some()
+                || !file.filename.ends_with(".zip")
+                || file.filename.len() + ".disabled".len() > 255
+            {
+                return None;
+            }
+            1024 * MIB
+        } else {
+            MAX_ARCHIVE
+        };
+        if file.size == 0 || file.size > limit {
+            return None;
+        }
         let leaf = file.url.strip_prefix(&format!(
             "https://cdn.modrinth.com/data/{project}/versions/{}/",
             self.id
         ))?;
-        ((1..=MAX_ARCHIVE).contains(&file.size)
-            && hex(&file.hashes.sha512, 128)
+        (hex(&file.hashes.sha512, 128)
             && !file.filename.starts_with('.')
             && !file.filename.contains('%')
             && validate_path(&file.filename, 1).is_ok()
@@ -199,18 +235,25 @@ fn matches_filename(mut encoded: &str, filename: &str) -> bool {
     encoded.is_empty()
 }
 
-fn releases_with(request: &Request<'_>, project: &str) -> Result<Vec<PackRelease>, String> {
+fn releases_with(
+    request: &Request<'_>,
+    content: Option<Content<'_>>,
+    project: &str,
+) -> Result<Vec<PackRelease>, String> {
     if !valid_id(project) {
         return Err(INVALID.into());
     }
-    let versions: Vec<Version> = api(
-        request,
-        &format!("project/{project}/version"),
-        &[("include_changelog", "false")],
-    )?;
+    let path = format!("project/{project}/version");
+    let versions: Vec<Version> = match content {
+        Some(c) => {
+            c.require_project(request, project)?;
+            c.versions(request, &path)?
+        }
+        None => api(request, &path, &[("include_changelog", "false")])?,
+    };
     Ok(versions
         .into_iter()
-        .filter(|v| v.archive(project).is_some())
+        .filter(|v| v.archive(project, content).is_some())
         .map(|v| PackRelease {
             id: v.id,
             name: v.name,
@@ -223,6 +266,7 @@ fn releases_with(request: &Request<'_>, project: &str) -> Result<Vec<PackRelease
 
 fn fetch_with(
     request: &Request<'_>,
+    content: Option<Content<'_>>,
     cache: &Path,
     project: &str,
     version: &str,
@@ -230,12 +274,19 @@ fn fetch_with(
     if !valid_id(project) || !valid_id(version) {
         return Err(INVALID.into());
     }
+    if let Some(c) = content {
+        c.require_project(request, project)?;
+    }
     let record: Version = api(request, &format!("version/{version}"), &[])?;
     if record.id != version {
         return Err(INVALID.into());
     }
-    let file = record.archive(project).ok_or(INVALID)?;
-    file.cache(request, cache).map_err(|e| e.to_string())
+    let file = record.archive(project, content).ok_or(INVALID)?;
+    match content {
+        Some(c) => c.cache(request, cache, file),
+        None => file.cache(request, cache),
+    }
+    .map_err(|e| e.to_string())
 }
 
 impl Archive {
@@ -250,7 +301,7 @@ impl Archive {
             .sha512
             .eq_ignore_ascii_case(&format!("{:x}", hash.finalize()))
         {
-            return Err(io::Error::other("Modpack archive checksum mismatch"));
+            return Err(io::Error::other("Pack archive checksum mismatch"));
         }
         Ok(())
     }
@@ -333,7 +384,7 @@ mod tests {
             ))
         };
         assert_eq!(
-            search_with(&request, "A+B &offset=0 #雪", 60).unwrap(),
+            search_with(&request, None, "A+B &offset=0 #雪", 60).unwrap(),
             [PackProject {
                 id: "P1".into(),
                 title: "Winter".into(),
@@ -361,7 +412,7 @@ mod tests {
             Ok(body(&json!([other, ambiguous, jar, record()])))
         };
         assert_eq!(
-            releases_with(&request, "P1").unwrap(),
+            releases_with(&request, None, "P1").unwrap(),
             [PackRelease {
                 id: "V1".into(),
                 name: "Winter".into(),
@@ -377,9 +428,9 @@ mod tests {
         let request = |_: &str| panic!("unexpected request");
         let cache = Path::new("unused");
         for id in ["", "../version", "V1?x", "https://example.org/pack.mrpack"] {
-            assert!(releases_with(&request, id).is_err());
-            assert!(fetch_with(&request, cache, id, "V1").is_err());
-            assert!(fetch_with(&request, cache, "P1", id).is_err());
+            assert!(releases_with(&request, None, id).is_err());
+            assert!(fetch_with(&request, None, cache, id, "V1").is_err());
+            assert!(fetch_with(&request, None, cache, "P1", id).is_err());
         }
     }
 
@@ -407,7 +458,7 @@ mod tests {
                 Ok(body(&version))
             };
             assert!(
-                fetch_with(&request, dir.path(), "P1", "V1").is_err(),
+                fetch_with(&request, None, dir.path(), "P1", "V1").is_err(),
                 "{version}"
             );
         }
@@ -426,7 +477,7 @@ mod tests {
                 }
                 _ => panic!("unexpected URL: {url}"),
             };
-            fetch_with(&request, dir.path(), "P1", "V1")
+            fetch_with(&request, None, dir.path(), "P1", "V1")
         };
         for bad in ["ab", "abcd", "abd"] {
             assert!(fetch(bad.as_bytes()).is_err());

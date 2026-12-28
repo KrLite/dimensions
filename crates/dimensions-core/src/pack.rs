@@ -22,6 +22,7 @@ mod manifest;
 #[cfg(test)]
 mod manifest_tests;
 pub use catalog::{PackProject, PackRelease, fetch, releases, search};
+pub use catalog::{content_releases, fetch_content, search_content};
 
 pub(crate) const MIB: u64 = 1024 * 1024;
 pub(crate) const MAX_ARCHIVE: u64 = 256 * MIB;

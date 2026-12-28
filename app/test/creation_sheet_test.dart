@@ -69,10 +69,17 @@ void main() {
     expect(tester.getCenter(find.text('Page 1')).dx, greaterThan(400));
     await tester.pumpAndSettle();
     expect(tester.getCenter(close).dy, lessThan(middle.dy));
+    final left = tester.getCenter(find.text('1')).dx;
+    final right = tester.getCenter(find.text('3')).dx;
     expect(
       tester.getCenter(find.text('Minecraft version')).dx,
-      closeTo(tester.getCenter(rail).dx, 1),
+      closeTo((left + right) / 2, 1),
     );
+    expect(
+      tester.getCenter(find.text('Minecraft version')).dx,
+      lessThan(tester.getCenter(rail).dx),
+    );
+    expect(find.byType(IconButton), findsOneWidget);
     await tester.tap(find.text('1'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 140));

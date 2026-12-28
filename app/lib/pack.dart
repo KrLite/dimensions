@@ -257,6 +257,7 @@ class _PackBrowserState extends State<PackBrowser> {
               path: path!,
               preview: widget.preview,
               onInstalling: (value) => setState(() => installing = value),
+              onBack: () => revisit(2),
             )
           : Column(
               spacing: 12,
@@ -305,6 +306,18 @@ class _PackBrowserState extends State<PackBrowser> {
                     ],
                   ),
                 Expanded(child: item == null ? results() : versionList()),
+                CreationActions(
+                  back: () => revisit(item == null ? 0 : 1),
+                  next: item == null && preview != null
+                      ? FilledButton(
+                          key: ValueKey(activity == null),
+                          onPressed: activity == null
+                              ? () => versions(preview!)
+                              : null,
+                          child: Text(tr('Choose Version', '选择版本')),
+                        )
+                      : null,
+                ),
               ],
             ),
     );
@@ -399,56 +412,35 @@ class _PackBrowserState extends State<PackBrowser> {
         );
       },
     );
-    final detail = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: 12,
+    final detail = ListView(
+      key: ValueKey(selected.id),
+      padding: const EdgeInsets.symmetric(vertical: 4),
       children: [
-        Expanded(
-          child: ListView(
-            key: ValueKey(selected.id),
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            children: [
-              Row(
-                spacing: 14,
+        Row(
+          spacing: 14,
+          children: [
+            projectIcon(selected, 64),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 4,
                 children: [
-                  projectIcon(selected, 64),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      spacing: 4,
-                      children: [
-                        Text(
-                          selected.title,
-                          style: AppTextStyle.title2.of(
-                            context,
-                            emphasized: true,
-                          ),
-                        ),
-                        Text(selected.author, style: context.listSubtitleStyle),
-                      ],
-                    ),
+                  Text(
+                    selected.title,
+                    style: AppTextStyle.title2.of(context, emphasized: true),
                   ),
+                  Text(selected.author, style: context.listSubtitleStyle),
                 ],
               ),
-              const SizedBox(height: 16),
-              Text(selected.description),
-              const SizedBox(height: 12),
-              Text(
-                tr(
-                  '${selected.downloads} downloads',
-                  '下载 ${selected.downloads} 次',
-                ),
-                style: context.listSubtitleStyle,
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
-        Align(
-          alignment: Alignment.centerRight,
-          child: FilledButton(
-            onPressed: activity == null ? () => versions(selected) : null,
-            child: Text(tr('Choose Version', '选择版本')),
-          ),
+        const SizedBox(height: 16),
+        Text(selected.description),
+        const SizedBox(height: 12),
+        Text(
+          tr('${selected.downloads} downloads', '下载 ${selected.downloads} 次'),
+          style: context.listSubtitleStyle,
         ),
       ],
     );
@@ -532,8 +524,10 @@ class _PackDialog extends StatefulWidget {
     required this.path,
     required this.preview,
     this.onInstalling,
+    this.onBack,
   });
   final ValueChanged<bool>? onInstalling;
+  final VoidCallback? onBack;
   final String path;
   final bool preview;
 
@@ -644,7 +638,16 @@ class _PackDialogState extends State<_PackDialog> {
     final pack = review;
     final embedded = widget.onInstalling != null;
     if (pack == null && error != null) {
-      return embedded ? _problem(context, error!) : _ImportError(error!);
+      return embedded
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 12,
+              children: [
+                _problem(context, error!),
+                CreationActions(back: widget.onBack),
+              ],
+            )
+          : _ImportError(error!);
     }
     if (pack == null || installing) return progressDialog();
 
@@ -656,20 +659,33 @@ class _PackDialogState extends State<_PackDialog> {
         Flexible(child: contents(pack)),
         ListenableBuilder(
           listenable: name,
-          builder: (context, _) => AlertActions(
-            actions: [
-              if (!embedded)
+          builder: (context, _) {
+            final submit = name.text.trim().isEmpty ? null : install;
+            final label = Text(tr('Install', '安装'));
+            if (embedded) {
+              return CreationActions(
+                back: widget.onBack,
+                next: FilledButton(
+                  key: ValueKey(submit != null),
+                  onPressed: submit,
+                  child: label,
+                ),
+              );
+            }
+            return AlertActions(
+              actions: [
                 TextButton(
                   onPressed: () => Navigator.pop(context),
                   child: Text(tr('Cancel', '取消')),
                 ),
-              TextButton(
-                key: ValueKey(name.text.trim().isEmpty),
-                onPressed: name.text.trim().isEmpty ? null : install,
-                child: Text(tr('Install', '安装')),
-              ),
-            ],
-          ),
+                TextButton(
+                  key: ValueKey(submit != null),
+                  onPressed: submit,
+                  child: label,
+                ),
+              ],
+            );
+          },
         ),
       ],
     );

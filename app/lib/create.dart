@@ -434,27 +434,33 @@ class _NewInstanceState extends State<_NewInstance> {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(color: context.colorScheme.error),
             ),
-          if (step == _CreationStep.game || step == _CreationStep.build)
-            Align(
-              alignment: Alignment.centerRight,
-              child: FilledButton(
-                onPressed: next,
-                child: Text(tr('Next', '下一步')),
-              ),
-            ),
-          if (step == _CreationStep.identity)
-            Align(
-              alignment: Alignment.centerRight,
-              child: ListenableBuilder(
-                listenable: draft.name,
-                builder: (context, _) => FilledButton(
-                  key: ValueKey(canCreate),
-                  onPressed: canCreate ? submit : null,
-                  child: Text(
-                    busy ? tr('Creating…', '正在创建…') : tr('Create', '创建'),
+          if (step != _CreationStep.source)
+            CreationActions(
+              back: busy
+                  ? null
+                  : () => revisit(
+                      step == _CreationStep.identity
+                          ? labels.length - 2
+                          : step.index - 1,
+                    ),
+              next: switch (step) {
+                _CreationStep.game || _CreationStep.build => FilledButton(
+                  key: ValueKey(next != null),
+                  onPressed: next,
+                  child: Text(tr('Next', '下一步')),
+                ),
+                _CreationStep.identity => ListenableBuilder(
+                  listenable: draft.name,
+                  builder: (context, _) => FilledButton(
+                    key: ValueKey(canCreate),
+                    onPressed: canCreate ? submit : null,
+                    child: Text(
+                      busy ? tr('Creating…', '正在创建…') : tr('Create', '创建'),
+                    ),
                   ),
                 ),
-              ),
+                _ => null,
+              },
             ),
         ],
       ),
@@ -707,12 +713,12 @@ class _VersionListState<T extends Object> extends State<_VersionList<T>>
     final detail = enabled
         ? widget.detail?.call(item)
         : tr('Unsupported', '不支持');
-    final ink = selected ? colors.onPrimaryContainer : colors.onSurface;
+    final ink = selected ? colors.onPrimary : colors.onSurface;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
-      child: ChoiceSurface(
-        shape: AppShape.all(12),
-        fill: selected ? colors.primaryContainer : colors.surfaceContainerLow,
+      child: SelectionSurface(
+        height: rowHeight - 4,
+        fill: selected ? colors.primary : colors.surfaceContainerLow,
         selected: selected,
         onPressed: enabled ? () => widget.onSelect(item) : null,
         padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -734,7 +740,7 @@ class _VersionListState<T extends Object> extends State<_VersionList<T>>
                   color: selected ? ink : colors.onSurfaceVariant,
                 ),
               ),
-            if (selected) const SelectionCheck(),
+            if (selected) GlyphIcon(Glyphs.check, size: 22, color: ink),
           ],
         ),
       ),

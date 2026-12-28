@@ -37,56 +37,49 @@ class StepIndicator extends StatelessWidget {
         builder: (context, box) {
           final width = box.maxWidth;
           if (width <= 0) return const SizedBox.shrink();
-          final sides = current == 0 || current == count - 1
-              ? count - 1
-              : 2 * math.max(current, count - current - 1);
-          final dot = math.min(32.0, width / (sides + 3));
-          final pitch = math.min(50.0, (width - dot * 2) / sides);
-          final capsule = math.min(naturalWidth, width - sides * pitch);
-          final start = current == 0
-              ? 0.0
-              : current == count - 1
-              ? width - capsule
-              : (width - capsule) / 2;
-          double position(int index) {
-            if (index == current) return start;
-            if (index < current) return index * start / current;
-            return width -
-                dot -
-                (count - 1 - index) *
-                    (width - start - capsule) /
-                    (count - 1 - current);
-          }
-
+          final dot = math.min(32.0, width / (count + 3));
+          final capsule = math.min(
+            naturalWidth,
+            width - (count - 1) * (dot + math.min(14.0, dot / 3)),
+          );
+          // The capsule takes its own width. Split the remaining track equally
+          // between neighbours, not around the centre of the sheet.
+          final pitch = (width - capsule) / (count - 1);
+          double position(int i) =>
+              i * pitch + (i > current ? capsule - dot : 0);
+          double diameter(int i) => i == current ? capsule : dot;
           const curve = Curves.easeInOutCubic;
           return Stack(
             alignment: Alignment.centerLeft,
             children: [
-              Positioned.fill(
-                left: dot / 2,
-                right: dot / 2,
-                child: TweenAnimationBuilder<double>(
-                  tween: Tween(
-                    end: (start + capsule / 2 - dot / 2) / (width - dot),
-                  ),
-                  curve: curve,
+              for (var i = 0; i < count - 1; i++)
+                AnimatedPositioned(
+                  key: ValueKey('track$i'),
                   duration: duration,
-                  builder: (_, fraction, _) => CustomPaint(
-                    painter: _Track(
-                      fraction,
-                      colors.primary,
-                      colors.outlineVariant,
+                  curve: curve,
+                  left: position(i) + diameter(i),
+                  width: pitch - dot,
+                  height: 8,
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween(end: i < current ? 1 : 0),
+                    duration: duration,
+                    curve: curve,
+                    builder: (_, fraction, _) => CustomPaint(
+                      painter: _Track(
+                        fraction,
+                        colors.primary,
+                        colors.outlineVariant,
+                      ),
                     ),
                   ),
                 ),
-              ),
               for (var i = 0; i < count; i++)
                 AnimatedPositioned(
                   key: ValueKey(i),
                   duration: duration,
                   curve: curve,
                   left: position(i),
-                  width: i == current ? capsule : dot,
+                  width: diameter(i),
                   height: dot,
                   child: _Step(
                     label: labels[i],
@@ -185,22 +178,28 @@ class _Track extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..strokeCap = StrokeCap.round
-      ..strokeWidth = 4
-      ..color = pending;
+    final paint = Paint()..color = pending;
     final y = size.height / 2;
     final end = size.width * fraction;
-    for (double x = 0; x < size.width; x += 15) {
-      if (x + 7 > end) canvas.drawLine(Offset(x, y), Offset(x + 7, y), paint);
+    const radius = 2.5, inset = radius + 5, spacing = 11.0;
+    final available = size.width - end - 2 * inset;
+    if (available >= 0) {
+      final steps = (available / spacing).floor();
+      final start = end + inset + (available - steps * spacing) / 2;
+      for (var i = 0; i <= steps; i++) {
+        canvas.drawCircle(Offset(start + i * spacing, y), radius, paint);
+      }
     }
-    canvas.drawLine(
-      Offset(0, y),
-      Offset(end, y),
-      paint
-        ..color = active
-        ..strokeWidth = 6,
-    );
+    if (end > 0) {
+      canvas.drawLine(
+        Offset(0, y),
+        Offset(end, y),
+        paint
+          ..strokeCap = StrokeCap.round
+          ..color = active
+          ..strokeWidth = 6,
+      );
+    }
   }
 
   @override

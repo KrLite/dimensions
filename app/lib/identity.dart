@@ -57,6 +57,26 @@ class InstanceIcon extends StatelessWidget {
   }
 }
 
+class CreationActions extends StatelessWidget {
+  const CreationActions({super.key, required this.back, this.next});
+  final VoidCallback? back;
+  final Widget? next;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisAlignment: MainAxisAlignment.end,
+    spacing: 8,
+    children: [
+      TextButton(
+        key: ValueKey(('back', back != null)),
+        onPressed: back,
+        child: Text(tr('Previous', '上一步')),
+      ),
+      ?next,
+    ],
+  );
+}
+
 class CreationSheet extends StatefulWidget {
   const CreationSheet({
     super.key,
@@ -187,18 +207,6 @@ class _CreationSheetState extends State<CreationSheet> {
                       child: Row(
                         spacing: 8,
                         children: [
-                          SizedBox(
-                            width: 40,
-                            child: AnimatedOpacity(
-                              opacity: back == null ? 0 : 1,
-                              duration: duration ~/ 2,
-                              child: IconButton(
-                                icon: const GlyphIcon(Glyphs.chevronBack),
-                                tooltip: tr('Back', '返回'),
-                                onPressed: back,
-                              ),
-                            ),
-                          ),
                           Expanded(
                             child: StepIndicator(
                               labels: widget.labels,
@@ -209,6 +217,7 @@ class _CreationSheetState extends State<CreationSheet> {
                           SizedBox(
                             width: 40,
                             child: IconButton(
+                              key: ValueKey(widget.busy),
                               icon: const GlyphIcon(Glyphs.close, size: 18),
                               tooltip: tr('Close', '关闭'),
                               onPressed: widget.busy
@@ -272,6 +281,41 @@ class _ChoiceSurfaceState extends State<ChoiceSurface> {
       onPressed: widget.onPressed,
       child: widget.child,
     ),
+  );
+}
+
+class SelectionSurface extends StatelessWidget {
+  const SelectionSurface({
+    super.key,
+    required this.selected,
+    required this.height,
+    required this.fill,
+    required this.onPressed,
+    required this.child,
+    required this.padding,
+    this.corner = AppCorner.sm,
+  });
+  final bool selected;
+  final double height, corner;
+  final Color fill;
+  final VoidCallback? onPressed;
+  final EdgeInsets padding;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+    tween: Tween(end: selected ? height / 2 : corner),
+    curve: Curves.easeOutCubic,
+    duration: context.motionDuration(const Duration(milliseconds: 200)),
+    builder: (_, radius, content) => ChoiceSurface(
+      shape: AppShape.all(radius),
+      fill: fill,
+      selected: selected,
+      padding: padding,
+      onPressed: onPressed,
+      child: content!,
+    ),
+    child: child,
   );
 }
 

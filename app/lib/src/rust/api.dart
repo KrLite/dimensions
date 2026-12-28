@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `data`, `game`, `instance`, `instances_by_kind`, `launch_mode`, `local_packs`, `migration_review`, `mod_game`, `mod_plan`, `offline_appearance`, `profiles`, `projects`, `releases`, `run`, `sample`, `selected_loader`, `skin_path`, `storage`, `world_game`
+// These functions are ignored because they are not marked as `pub`: `active_instances`, `data`, `game`, `instance`, `instances_by_kind`, `launch_mode`, `local_packs`, `migration_review`, `mod_game`, `mod_plan`, `offline_appearance`, `profiles`, `projects`, `read_library`, `releases`, `run`, `sample`, `selected_loader`, `server_entry`, `skin_path`, `storage`, `world_game`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Meter`
 
 Future<List<RecentProject>> recentProjects({required bool preview}) =>
@@ -124,6 +124,55 @@ Future<bool> awaitingGameExit({required bool preview, required String id}) =>
 
 Future<List<RunningGame>> runningGames({required bool preview}) =>
     RustLib.instance.api.crateApiRunningGames(preview: preview);
+
+Future<ResourceLibrary> resourceLibrary({required bool preview}) =>
+    RustLib.instance.api.crateApiResourceLibrary(preview: preview);
+
+Future<void> refreshLibraryWorlds({required bool preview}) =>
+    RustLib.instance.api.crateApiRefreshLibraryWorlds(preview: preview);
+
+Future<void> configureLibraryWorld({
+  required bool preview,
+  required String id,
+  required bool independent,
+  String? defaultInstance,
+}) => RustLib.instance.api.crateApiConfigureLibraryWorld(
+  preview: preview,
+  id: id,
+  independent: independent,
+  defaultInstance: defaultInstance,
+);
+
+Future<LibraryServer> saveLibraryServer({
+  required bool preview,
+  String? id,
+  required String name,
+  required String address,
+  String? instanceId,
+  String? accountId,
+}) => RustLib.instance.api.crateApiSaveLibraryServer(
+  preview: preview,
+  id: id,
+  name: name,
+  address: address,
+  instanceId: instanceId,
+  accountId: accountId,
+);
+
+Future<void> removeLibraryServer({required bool preview, required String id}) =>
+    RustLib.instance.api.crateApiRemoveLibraryServer(preview: preview, id: id);
+
+Future<ServerTarget> resolveLibraryServer({
+  required bool preview,
+  required String id,
+  String? instanceId,
+  String? accountId,
+}) => RustLib.instance.api.crateApiResolveLibraryServer(
+  preview: preview,
+  id: id,
+  instanceId: instanceId,
+  accountId: accountId,
+);
 
 Future<List<Instance>> listInstances({required bool preview}) =>
     RustLib.instance.api.crateApiListInstances(preview: preview);
@@ -287,12 +336,16 @@ Future<Instance> createInstance({
   required String loader,
   String? loaderVersion,
   required bool preview,
+  String? icon,
+  String? group,
 }) => RustLib.instance.api.crateApiCreateInstance(
   name: name,
   version: version,
   loader: loader,
   loaderVersion: loaderVersion,
   preview: preview,
+  icon: icon,
+  group: group,
 );
 
 Future<Instance> updateInstance({
@@ -746,12 +799,16 @@ Stream<PackEvent> installPack({
   required String digest,
   required String name,
   required List<String> selected,
+  String? icon,
+  String? group,
 }) => RustLib.instance.api.crateApiInstallPack(
   preview: preview,
   path: path,
   digest: digest,
   name: name,
   selected: selected,
+  icon: icon,
+  group: group,
 );
 
 class AppSettings {
@@ -1073,17 +1130,20 @@ class InstanceJava {
 
 class InstanceLayout {
   final String id;
+  final String? icon;
   final String group;
   final bool template;
 
   const InstanceLayout({
     required this.id,
+    this.icon,
     required this.group,
     required this.template,
   });
 
   @override
-  int get hashCode => id.hashCode ^ group.hashCode ^ template.hashCode;
+  int get hashCode =>
+      id.hashCode ^ icon.hashCode ^ group.hashCode ^ template.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1091,6 +1151,7 @@ class InstanceLayout {
       other is InstanceLayout &&
           runtimeType == other.runtimeType &&
           id == other.id &&
+          icon == other.icon &&
           group == other.group &&
           template == other.template;
 }
@@ -1171,6 +1232,100 @@ class LauncherProfile {
           loaderVersion == other.loaderVersion &&
           shared == other.shared &&
           canReuse == other.canReuse;
+}
+
+class LibraryServer {
+  final String id;
+  final String name;
+  final String address;
+  final String? instanceId;
+  final String? accountId;
+  final List<String> sources;
+  final bool? online;
+
+  const LibraryServer({
+    required this.id,
+    required this.name,
+    required this.address,
+    this.instanceId,
+    this.accountId,
+    required this.sources,
+    this.online,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      address.hashCode ^
+      instanceId.hashCode ^
+      accountId.hashCode ^
+      sources.hashCode ^
+      online.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LibraryServer &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          address == other.address &&
+          instanceId == other.instanceId &&
+          accountId == other.accountId &&
+          sources == other.sources &&
+          online == other.online;
+}
+
+class LibraryWorld {
+  final String id;
+  final String instanceId;
+  final String folder;
+  final String name;
+  final PlatformInt64 modified;
+  final bool independent;
+  final String? defaultInstance;
+  final String? lastInstance;
+  final String? icon;
+
+  const LibraryWorld({
+    required this.id,
+    required this.instanceId,
+    required this.folder,
+    required this.name,
+    required this.modified,
+    required this.independent,
+    this.defaultInstance,
+    this.lastInstance,
+    this.icon,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      instanceId.hashCode ^
+      folder.hashCode ^
+      name.hashCode ^
+      modified.hashCode ^
+      independent.hashCode ^
+      defaultInstance.hashCode ^
+      lastInstance.hashCode ^
+      icon.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LibraryWorld &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          instanceId == other.instanceId &&
+          folder == other.folder &&
+          name == other.name &&
+          modified == other.modified &&
+          independent == other.independent &&
+          defaultInstance == other.defaultInstance &&
+          lastInstance == other.lastInstance &&
+          icon == other.icon;
 }
 
 class LocalPack {
@@ -1621,6 +1776,30 @@ class RequiredMod {
           child == other.child;
 }
 
+class ResourceLibrary {
+  final List<Instance> instances;
+  final List<LibraryWorld> worlds;
+  final List<LibraryServer> servers;
+
+  const ResourceLibrary({
+    required this.instances,
+    required this.worlds,
+    required this.servers,
+  });
+
+  @override
+  int get hashCode => instances.hashCode ^ worlds.hashCode ^ servers.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ResourceLibrary &&
+          runtimeType == other.runtimeType &&
+          instances == other.instances &&
+          worlds == other.worlds &&
+          servers == other.servers;
+}
+
 class RunningGame {
   final String id;
   final int pid;
@@ -1647,6 +1826,31 @@ class RunningGame {
           pid == other.pid &&
           started == other.started &&
           demo == other.demo;
+}
+
+class ServerTarget {
+  final String instanceId;
+  final String accountId;
+  final String address;
+
+  const ServerTarget({
+    required this.instanceId,
+    required this.accountId,
+    required this.address,
+  });
+
+  @override
+  int get hashCode =>
+      instanceId.hashCode ^ accountId.hashCode ^ address.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ServerTarget &&
+          runtimeType == other.runtimeType &&
+          instanceId == other.instanceId &&
+          accountId == other.accountId &&
+          address == other.address;
 }
 
 class SessionReport {

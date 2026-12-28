@@ -2,7 +2,7 @@ use crate::frb_generated::StreamSink;
 use dimensions_core::{
     accounts, assets, curseforge, library, migration, modrinth, mods, network, pack, preferences,
     runtime::{self, Phase},
-    worlds,
+    server_book, world_index, worlds,
 };
 use std::{
     fs,
@@ -358,6 +358,159 @@ pub fn running_games(preview: bool) -> Result<Vec<RunningGame>, String> {
         .collect())
 }
 
+pub struct ResourceLibrary {
+    pub instances: Vec<Instance>,
+    pub worlds: Vec<LibraryWorld>,
+    pub servers: Vec<LibraryServer>,
+}
+
+pub struct LibraryWorld {
+    pub id: String,
+    pub instance_id: String,
+    pub folder: String,
+    pub name: String,
+    pub modified: i64,
+    pub independent: bool,
+    pub default_instance: Option<String>,
+    pub last_instance: Option<String>,
+    pub icon: Option<String>,
+}
+
+pub struct LibraryServer {
+    pub id: String,
+    pub name: String,
+    pub address: String,
+    pub instance_id: Option<String>,
+    pub account_id: Option<String>,
+    pub sources: Vec<String>,
+    pub online: Option<bool>,
+}
+
+pub struct ServerTarget {
+    pub instance_id: String,
+    pub account_id: String,
+    pub address: String,
+}
+
+fn server_entry(s: server_book::Entry) -> LibraryServer {
+    LibraryServer {
+        id: s.id,
+        name: s.name,
+        address: s.address,
+        instance_id: s.instance_id,
+        account_id: s.account_id,
+        sources: s.sources,
+        online: s.online,
+    }
+}
+
+fn active_instances(root: &Path) -> Result<Vec<library::Instance>, String> {
+    let mut rows = library::list(&root.join("instances"))?;
+    rows.retain(|row| !row.archived && matches!(migration::development(root, row), Ok(None)));
+    Ok(rows)
+}
+
+fn read_library(root: &Path) -> Result<ResourceLibrary, String> {
+    // On untouched libraries there may not be a storage lock yet. Detect its
+    // first creation instead of creating files during a read-only refresh.
+    let lock = root.join("storage.lock");
+    let guard = match fs::File::open(&lock) {
+        Ok(file) => {
+            file.try_lock_shared()
+                .map_err(|_| "Game storage is moving")?;
+            Some(file)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.to_string()),
+    };
+    let rows = active_instances(root)?;
+    let worlds = world_index::list(root, &rows)?
+        .into_iter()
+        .map(|w| LibraryWorld {
+            id: w.id,
+            instance_id: w.instance_id,
+            folder: w.folder,
+            name: w.name,
+            modified: w.modified,
+            independent: w.independent,
+            default_instance: w.default_instance,
+            last_instance: w.last_instance,
+            icon: w.icon,
+        })
+        .collect();
+    let servers = server_book::list(root, &rows)?
+        .into_iter()
+        .map(server_entry)
+        .collect();
+    if guard.is_none() && lock.try_exists().map_err(|e| e.to_string())? {
+        return Err("Game storage changed. Refresh the library.".into());
+    }
+    Ok(ResourceLibrary {
+        instances: rows.into_iter().map(|row| instance(root, row)).collect(),
+        worlds,
+        servers,
+    })
+}
+
+pub fn resource_library(preview: bool) -> Result<ResourceLibrary, String> {
+    read_library(&data(preview)?)
+}
+
+pub fn refresh_library_worlds(preview: bool) -> Result<(), String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    world_index::refresh(&root, &active_instances(&root)?)
+}
+
+pub fn configure_library_world(
+    preview: bool,
+    id: String,
+    independent: bool,
+    default_instance: Option<String>,
+) -> Result<(), String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    world_index::configure(&root, &id, independent, default_instance)
+}
+
+pub fn save_library_server(
+    preview: bool,
+    id: Option<String>,
+    name: String,
+    address: String,
+    instance_id: Option<String>,
+    account_id: Option<String>,
+) -> Result<LibraryServer, String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    server_book::save(&root, id.as_deref(), name, address, instance_id, account_id)
+        .map(server_entry)
+}
+
+pub fn remove_library_server(preview: bool, id: String) -> Result<(), String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    server_book::remove(&root, &id)
+}
+
+pub fn resolve_library_server(
+    preview: bool,
+    id: String,
+    instance_id: Option<String>,
+    account_id: Option<String>,
+) -> Result<ServerTarget, String> {
+    let root = data(preview)?;
+    let target = server_book::resolve(&root, &id, instance_id.as_deref(), account_id.as_deref())?;
+    if accounts::list(&root)?.selected.as_deref() != Some(&target.account_id) {
+        return Err("Select this server's account before joining, or choose a different account for this session.".into());
+    }
+    Ok(ServerTarget {
+        instance_id: target.instance_id,
+        account_id: target.account_id,
+        address: target.address,
+    })
+}
+
 pub fn list_instances(preview: bool) -> Result<Vec<Instance>, String> {
     instances_by_kind(&data(preview)?, false)
 }
@@ -502,6 +655,7 @@ pub fn undo_instance_version(id: String, preview: bool) -> Result<Instance, Stri
 
 pub struct InstanceLayout {
     pub id: String,
+    pub icon: Option<String>,
     pub group: String,
     pub template: bool,
 }
@@ -513,6 +667,7 @@ pub fn instance_layouts(preview: bool) -> Result<Vec<InstanceLayout>, String> {
         .filter_map(|row| {
             matches!(migration::development(&root, &row), Ok(None)).then_some(InstanceLayout {
                 id: row.id,
+                icon: row.icon,
                 group: row.group,
                 template: row.template,
             })
@@ -610,18 +765,22 @@ pub fn create_instance(
     loader: String,
     loader_version: Option<String>,
     preview: bool,
+    icon: Option<String>,
+    group: Option<String>,
 ) -> Result<Instance, String> {
     let root = data(preview)?;
     let loader = selected_loader(&loader, loader_version)?;
     network::with_settings(&root, || {
         dimensions_core::prepare_instance(&root.join("runtime"), &version, &loader)
     })?;
-    library::create_with_memory(
+    library::create_with_layout(
         &root.join("instances"),
         name,
         version,
         loader,
         preferences::load(&root)?.memory_mb,
+        icon,
+        group,
     )
     .map(|v| instance(&root, v))
 }
@@ -877,6 +1036,7 @@ fn run(
     let root = data(preview)?;
     let _stable = storage(&root, false)?;
     let meter = Mutex::new(Meter { last: None });
+    let launched = AtomicBool::new(false);
     let result = runtime::run(
         &root,
         &id,
@@ -885,6 +1045,7 @@ fn run(
         cancel,
         &|phase, verified, total, bytes, remaining| {
             let pid = if let Phase::Running(pid) = phase {
+                launched.store(true, Ordering::Release);
                 pid
             } else {
                 0
@@ -925,6 +1086,15 @@ fn run(
         },
         server,
     );
+    // Index newly created saves even after a crash. An indexing failure must
+    // never replace the process result or make a successful game look failed.
+    if launched.load(Ordering::Acquire) {
+        if let Ok(row) = runtime::instance(&root, &id) {
+            if !row.archived && matches!(migration::development(&root, &row), Ok(None)) {
+                let _ = world_index::refresh(&root, &[row]);
+            }
+        }
+    }
     if cancel.load(Ordering::Acquire) {
         Ok(())
     } else {
@@ -1621,6 +1791,8 @@ pub fn install_pack(
     digest: String,
     name: String,
     selected: Vec<String>,
+    icon: Option<String>,
+    group: Option<String>,
     sink: StreamSink<PackEvent>,
 ) {
     let Ok(_guard) = PACK.try_lock() else {
@@ -1631,7 +1803,7 @@ pub fn install_pack(
     let result = data(preview).and_then(|root| {
         let _stable = storage(&root, false)?;
         network::with_settings(&root, || {
-            pack::install(
+            pack::install_with_layout(
                 &root,
                 Path::new(&path),
                 &digest,
@@ -1650,6 +1822,8 @@ pub fn install_pack(
                         cancel_pack();
                     }
                 },
+                icon,
+                group,
             )
         })
         .map(|row| instance(&root, row))
@@ -1760,6 +1934,36 @@ mod tests {
         .is_err());
         assert!(download_settings(true).unwrap().offline);
         assert!(!download_settings(false).unwrap().offline);
+    }
+
+    #[test]
+    fn aggregate_does_not_create_files_or_show_archived_or_development_sources() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = &tmp.path().join("new");
+        let empty = read_library(root).unwrap();
+        assert!(empty.instances.is_empty() && empty.worlds.is_empty() && empty.servers.is_empty());
+        assert!(!root.exists());
+        let dir = root.join("instances");
+        let add = |name: &str| {
+            library::create(&dir, name.into(), "26.3".into(), library::Loader::Vanilla).unwrap()
+        };
+        let base = add("Main");
+        let archived = add("Archive");
+        let dev = migration::develop(root, &base.id, 2, 2048, None).unwrap();
+        for row in [&base, &archived, &dev[0]] {
+            let save = root.join("games").join(&row.id).join("saves/World");
+            fs::create_dir_all(&save).unwrap();
+            fs::write(save.join("level.dat"), b"invalid").unwrap();
+        }
+        library::batch_archive(&dir, &[archived.id], true).unwrap();
+        let result = read_library(root).unwrap();
+        assert_eq!(result.instances.len(), 1);
+        assert_eq!(result.instances[0].id, base.id);
+        assert_eq!(result.worlds.len(), 1);
+        assert_eq!(result.worlds[0].instance_id, base.id);
+        assert!(!root.join("world-index.json").exists());
+        assert!(!root.join("server-book.json").exists());
+        assert!(!root.join("storage.lock").exists());
     }
 
     #[test]

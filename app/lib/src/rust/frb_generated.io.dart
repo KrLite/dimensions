@@ -100,6 +100,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LauncherProfile dco_decode_launcher_profile(dynamic raw);
 
   @protected
+  LibraryServer dco_decode_library_server(dynamic raw);
+
+  @protected
+  LibraryWorld dco_decode_library_world(dynamic raw);
+
+  @protected
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
@@ -119,6 +125,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<LauncherProfile> dco_decode_list_launcher_profile(dynamic raw);
+
+  @protected
+  List<LibraryServer> dco_decode_list_library_server(dynamic raw);
+
+  @protected
+  List<LibraryWorld> dco_decode_list_library_world(dynamic raw);
 
   @protected
   List<LocalPack> dco_decode_list_local_pack(dynamic raw);
@@ -217,7 +229,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RequiredMod dco_decode_required_mod(dynamic raw);
 
   @protected
+  ResourceLibrary dco_decode_resource_library(dynamic raw);
+
+  @protected
   RunningGame dco_decode_running_game(dynamic raw);
+
+  @protected
+  ServerTarget dco_decode_server_target(dynamic raw);
 
   @protected
   SessionReport dco_decode_session_report(dynamic raw);
@@ -327,6 +345,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LauncherProfile sse_decode_launcher_profile(SseDeserializer deserializer);
 
   @protected
+  LibraryServer sse_decode_library_server(SseDeserializer deserializer);
+
+  @protected
+  LibraryWorld sse_decode_library_world(SseDeserializer deserializer);
+
+  @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
@@ -350,6 +374,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<LauncherProfile> sse_decode_list_launcher_profile(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<LibraryServer> sse_decode_list_library_server(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<LibraryWorld> sse_decode_list_library_world(
     SseDeserializer deserializer,
   );
 
@@ -452,7 +486,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RequiredMod sse_decode_required_mod(SseDeserializer deserializer);
 
   @protected
+  ResourceLibrary sse_decode_resource_library(SseDeserializer deserializer);
+
+  @protected
   RunningGame sse_decode_running_game(SseDeserializer deserializer);
+
+  @protected
+  ServerTarget sse_decode_server_target(SseDeserializer deserializer);
 
   @protected
   SessionReport sse_decode_session_report(SseDeserializer deserializer);
@@ -590,6 +630,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_library_server(LibraryServer self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_library_world(LibraryWorld self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
@@ -619,6 +665,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_launcher_profile(
     List<LauncherProfile> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_library_server(
+    List<LibraryServer> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_library_world(
+    List<LibraryWorld> self,
     SseSerializer serializer,
   );
 
@@ -752,7 +810,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_required_mod(RequiredMod self, SseSerializer serializer);
 
   @protected
+  void sse_encode_resource_library(
+    ResourceLibrary self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_running_game(RunningGame self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_server_target(ServerTarget self, SseSerializer serializer);
 
   @protected
   void sse_encode_session_report(SessionReport self, SseSerializer serializer);

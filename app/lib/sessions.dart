@@ -77,7 +77,7 @@ class _Session implements _Destination {
   }
 
   String get clientStatus => switch (percent) {
-    final value? => '$value · $stageText',
+    final value? => '$stageText $value',
     null => stageText,
   };
 
@@ -140,7 +140,7 @@ class _SessionTabs {
     var title = row.name;
     var number = 1;
     while (sessions.values.any((s) => s.title == title)) {
-      title = '${++number} · ${row.name}';
+      title = '${row.name} (${++number})';
     }
     return title;
   }
@@ -366,7 +366,7 @@ bool _testSessionTabs() {
     remaining: 3,
   );
   assert(other.canPause && other.indicator == '40%');
-  assert(other.clientStatus == '40% · ${tr('Checking assets', '正在检查资源')}');
+  assert(other.clientStatus == '${tr('Checking assets', '正在检查资源')} 40%');
   other.stopping = _Stop.pause;
   assert(other.clientStatus == tr('Pausing…', '正在暂停…'));
   tabs.finish(other, null);

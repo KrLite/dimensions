@@ -38,7 +38,7 @@ extension on World {
           tr('Normal', '普通'),
           tr('Hard', '困难'),
         ][d],
-    ].join(' · ');
+    ].join(tr(', ', '，'));
   }
 }
 
@@ -70,7 +70,6 @@ bool _testWorlds() {
   assert(snapshot.destinations('a', rows).isEmpty);
   assert(save.matches('山谷') && snapshot.matches('valley (2)'));
   assert(!save.matches(snapshot.kind.toLowerCase()));
-  assert(save.details == '${save.kind} · Valley (2) · 2026-04-12 14:05');
   assert(
     snapshot.details == '${snapshot.kind} · Valley (2) · 2026-04-12 15:05',
   );

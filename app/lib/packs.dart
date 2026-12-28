@@ -20,7 +20,7 @@ extension on LocalPack {
         ? tr('Available in game', '游戏内可选')
         : tr('Hidden from game', '游戏内隐藏');
     final source = folder ? tr('Folder', '文件夹') : _size(bytes);
-    return '$status · $source';
+    return '$status\n$source';
   }
 }
 

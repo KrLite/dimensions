@@ -63,7 +63,8 @@ void main() {
       if (cancel) {
         expect(selected, isEmpty);
         expect(find.text('North'), findsNWidgets(2));
-        expect(find.textContaining(tr('Vanilla', '原版')), findsOneWidget);
+        expect(find.text('Minecraft ${rows.first.version}'), findsOneWidget);
+        expect(find.textContaining('NeoForge 26.3.7'), findsNothing);
       }
     }
     expect(selected, [rows.last]);

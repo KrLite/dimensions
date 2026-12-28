@@ -72,7 +72,7 @@ class _LogComparison {
 
 String? _compareFailure(_Session client, _LogTail? tail) {
   if (tail?.issue case final issue?) {
-    return '${issue.parent} → ${issue.target} · ${issue.constraint}';
+    return '${issue.parent} → ${issue.target} ${issue.constraint}';
   }
   if (tail != null && tail.advice.isNotEmpty) return tail.advice;
   if (client.failure != null) return client.failure;
@@ -143,7 +143,7 @@ bool _testCompareLogs() {
   );
   assert(_compareFailure(a, incidental) == null);
   assert(log.accept(error) && log.tail!.error == 0);
-  assert(_compareFailure(a, log.tail) == 'A → B · 2+');
+  assert(_compareFailure(a, log.tail) == 'A → B 2+');
   log.seek(log.tail!.error);
   assert(!log.accept(next) && log.tail!.lines.first == 'missing');
   log.seek(null);
@@ -309,7 +309,7 @@ class _CompareLogsState extends State<_CompareLogs> {
     final log = comparison.logs[client];
     final tail = log?.tail;
     final line = tail?.error;
-    final label = '${client.title} · $message';
+    final label = tr('${client.title}: $message', '${client.title}：$message');
     final (left, right) = comparison.pair!;
     final hidden = client != left && client != right;
     final jump = line == null

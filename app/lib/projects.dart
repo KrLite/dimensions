@@ -27,8 +27,8 @@ class _GradleRun {
       if (count == 0) return tr('No tasks found', '未找到任务');
       return tr(count == 1 ? '1 task' : '$count tasks', '$count 个任务');
     }
-    if (!finished) return tr('Running · $task', '运行中 · $task');
-    if (cancelled) return tr('Stopped · $task', '已停止 · $task');
+    if (!finished) return tr('Running $task', '正在运行 $task');
+    if (cancelled) return tr('$task stopped', '$task 已停止');
     return success
         ? tr('Succeeded · $task', '成功 · $task')
         : tr('Failed · $task', '失败 · $task');
@@ -504,7 +504,7 @@ class _ProjectsState extends State<_Projects> {
                   key: ValueKey(('jdk', locked)),
                   onPressed: locked ? null : () => jdk(target),
                   child: TooltipLabel(
-                    home.isEmpty ? tr('System JDK…', '系统 JDK…') : 'JDK · $home',
+                    home.isEmpty ? tr('System JDK…', '系统 JDK…') : 'JDK: $home',
                     maxLines: 1,
                   ),
                 ),

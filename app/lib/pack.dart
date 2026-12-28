@@ -296,7 +296,7 @@ class _PackBrowserState extends State<_PackBrowser> {
               overflow: TextOverflow.ellipsis,
             ),
             subtitle: Text(
-              '${item.author} · ${tr('${item.downloads} downloads', '${item.downloads} 次下载')}\n${item.description}',
+              '${tr('By ${item.author} (${item.downloads} downloads)', '作者：${item.author}（下载 ${item.downloads} 次）')}\n${item.description}',
               maxLines: 3,
               overflow: TextOverflow.ellipsis,
             ),
@@ -320,7 +320,7 @@ class _PackBrowserState extends State<_PackBrowser> {
             ? release.number
             : release.name.endsWith(release.number)
             ? release.name
-            : '${release.name} · ${release.number}';
+            : '${release.name} (${release.number})';
         return ListRow(
           title: Text(title),
           subtitle: Text(
@@ -328,7 +328,7 @@ class _PackBrowserState extends State<_PackBrowser> {
               if (release.games.isNotEmpty)
                 'Minecraft ${release.games.join(', ')}',
               ...release.loaders,
-            ].join(' · '),
+            ].join(tr(', ', '、')),
           ),
           trailing: TextButton(
             onPressed: () => review(release),
@@ -555,7 +555,7 @@ class _PackDialogState extends State<_PackDialog> {
                 ),
               ),
             ),
-            Text('Minecraft ${pack.version} · ${pack.loader}'),
+            Text('Minecraft ${pack.version} (${pack.loader})'),
             Text(
               tr(
                 'Modpacks can run code on your computer. Only install packs you trust.',

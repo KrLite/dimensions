@@ -282,7 +282,7 @@ class _LogsState extends State<_Logs> {
       _ => tr('Missing', '缺失'),
     };
     final description =
-        '${issue.parent} → ${issue.target}\n${issue.constraint} · $label';
+        '${issue.parent} → ${issue.target} ${issue.constraint}\n$label';
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Row(
@@ -430,7 +430,7 @@ class _LogsState extends State<_Logs> {
                   }
                 },
                 child: Text(
-                  tr('Jump to error · ${index + 1}', '跳至错误 · 第 ${index + 1} 行'),
+                  tr('Go to line ${index + 1}', '跳至第 ${index + 1} 行'),
                 ),
               ),
             TextButton(

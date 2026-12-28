@@ -19,7 +19,7 @@ String _transferSummary(_Session session) {
     if (p.remaining > 0) tr('$remaining left', '$remaining 待下载'),
     if (session.preparing && session.stopping == null && p.speed > 0)
       tr('${_size(p.speed)}/s verified', '已校验 ${_size(p.speed)}/秒'),
-  ].join(' · ');
+  ].join(tr(', ', '，'));
 }
 
 extension _SessionControls on _WorkspaceState {

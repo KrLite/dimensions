@@ -43,8 +43,8 @@ class _ModRequirement extends StatelessWidget {
     final description = current == null
         ? tr('Missing: $required', '缺少：$required')
         : tr(
-            'Requires $required · Installed: $current',
-            '需要 $required · 当前：$current',
+            'Requires $required, but $current is installed.',
+            '需要 $required，当前安装的是 $current。',
           );
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
@@ -531,7 +531,7 @@ class _ModsPanelState extends State<ModsPanel> {
             children: [
               Expanded(
                 child: Text(
-                  '${issue.parent} → ${issue.modId} · ${issue.constraint}',
+                  '${issue.parent} → ${issue.modId} ${issue.constraint}',
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),

@@ -8,6 +8,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+mod datapacks;
+pub use datapacks::{download_datapack, import_datapack, list_datapacks, toggle_datapack};
+
 #[derive(Debug)]
 pub struct World {
     pub folder: String,
@@ -20,15 +23,15 @@ pub struct World {
     pub backup: bool,
 }
 
-fn metadata(path: &Path) -> io::Result<Metadata> {
+pub(super) fn metadata(path: &Path) -> io::Result<Metadata> {
     let meta = path.symlink_metadata()?;
     #[cfg(windows)]
     if std::os::windows::fs::MetadataExt::file_attributes(&meta) & 0x400 != 0 {
-        return Err(io::Error::other("Unexpected reparse point in world"));
+        return Err(io::Error::other("Unexpected reparse point"));
     }
     #[cfg(unix)]
     if meta.is_file() && std::os::unix::fs::MetadataExt::nlink(&meta) != 1 {
-        return Err(io::Error::other("Unexpected hard link in world"));
+        return Err(io::Error::other("Unexpected hard link"));
     }
     if !meta.is_dir() && !meta.is_file() {
         return Err(io::Error::other(format!(
@@ -75,7 +78,7 @@ fn valid_folder(folder: &str) -> bool {
 }
 
 // A link or FIFO can replace a regular file between inspection and open.
-fn open_file(path: &Path, write: bool) -> io::Result<File> {
+pub(super) fn open_file(path: &Path, write: bool) -> io::Result<File> {
     let mut options = File::options();
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::custom_flags(
@@ -100,7 +103,7 @@ fn open_file(path: &Path, write: bool) -> io::Result<File> {
             return Err(io::Error::last_os_error());
         }
         if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 || info.nNumberOfLinks != 1 {
-            return Err(io::Error::other("Unexpected link in world"));
+            return Err(io::Error::other("Unexpected link"));
         }
     }
     Ok(file)
@@ -350,7 +353,8 @@ fn copy_world(
     {
         return Err(io::Error::other("Cannot copy a world into itself"));
     }
-    StagedWorld::new(&world, &destination.join(root))?.publish(folder)
+    let lock = session(&world.join("session.lock"))?;
+    StagedWorld::new(&world, &destination.join(root), lock.as_ref())?.publish(folder)
 }
 
 const CHANGED: &str = "World changed while copying";
@@ -406,7 +410,12 @@ fn session(path: &Path) -> io::Result<Option<(File, Stamp)>> {
     };
     let file = open_file(path, true)?;
     stamp.check(file.metadata()?)?;
-    let busy = || io::Error::other("Close the world before copying it");
+    lock_native(&file)?;
+    Ok(Some((file, stamp)))
+}
+
+fn lock_native(file: &File) -> io::Result<()> {
+    let busy = || io::Error::other("Close the world before continuing");
     file.try_lock().map_err(|_| busy())?;
     #[cfg(unix)]
     {
@@ -425,7 +434,7 @@ fn session(path: &Path) -> io::Result<Option<(File, Stamp)>> {
             return Err(busy());
         }
     }
-    Ok(Some((file, stamp)))
+    Ok(())
 }
 
 pub(crate) fn lock_session(path: &Path) -> io::Result<Option<File>> {
@@ -465,21 +474,23 @@ struct Entry {
 
 struct StagedWorld<'a> {
     source: &'a Path,
-    session: Option<(File, Stamp)>,
+    session: Option<&'a (File, Stamp)>,
     entries: BTreeMap<PathBuf, Entry>,
-    stage: tempfile::TempDir,
-    stage_meta: Metadata,
+    stage: Stage,
 }
 
 impl<'a> StagedWorld<'a> {
-    fn new(source: &'a Path, output: &Path) -> io::Result<Self> {
+    fn new(
+        source: &'a Path,
+        output: &Path,
+        session: Option<&'a (File, Stamp)>,
+    ) -> io::Result<Self> {
         let level = source.join("level.dat");
         let data = Stamp::new(metadata(&level)?)?;
         if data.directory {
             return Err(io::Error::other("Missing world data"));
         }
         let lock = source.join("session.lock");
-        let session = session(&lock)?;
         match fs::create_dir(output) {
             Err(e) if e.kind() == ErrorKind::AlreadyExists => (),
             result => result?,
@@ -497,24 +508,16 @@ impl<'a> StagedWorld<'a> {
             Ok(())
         })?;
         if entries.get(&level).map(|e| &e.source) != Some(&data)
-            || entries.get(&lock).map(|e| &e.source) != session.as_ref().map(|(_, stamp)| stamp)
+            || entries.get(&lock).map(|e| &e.source) != session.map(|(_, stamp)| stamp)
         {
             return Err(io::Error::other(CHANGED));
         }
         // A crashed transfer must not look like a world to Minecraft or the launcher.
-        directory(output)?;
-        #[cfg(unix)]
-        let stage = tempfile::Builder::new()
-            .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
-            .tempdir_in(output)?;
-        #[cfg(not(unix))]
-        let stage = tempfile::tempdir_in(output)?;
         let mut snapshot = Self {
             source,
             session,
             entries,
-            stage_meta: checked_metadata(stage.path())?,
-            stage,
+            stage: Stage::new(output)?,
         };
         let staged = snapshot.stage.path().join("world");
         for (path, entry) in &mut snapshot.entries {
@@ -543,24 +546,8 @@ impl<'a> StagedWorld<'a> {
         Ok(snapshot)
     }
 
-    fn check_stage(&self) -> io::Result<()> {
-        let meta = checked_metadata(self.stage.path())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            if (meta.dev(), meta.ino()) != (self.stage_meta.dev(), self.stage_meta.ino()) {
-                return Err(io::Error::other(CHANGED));
-            }
-        }
-        #[cfg(windows)]
-        if meta.created()? != self.stage_meta.created()? {
-            return Err(io::Error::other(CHANGED));
-        }
-        Ok(())
-    }
-
     fn verify(&self, staged: &Path) -> io::Result<()> {
-        self.check_stage()?;
+        self.stage.check()?;
         let mut copied = 0;
         walk(staged.to_owned(), 0, &mut |path, stamp| {
             let relative = path.strip_prefix(staged).map_err(io::Error::other)?;
@@ -592,7 +579,7 @@ impl<'a> StagedWorld<'a> {
         })?;
         if seen != self.entries.len()
             || session_stamp(&self.source.join("session.lock"))?.as_ref()
-                != self.session.as_ref().map(|(_, stamp)| stamp)
+                != self.session.map(|(_, stamp)| stamp)
         {
             return Err(io::Error::other(CHANGED));
         }
@@ -610,7 +597,7 @@ impl<'a> StagedWorld<'a> {
                     return Err(e);
                 }
                 self.verify(&staged)?;
-                self.check_stage()?;
+                self.stage.check()?;
                 match move_new(&staged, &path) {
                     Ok(()) => return Ok(name),
                     Err(e) if e.kind() == ErrorKind::AlreadyExists => (),
@@ -628,11 +615,52 @@ impl<'a> StagedWorld<'a> {
     }
 }
 
-impl Drop for StagedWorld<'_> {
+struct Stage {
+    dir: tempfile::TempDir,
+    meta: Metadata,
+}
+
+impl Stage {
+    fn new(parent: &Path) -> io::Result<Self> {
+        directory(parent)?;
+        #[cfg(unix)]
+        let dir = tempfile::Builder::new()
+            .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .tempdir_in(parent)?;
+        #[cfg(not(unix))]
+        let dir = tempfile::tempdir_in(parent)?;
+        Ok(Self {
+            meta: checked_metadata(dir.path())?,
+            dir,
+        })
+    }
+
+    fn path(&self) -> &Path {
+        self.dir.path()
+    }
+
+    fn check(&self) -> io::Result<()> {
+        let meta = checked_metadata(self.path())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if (meta.dev(), meta.ino()) != (self.meta.dev(), self.meta.ino()) {
+                return Err(io::Error::other(CHANGED));
+            }
+        }
+        #[cfg(windows)]
+        if meta.created()? != self.meta.created()? {
+            return Err(io::Error::other(CHANGED));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Stage {
     fn drop(&mut self) {
         // TempDir cleans up by path. Never recurse into a replacement directory.
-        if self.check_stage().is_err() {
-            self.stage.disable_cleanup(true);
+        if self.check().is_err() {
+            self.dir.disable_cleanup(true);
         }
     }
 }
@@ -715,7 +743,7 @@ mod tests {
     use flate2::{Compression, write::GzEncoder};
     use std::io::Write;
 
-    fn save(game: &Path) -> PathBuf {
+    pub(super) fn save(game: &Path) -> PathBuf {
         let world = game.join("saves/Valley");
         fs::create_dir_all(world.join("region")).unwrap();
         fs::write(world.join("region/r.0.0.mca"), b"original").unwrap();
@@ -861,7 +889,7 @@ mod tests {
         let world = save(game.path());
         let output = game.path().join("backups");
         for remove in [true, false] {
-            let staged = StagedWorld::new(&world, &output).unwrap();
+            let staged = StagedWorld::new(&world, &output, None).unwrap();
             let region = staged.stage.path().join("world/region/r.0.0.mca");
             if remove {
                 fs::remove_file(region).unwrap();
@@ -877,7 +905,7 @@ mod tests {
         let game = tempfile::tempdir().unwrap();
         let world = save(game.path());
         let output = game.path().join("backups");
-        let staged = StagedWorld::new(&world, &output).unwrap();
+        let staged = StagedWorld::new(&world, &output, None).unwrap();
         mutate(&world);
         let err = staged.publish("Valley").unwrap_err();
         assert_eq!(err.to_string(), CHANGED);
@@ -914,7 +942,8 @@ mod tests {
         let output = game.path().join("backups");
         let lock = world.join("session.lock");
         fs::write(&lock, b"stale").unwrap();
-        let staged = StagedWorld::new(&world, &output).unwrap();
+        let guard = session(&lock).unwrap();
+        let staged = StagedWorld::new(&world, &output, guard.as_ref()).unwrap();
         // POSIX record locks alone cannot be probed from the owning process.
         #[cfg(any(target_os = "linux", windows))]
         assert!(File::open(&lock).unwrap().try_lock().is_err());
@@ -967,7 +996,7 @@ mod tests {
         assert!(!outside.path().join("instance/saves").exists());
 
         let output = game.join("backups");
-        let staged = StagedWorld::new(&world, &output).unwrap();
+        let staged = StagedWorld::new(&world, &output, None).unwrap();
         let replacement = outside
             .path()
             .join(staged.stage.path().file_name().unwrap());

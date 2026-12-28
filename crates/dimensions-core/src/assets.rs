@@ -1,3 +1,4 @@
+use crate::worlds::{metadata, open_file};
 use std::{
     fs::{self, File, Metadata},
     io::{self, BufReader, ErrorKind, Read, Seek, SeekFrom},
@@ -19,19 +20,21 @@ const DISABLED: &str = ".disabled";
 const MIB: u64 = 1024 * 1024;
 const MAX_ZIP: u64 = 1024 * MIB;
 
-fn metadata(path: &Path) -> io::Result<Metadata> {
-    let meta = path.symlink_metadata()?;
-    #[cfg(windows)]
-    if std::os::windows::fs::MetadataExt::file_attributes(&meta) & 0x400 != 0 {
-        return Err(io::Error::other("Unexpected reparse point in pack path"));
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
+    Resource,
+    Shader,
+    Data,
+}
+
+impl Kind {
+    fn global(shaders: bool) -> Self {
+        if shaders {
+            Self::Shader
+        } else {
+            Self::Resource
+        }
     }
-    if !meta.is_dir() && !meta.is_file() {
-        return Err(io::Error::other(format!(
-            "Unexpected link or special file: {}",
-            path.display()
-        )));
-    }
-    Ok(meta)
 }
 
 fn directory(game: &Path, shaders: bool, create: bool) -> io::Result<PathBuf> {
@@ -133,17 +136,57 @@ fn check_local(file: &File, offset: u64, name: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-fn inspect(file: &File, shaders: bool) -> io::Result<()> {
-    let len = file.metadata()?.len();
-    if len > MAX_ZIP {
-        return Err(io::Error::other("Pack exceeds 1 GiB"));
+fn namespace(name: &str) -> bool {
+    name.bytes()
+        .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-' | b'.'))
+}
+
+fn zip_size(file: &File) -> io::Result<u64> {
+    let meta = file.metadata()?;
+    #[cfg(unix)]
+    if std::os::unix::fs::MetadataExt::nlink(&meta) != 1 {
+        return Err(io::Error::other("Unexpected hard link"));
     }
+    if !meta.is_file() || meta.len() > MAX_ZIP {
+        return Err(io::Error::other("Select a regular ZIP file up to 1 GiB"));
+    }
+    Ok(meta.len())
+}
+
+fn data_manifest(input: impl Read) -> io::Result<()> {
+    const LIMIT: u64 = 1024 * 1024;
+    let mut bytes = Vec::new();
+    input.take(LIMIT + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > LIMIT {
+        return Err(io::Error::other("Oversized pack.mcmeta"));
+    }
+    let metadata: serde_json::Value = serde_json::from_slice(&bytes)?;
+    let pack = &metadata["pack"];
+    let format = |value: &serde_json::Value| {
+        value.is_u64()
+            || value.as_array().is_some_and(|v| {
+                (1..=2).contains(&v.len()) && v.iter().all(serde_json::Value::is_u64)
+            })
+    };
+    if pack["description"].is_null()
+        || !(pack["pack_format"].is_u64()
+            || (format(&pack["min_format"]) && format(&pack["max_format"])))
+    {
+        return Err(io::Error::other("Invalid data pack metadata"));
+    }
+    Ok(())
+}
+
+pub(crate) fn inspect(file: &File, kind: Kind) -> io::Result<()> {
+    let len = zip_size(file)?;
     let (count, directory) = directory_info(file, len)?;
     let mut archive = ZipArchive::new(BufReader::new(file))?;
     if archive.len() != count {
         return Err(io::Error::other("Duplicate ZIP entries"));
     }
-    let mut found = false;
+    let mut manifest = false;
+    let mut content = false;
+    let mut other_kind = false;
     let mut remaining = 4096 * MIB;
     for i in 0..count {
         let entry = archive.by_index(i)?;
@@ -158,9 +201,9 @@ fn inspect(file: &File, shaders: bool) -> io::Result<()> {
         {
             return Err(io::Error::other("Unsafe ZIP entry path"));
         }
-        let kind = entry.unix_mode().unwrap_or(0) & 0o170000;
+        let mode = entry.unix_mode().unwrap_or(0) & 0o170000;
         let expected = if entry.is_dir() { 0o040000 } else { 0o100000 };
-        if (kind != 0 && kind != expected)
+        if (mode != 0 && mode != expected)
             || (entry.is_dir() && entry.size() != 0)
             || entry.size() > remaining
             || entry.data_start().saturating_add(entry.compressed_size()) > directory
@@ -169,20 +212,39 @@ fn inspect(file: &File, shaders: bool) -> io::Result<()> {
         }
         remaining -= entry.size();
         check_local(file, entry.header_start(), name.as_bytes())?;
-        found |= if shaders {
-            !entry.is_dir() && name.starts_with("shaders/")
-        } else {
-            name == "pack.mcmeta"
-        };
+        if !entry.is_dir() {
+            if name == "pack.mcmeta" {
+                manifest = true;
+                if kind == Kind::Data {
+                    data_manifest(entry)?;
+                }
+                continue;
+            }
+            content |= match kind {
+                Kind::Resource => {
+                    other_kind |= name.starts_with("data/") || name.starts_with("shaders/");
+                    name.starts_with("assets/")
+                }
+                Kind::Shader => name.starts_with("shaders/"),
+                Kind::Data => name
+                    .strip_prefix("data/")
+                    .and_then(|path| path.split_once('/'))
+                    .is_some_and(|(ns, _)| namespace(ns)),
+            };
+        }
     }
-    if found {
-        Ok(())
-    } else if shaders {
-        Err(io::Error::other("Missing shaders/ at the root of the ZIP"))
-    } else {
-        Err(io::Error::other(
+    match kind {
+        Kind::Shader if !content => {
+            Err(io::Error::other("Missing shaders/ at the root of the ZIP"))
+        }
+        Kind::Resource | Kind::Data if !manifest => Err(io::Error::other(
             "Missing pack.mcmeta at the root of the ZIP",
-        ))
+        )),
+        Kind::Data if !content => Err(io::Error::other("Missing files under data/<namespace>/")),
+        Kind::Resource if other_kind && !content => {
+            Err(io::Error::other("Expected a resource pack"))
+        }
+        _ => Ok(()),
     }
 }
 
@@ -200,6 +262,34 @@ fn scan(game: &Path, shaders: bool) -> io::Result<Vec<Pack>> {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e),
     };
+    scan_dir(&dir, Kind::global(shaders))
+}
+
+fn folder_data(dir: &Path, depth: usize) -> io::Result<bool> {
+    if depth >= 32 {
+        return Ok(false);
+    }
+    let mut found = false;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let meta = metadata(&path)?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str().filter(|name| safe_component(name)) else {
+            continue;
+        };
+        if meta.is_dir() {
+            if depth != 1 || namespace(name) {
+                found |= folder_data(&path, depth + 1)?;
+            }
+        } else if depth > 1 {
+            found = true;
+        }
+    }
+    Ok(found)
+}
+
+pub(super) fn scan_dir(dir: &Path, kind: Kind) -> io::Result<Vec<Pack>> {
     let mut packs = Vec::new();
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -212,12 +302,22 @@ fn scan(game: &Path, shaders: bool) -> io::Result<Vec<Pack>> {
         let path = entry.path();
         let meta = metadata(&path)?;
         if meta.is_dir() {
-            let marker = path.join(if shaders { "shaders" } else { "pack.mcmeta" });
-            let valid = match metadata(&marker) {
-                Ok(meta) => meta.is_dir() == shaders,
+            let shader = kind == Kind::Shader;
+            let marker = path.join(if shader { "shaders" } else { "pack.mcmeta" });
+            let mut valid = match metadata(&marker) {
+                Ok(meta) => meta.is_dir() == shader,
                 Err(e) if e.kind() == ErrorKind::NotFound => continue,
                 Err(e) => return Err(e),
             };
+            if valid && kind == Kind::Data {
+                let data = path.join("data");
+                valid = data_manifest(open_file(&marker, false)?).is_ok()
+                    && match metadata(&data) {
+                        Ok(meta) => meta.is_dir() && folder_data(&data, 1)?,
+                        Err(e) if e.kind() == ErrorKind::NotFound => false,
+                        Err(e) => return Err(e),
+                    };
+            }
             packs.push(Pack {
                 name,
                 enabled: true,
@@ -230,7 +330,7 @@ fn scan(game: &Path, shaders: bool) -> io::Result<Vec<Pack>> {
                 enabled: name == zip,
                 name,
                 bytes: meta.len(),
-                valid: inspect(&File::open(path)?, shaders).is_ok(),
+                valid: inspect(&open_file(&path, false)?, kind).is_ok(),
                 folder: false,
             });
         }
@@ -243,7 +343,7 @@ pub fn import(game: &Path, shaders: bool, source: &Path) -> Result<(), String> {
     install(game, shaders, source).map_err(|e| e.to_string())
 }
 
-fn install(game: &Path, shaders: bool, source: &Path) -> io::Result<()> {
+pub(super) fn open_zip(source: &Path) -> io::Result<(&str, File)> {
     let name = source
         .file_name()
         .and_then(|s| s.to_str())
@@ -253,25 +353,42 @@ fn install(game: &Path, shaders: bool, source: &Path) -> io::Result<()> {
     if !meta.is_file() || meta.len() > MAX_ZIP {
         return Err(io::Error::other("Select a regular ZIP file up to 1 GiB"));
     }
-    let dir = directory(game, shaders, true)?;
-    let target = dir.join(name);
-    for path in [&target, &dir.join(format!("{name}{DISABLED}"))] {
-        match path.symlink_metadata() {
-            Err(e) if e.kind() == ErrorKind::NotFound => (),
-            Err(e) => return Err(e),
-            Ok(_) => return Err(io::Error::other(format!("Pack already installed: {name}"))),
-        }
+    Ok((name, open_file(source, false)?))
+}
+
+fn vacant(path: &Path) -> io::Result<()> {
+    match path.symlink_metadata() {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+        Ok(_) => Err(io::Error::other(format!(
+            "Pack already installed: {}",
+            path.display()
+        ))),
     }
-    let mut staged = NamedTempFile::new_in(dir)?;
-    if io::copy(
-        &mut File::open(source)?.take(meta.len() + 1),
-        staged.as_file_mut(),
-    )? != meta.len()
-    {
+}
+
+pub(super) fn install_target(dir: &Path, name: &str) -> io::Result<PathBuf> {
+    let target = dir.join(name);
+    vacant(&target)?;
+    vacant(&dir.join(format!("{name}{DISABLED}")))?;
+    Ok(target)
+}
+
+pub(super) fn copy_zip(source: &File, mut output: &File, kind: Kind) -> io::Result<()> {
+    let size = zip_size(source)?;
+    if io::copy(&mut source.take(size + 1), &mut output)? != size {
         return Err(io::Error::other("Pack changed while importing"));
     }
-    inspect(staged.as_file(), shaders)?;
-    staged.as_file().sync_all()?;
+    inspect(output, kind)?;
+    output.sync_all()
+}
+
+fn install(game: &Path, shaders: bool, source: &Path) -> io::Result<()> {
+    let (name, source) = open_zip(source)?;
+    let dir = directory(game, shaders, true)?;
+    let target = install_target(&dir, name)?;
+    let staged = NamedTempFile::new_in(dir)?;
+    copy_zip(&source, staged.as_file(), Kind::global(shaders))?;
     staged.persist_noclobber(target)?;
     Ok(())
 }
@@ -280,19 +397,30 @@ pub fn toggle(game: &Path, shaders: bool, name: &str) -> Result<(), String> {
     switch(game, shaders, name).map_err(|e| e.to_string())
 }
 
-fn switch(game: &Path, shaders: bool, name: &str) -> io::Result<()> {
+pub(super) fn toggle_paths(
+    dir: &Path,
+    name: &str,
+    kind: Kind,
+) -> io::Result<(PathBuf, PathBuf, Metadata)> {
     let zip = zip_name(name).ok_or_else(|| io::Error::other("Invalid pack filename"))?;
-    let dir = directory(game, shaders, false)?;
     let source = dir.join(name);
-    if !metadata(&source)?.is_file() {
+    let meta = metadata(&source)?;
+    if !meta.is_file() {
         return Err(io::Error::other("Folder packs are read-only"));
     }
     let target = if name == zip {
         dir.join(format!("{zip}{DISABLED}"))
     } else {
-        inspect(&File::open(&source)?, shaders)?;
+        inspect(&open_file(&source, false)?, kind)?;
         dir.join(zip)
     };
+    vacant(&target)?;
+    Ok((source, target, meta))
+}
+
+fn switch(game: &Path, shaders: bool, name: &str) -> io::Result<()> {
+    let dir = directory(game, shaders, false)?;
+    let (source, target, _) = toggle_paths(&dir, name, Kind::global(shaders))?;
     // Unlike rename, this cannot replace an intervening file or dangling link.
     fs::hard_link(&source, &target)?;
     if let Err(e) = fs::remove_file(source) {
@@ -303,20 +431,78 @@ fn switch(game: &Path, shaders: bool, name: &str) -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::io::Write;
     use zip::{ZipWriter, write::SimpleFileOptions};
 
-    fn archive(path: &Path, entries: &[&str]) {
+    pub(crate) fn archive(path: &Path, entries: &[&str]) {
         let mut writer = ZipWriter::new(File::create(path).unwrap());
         for &name in entries {
             writer
                 .start_file(name, SimpleFileOptions::default())
                 .unwrap();
-            writer.write_all(b"{}").unwrap();
+            if name == "pack.mcmeta" {
+                writer
+                    .write_all(br#"{"pack":{"pack_format":15,"description":"Sample"}}"#)
+                    .unwrap();
+            } else {
+                writer.write_all(b"{}").unwrap();
+            }
         }
         writer.finish().unwrap();
+    }
+
+    #[test]
+    fn datapacks_need_a_manifest_and_a_namespaced_file_not_a_directory_or_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("data.zip");
+        for link in [false, true] {
+            let mut writer = ZipWriter::new(File::create(&path).unwrap());
+            let options = SimpleFileOptions::default();
+            writer.start_file("pack.mcmeta", options).unwrap();
+            writer
+                .write_all(br#"{"pack":{"pack_format":15,"description":"Sample"}}"#)
+                .unwrap();
+            writer
+                .add_directory("data/example/function/", options)
+                .unwrap();
+            if link {
+                writer
+                    .add_symlink(
+                        "data/example/function/load.mcfunction",
+                        "../../escape",
+                        options,
+                    )
+                    .unwrap();
+            }
+            writer.finish().unwrap();
+            assert!(inspect(&File::open(&path).unwrap(), Kind::Data).is_err());
+        }
+    }
+
+    #[test]
+    fn corrupt_datapack_metadata_rejects_otherwise_valid_zip() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pack.zip");
+        for bytes in [
+            b"".as_slice(),
+            b"{",
+            b"{}",
+            br#"{"pack":{"description":"missing format"}}"#,
+        ] {
+            let mut zip = ZipWriter::new(File::create(&path).unwrap());
+            zip.start_file("pack.mcmeta", SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(bytes).unwrap();
+            zip.start_file(
+                "data/demo/function/start.mcfunction",
+                SimpleFileOptions::default(),
+            )
+            .unwrap();
+            zip.finish().unwrap();
+            assert!(inspect(&File::open(&path).unwrap(), Kind::Data).is_err());
+        }
     }
 
     #[test]

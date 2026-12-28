@@ -78,10 +78,21 @@ pub fn copy_to(root: &Path, id: &str, instance: &str) -> Result<WorldTarget, Str
 }
 
 pub(crate) fn for_launch(root: &Path, row: &Instance, id: &str) -> Result<String, String> {
-    list(root, std::slice::from_ref(row))?
-        .into_iter()
-        .find(|w| w.id == id)
-        .map(|w| w.folder)
+    let games = scan::games(root)?;
+    let saves = games.join(&row.id).join("saves");
+    crate::preferences::checked_metadata(&saves).map_err(|e| e.to_string())?;
+    // A launch needs the physical identity only, not a sorted metadata index.
+    std::fs::read_dir(&saves)
+        .map_err(|e| e.to_string())?
+        .filter_map(Result::ok)
+        .find_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let path = entry.path();
+            (worlds::valid_folder(&name)
+                && scan::world_id(&path).ok().as_deref() == Some(id)
+                && worlds::metadata(&path.join("level.dat")).is_ok_and(|m| m.is_file()))
+            .then_some(name)
+        })
         .ok_or_else(|| {
             "This world is not in the selected instance. Refresh or make a separate copy.".into()
         })

@@ -192,6 +192,45 @@ fn skips_archived_development_quarantined_and_broken_sources() {
 }
 
 #[test]
+fn cleared_defaults_stay_empty_and_removed_bookmarks_do_not_hide_future_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let rows = [instance(root, "A")];
+    let ids = profiles(root, &["Tester"]);
+    let entry = save(
+        root,
+        None,
+        "A".into(),
+        "one.example".into(),
+        Some(rows[0].id.clone()),
+        Some(ids[0].clone()),
+    )
+    .unwrap();
+    save(
+        root,
+        Some(&entry.id),
+        "B".into(),
+        "two.example".into(),
+        None,
+        None,
+    )
+    .unwrap();
+    let cleared = list(root, &rows).unwrap().pop().unwrap();
+    assert!(cleared.instance_id.is_none() && cleared.account_id.is_none());
+    assert!(resolve(root, &entry.id, None, None).is_err());
+    remove(root, &entry.id).unwrap();
+    install(
+        &root.join("games"),
+        &rows[0],
+        &nbt(&[
+            (b"One", "one.example", false),
+            (b"Two", "two.example", false),
+        ]),
+    );
+    assert_eq!(list(root, &rows).unwrap().len(), 2);
+}
+
+#[test]
 fn native_edits_removals_and_readds_are_app_only() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

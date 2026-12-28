@@ -87,8 +87,10 @@ class _PackDialogState extends State<_PackDialog> {
       if (!mounted) return;
       name.text = pack.name;
       setState(() => review = pack);
-    } on AnyhowException catch (e) {
-      if (mounted) setState(() => error = e.message);
+    } on Object catch (e) {
+      if (e is! String && e is! AnyhowException) rethrow;
+      if (!mounted) return;
+      setState(() => error = e is AnyhowException ? e.message : e.toString());
     }
   }
 
@@ -118,11 +120,12 @@ class _PackDialogState extends State<_PackDialog> {
       }
       // A cancelled install closes the stream without a final instance.
       if (mounted) Navigator.pop(context);
-    } on AnyhowException catch (e) {
+    } on Object catch (e) {
+      if (e is! String && e is! AnyhowException) rethrow;
       if (!mounted) return;
       setState(() {
         installing = cancelling = false;
-        error = e.message;
+        error = e is AnyhowException ? e.message : e.toString();
       });
     }
   }
@@ -135,11 +138,12 @@ class _PackDialogState extends State<_PackDialog> {
     });
     try {
       await cancelPack();
-    } on AnyhowException catch (e) {
+    } on Object catch (e) {
+      if (e is! String && e is! AnyhowException) rethrow;
       if (!mounted || !cancelling) return;
       setState(() {
         cancelling = false;
-        error = e.message;
+        error = e is AnyhowException ? e.message : e.toString();
       });
     }
   }

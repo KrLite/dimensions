@@ -115,8 +115,10 @@ fn inspect(root: &Path, game: &Path, id: &str, path: &Path) -> Option<LiveGame> 
     if ended {
         if let Ok(text) = super::read_tail(game)
             && text.contains("[Render thread/INFO]: Stopping!")
+            && let Ok(row) = super::instance(root, id)
+            && let Ok(None) = migration::development(root, &row)
         {
-            let _ = super::record_played(root, id, migration::development(root, id).is_some());
+            let _ = super::record_played(root, id, false);
         }
         return None;
     }

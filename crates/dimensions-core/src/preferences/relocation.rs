@@ -146,14 +146,14 @@ pub(super) fn relocate(
         directory,
     };
     let _guard = intent.record(&path)?;
-    if let Some(source) = source {
-        if let Err(e) = move_new(source, &destination) {
-            fs::remove_file(path)?;
-            if e.kind() == io::ErrorKind::CrossesDevices {
-                return Err(io::Error::other("Choose a games folder on the same volume"));
-            }
-            return Err(e);
+    if let Some(source) = source
+        && let Err(e) = move_new(source, &destination)
+    {
+        fs::remove_file(path)?;
+        if e.kind() == io::ErrorKind::CrossesDevices {
+            return Err(io::Error::other("Choose a games folder on the same volume"));
         }
+        return Err(e);
     }
     let verify_move = || {
         if identity(&destination)? != Some(directory)

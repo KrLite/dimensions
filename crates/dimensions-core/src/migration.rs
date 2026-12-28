@@ -620,8 +620,31 @@ fn locked_game(root: &Path, id: &str) -> Result<(PathBuf, File), String> {
 }
 
 pub fn duplicate(root: &Path, id: &str, name: String) -> Result<Instance, String> {
+    duplicate_as(root, id, name, None)
+}
+
+pub fn duplicate_as(
+    root: &Path,
+    id: &str,
+    name: String,
+    target: Option<(String, Loader)>,
+) -> Result<Instance, String> {
     let (game, _lock) = locked_game(root, id)?;
     let original = runtime::instance(root, id)?;
+    let (version, loader) = if let Some((version, loader)) = target {
+        if development(root, &original)?.is_some() {
+            return Err("Choose a non-development instance".into());
+        }
+        crate::prepare_instance(&root.join("runtime"), &version, &loader)?;
+        (version, loader)
+    } else {
+        (original.version.clone(), original.loader.clone())
+    };
+    let java = if manifest::java_major(&version) == manifest::java_major(&original.version) {
+        original.java.clone()
+    } else {
+        library::JavaSettings::default()
+    };
     let tree = Tree::scan(&game, Contents::Instance).map_err(message)?;
     let image = cover(root, id).map_err(message)?;
     publish(
@@ -631,12 +654,14 @@ pub fn duplicate(root: &Path, id: &str, name: String) -> Result<Instance, String
         &tree,
         image.as_ref(),
         |stage| {
-            library::create_with_memory(
+            library::create_configured(
                 stage,
                 name,
-                original.version.clone(),
-                original.loader.clone(),
+                version,
+                loader,
                 original.memory_mb,
+                java,
+                false,
             )
         },
         || {
@@ -669,15 +694,25 @@ fn local_server(server: &str) -> bool {
         && port.parse::<u16>().is_ok_and(|n| n != 0)
 }
 
-pub fn development(root: &Path, id: &str) -> Option<(String, Option<String>)> {
+pub fn development(
+    root: &Path,
+    row: &Instance,
+) -> Result<Option<(String, Option<String>)>, String> {
+    let id = &row.id;
+    let invalid = || format!("Missing or invalid development marker for {id}");
     if id.len() != 36 || uuid::Uuid::try_parse(id).is_err() {
-        return None;
+        return Err(invalid());
     }
-    let dir = root.join("development");
-    Stamp::directory(&dir).ok()?;
-    let (json, _) = descriptor(&dir.join(format!("{id}.json"))).ok()?;
-    let marker: Development = serde_json::from_str(&json).ok()?;
+    let path = root.join("development").join(format!("{id}.json"));
+    match crate::preferences::checked_metadata(&path) {
+        Err(e) if e.kind() == ErrorKind::NotFound && !row.development => return Ok(None),
+        Ok(meta) if meta.is_file() => (),
+        _ => return Err(invalid()),
+    }
+    let (json, _) = descriptor(&path).map_err(message)?;
+    let marker: Development = serde_json::from_str(&json).map_err(|_| invalid())?;
     if marker.id != id
+        || marker.player != row.name
         || marker.server.is_some_and(|server| !local_server(server))
         || !(3..=16).contains(&marker.player.len())
         || !marker
@@ -685,9 +720,12 @@ pub fn development(root: &Path, id: &str) -> Option<(String, Option<String>)> {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_')
     {
-        return None;
+        return Err(invalid());
     }
-    Some((marker.player.to_owned(), marker.server.map(str::to_owned)))
+    Ok(Some((
+        marker.player.to_owned(),
+        marker.server.map(str::to_owned),
+    )))
 }
 
 pub fn develop(
@@ -716,12 +754,14 @@ pub fn develop(
     let mut guards = Vec::with_capacity(count as usize);
     for slot in 1..=count {
         let player = format!("Dev{slot}{:012x}", rand::random::<u64>() >> 16);
-        let row = library::create_with_memory(
+        let row = library::create_configured(
             stage.path(),
             player,
             original.version.clone(),
             original.loader.clone(),
             memory,
+            original.java.clone(),
+            true,
         )?;
         let game = stage_game(games, &row.id, &source, &tree).map_err(message)?;
         let lock = runtime::lock(game.path())?;
@@ -758,9 +798,9 @@ pub fn develop(
 }
 
 pub fn discard(root: &Path, id: &str) -> Result<(), String> {
-    let identity = development(root, id).ok_or("Not a development instance")?;
     let (game, _lock) = locked_game(root, id)?;
     let row = runtime::instance(root, id)?;
+    let identity = development(root, &row)?.ok_or("Not a development instance")?;
     // A marker matching an ordinary offline name must not authorize deletion.
     if row.name != identity.0
         || !matches!(
@@ -780,7 +820,7 @@ pub fn discard(root: &Path, id: &str) -> Result<(), String> {
         None
     };
     data.verify().map_err(message)?;
-    if development(root, id) != Some(identity)
+    if development(root, &row)? != Some(identity)
         || runtime::games_root(root)?.join(id) != game
         || runtime::instance(root, id)? != row
     {
@@ -942,6 +982,37 @@ mod tests {
     }
 
     #[test]
+    fn version_trial_publishes_a_separate_world_only_after_validation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut original = source(root);
+        original.java.args.push("-XX:+UseG1GC".into());
+        library::save_java(root, &original.id, original.java.clone()).unwrap();
+        let game = runtime::game_dir(root, &original.id).unwrap();
+        let level = "saves/Valley/level.dat";
+        write_files(&game, &[level]);
+        let trial = |version: &str| {
+            duplicate_as(
+                root,
+                &original.id,
+                "Trial".into(),
+                Some((version.into(), Loader::Vanilla)),
+            )
+        };
+        assert!(trial("../26.3").is_err());
+        assert_eq!(library::list(&root.join("instances")).unwrap().len(), 1);
+        let copy = trial("1.21.11").unwrap();
+        assert_eq!(copy.version, "1.21.11");
+        assert_eq!(copy.java, library::JavaSettings::default());
+        assert_eq!(copy.loader, Loader::Vanilla);
+        let copied = runtime::game_dir(root, &copy.id).unwrap().join(level);
+        assert_eq!(fs::read_to_string(&copied).unwrap(), level);
+        fs::write(copied, "migrated").unwrap();
+        assert_eq!(fs::read_to_string(game.join(level)).unwrap(), level);
+        assert_eq!(runtime::instance(root, &original.id).unwrap(), original);
+    }
+
+    #[test]
     fn development_players_have_private_game_files_and_persistent_identities() {
         let tmp = tempfile::tempdir().unwrap();
         let base = tmp.path().canonicalize().unwrap();
@@ -1005,7 +1076,7 @@ mod tests {
             assert_eq!(row.version, original.version);
             assert!(row.loader.supported_fabric().unwrap());
             assert_eq!(row.memory_mb, 3072);
-            let (player, server) = development(root, &row.id).unwrap();
+            let (player, server) = development(root, row).unwrap().unwrap();
             assert_eq!(server.as_deref(), Some("localhost:25565"));
             assert!(player.len() <= 16 && players.insert(player));
             let copy = games.join(&row.id);
@@ -1035,11 +1106,20 @@ mod tests {
             let world = "saves/New World/level.dat";
             fs::create_dir_all(game.join("saves/New World")).unwrap();
             fs::write(game.join(world), "new world").unwrap();
-            assert_eq!(development(root, id), Some((row.name.clone(), None)));
+            assert_eq!(
+                development(root, &row).unwrap(),
+                Some((row.name.clone(), None))
+            );
             let valid = fs::read(&marker).unwrap();
             let mut malformed: serde_json::Value = serde_json::from_slice(&valid).unwrap();
             malformed.as_object_mut().unwrap().remove("server");
             fs::write(&marker, malformed.to_string()).unwrap();
+            assert!(discard(root, id).is_err());
+            assert!(development(root, &row).is_err());
+            fs::remove_file(&marker).unwrap();
+            assert!(development(root, &row).is_err());
+            assert!(library::save_java(root, id, library::JavaSettings::default()).is_err());
+            assert!(library::change_version(root, id, "26.4.1".into(), Loader::Vanilla).is_err());
             assert!(discard(root, id).is_err());
             fs::write(&marker, valid).unwrap();
             discard(root, id).unwrap();
@@ -1172,7 +1252,7 @@ mod tests {
         .unwrap();
         assert!(discard(root, &original.id).is_err());
         fs::write(&marker, json.replace("127.0.0.1", "remote.example")).unwrap();
-        assert_eq!(development(root, id), None);
+        assert!(development(root, &rows[0]).is_err());
         assert!(discard(root, id).is_err());
         fs::write(&marker, json).unwrap();
         let lock = runtime::instance_lock(root, id).unwrap();
@@ -1217,7 +1297,7 @@ mod tests {
         fs::hard_link(&world, client.join("backups/linked.dat")).unwrap();
         assert!(discard(root, id).is_err());
         assert_eq!(runtime::instance(root, id).unwrap(), rows[0]);
-        assert!(development(root, id).is_some());
+        assert!(development(root, &rows[0]).unwrap().is_some());
         assert!(!root.join("development").join(id).exists());
         assert_eq!(
             fs::read(client.join("screenshots/New.png")).unwrap(),
@@ -1246,7 +1326,7 @@ mod tests {
         let copy = runtime::game_dir(root, id).unwrap();
         symlink(&private, copy.join("launcher.log")).unwrap();
         assert!(discard(root, id).is_err());
-        assert!(development(root, id).is_some());
+        assert!(development(root, &rows[0]).unwrap().is_some());
         assert_eq!(fs::read_to_string(private).unwrap(), "private");
         assert!(!root.join("development").join(id).exists());
     }

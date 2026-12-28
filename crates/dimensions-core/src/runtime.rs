@@ -552,7 +552,7 @@ pub fn run(
     let _instance = instance_lock(root, id)?;
     let preparation = lock(root)?;
     let row = instance(root, id)?;
-    let development = migration::development(root, id);
+    let development = migration::development(root, &row)?;
     validate_launch(&mode, development.is_some(), server)?;
     let cache = directory(root, "runtime")?;
     let installed = download::cache_only(matches!(mode, Launch::Offline(_)), || {

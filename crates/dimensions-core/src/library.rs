@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 use uuid::Uuid;
 
+mod launch;
+pub use launch::{JavaSettings, save_java};
+
 pub(crate) const FABRIC_VERSION: &str = "0.20.1";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,6 +142,10 @@ pub struct Instance {
     pub archived: bool,
     #[serde(default = "default_memory_mb")]
     pub memory_mb: u32,
+    #[serde(default, skip_serializing_if = "JavaSettings::inherited")]
+    pub java: JavaSettings,
+    #[serde(default)]
+    pub(crate) development: bool,
     #[serde(default)]
     pub last_played: u64,
     #[serde(default)]
@@ -149,6 +156,9 @@ fn default_memory_mb() -> u32 {
     2048
 }
 
+mod version;
+pub use version::{can_undo_version, change_version, undo_version};
+
 #[derive(Serialize, Deserialize)]
 struct Record {
     #[serde(flatten)]
@@ -157,6 +167,8 @@ struct Record {
     // pin cannot reappear, and switching pins needs just one atomic replacement.
     #[serde(default)]
     pin_order: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    previous_profile: Option<version::Profile>,
 }
 
 fn metadata(path: &Path) -> io::Result<fs::Metadata> {
@@ -265,7 +277,15 @@ pub fn create(
 
 pub fn duplicate(root: &Path, id: &str, name: String) -> Result<Instance, String> {
     let source = load(root, id)?.instance;
-    create_with_memory(root, name, source.version, source.loader, source.memory_mb)
+    create_configured(
+        root,
+        name,
+        source.version,
+        source.loader,
+        source.memory_mb,
+        source.java,
+        false,
+    )
 }
 
 pub fn create_with_memory(
@@ -274,6 +294,26 @@ pub fn create_with_memory(
     version: String,
     loader: Loader,
     memory_mb: u32,
+) -> Result<Instance, String> {
+    create_configured(
+        root,
+        name,
+        version,
+        loader,
+        memory_mb,
+        JavaSettings::default(),
+        false,
+    )
+}
+
+pub(crate) fn create_configured(
+    root: &Path,
+    name: String,
+    version: String,
+    loader: Loader,
+    memory_mb: u32,
+    java: JavaSettings,
+    development: bool,
 ) -> Result<Instance, String> {
     let name = settings(name, memory_mb)?;
     loader.validate()?;
@@ -287,6 +327,8 @@ pub fn create_with_memory(
         loader,
         archived: false,
         memory_mb,
+        java,
+        development,
         last_played: 0,
         pinned: false,
     };
@@ -556,7 +598,7 @@ mod tests {
         for name in [String::new(), " \t\n".into(), "界".repeat(81)] {
             assert!(create(&root, name, "26.3".into(), Loader::Vanilla).is_err());
         }
-        for version in ["1.20.4", "26.1-snapshot-0", "../26.3"] {
+        for version in ["1.20.4-invalid", "26.1-snapshot-0", "../26.3"] {
             assert!(create(&root, "Valley".into(), version.into(), Loader::Vanilla).is_err());
         }
         let invalid = Loader::Fabric(String::new());
@@ -585,6 +627,7 @@ mod tests {
             name: "Other".into(),
             version: "26.4.1".into(),
             loader: Loader::Fabric("0.20.1".into()),
+            java: JavaSettings::default(),
             ..original
         };
         assert_eq!(

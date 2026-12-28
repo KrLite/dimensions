@@ -342,16 +342,17 @@ pub fn physical_memory_mb() -> u32 {
 }
 fn instances_by_kind(preview: bool, development: bool) -> Result<Vec<Instance>, String> {
     let root = data(preview)?;
-    Ok(library::list(&root.join("instances"))?
-        .into_iter()
-        .filter_map(|row| {
-            let marker = migration::development(&root, &row.id);
-            (marker.is_some() == development).then(|| Instance {
+    let mut rows = Vec::new();
+    for row in library::list(&root.join("instances"))? {
+        let marker = migration::development(&root, &row)?;
+        if marker.is_some() == development {
+            rows.push(Instance {
                 server: marker.and_then(|(_, server)| server),
                 ..instance(&root, row)
-            })
-        })
-        .collect())
+            });
+        }
+    }
+    Ok(rows)
 }
 pub struct GameVersion {
     pub id: String,
@@ -713,8 +714,8 @@ pub struct World {
 }
 
 fn world_game(root: &Path, id: &str) -> Result<PathBuf, String> {
-    runtime::instance(root, id)?;
-    if migration::development(root, id).is_some() {
+    let row = runtime::instance(root, id)?;
+    if migration::development(root, &row)?.is_some() {
         return Err("Select an active library instance".into());
     }
     runtime::game_dir(root, id)
@@ -849,6 +850,7 @@ pub fn list_screenshots(preview: bool, id: String) -> Result<Vec<String>, String
     Ok(images.into_iter().map(|(_, path)| path).collect())
 }
 pub fn open_folder(preview: bool, id: String, screenshots: bool) -> Result<(), String> {
+    let _stable = storage(&data(preview)?, false)?;
     let mut folder = game(preview, &id)?;
     if screenshots {
         folder.push("screenshots");
@@ -902,6 +904,7 @@ fn mod_game(
     ))
 }
 pub fn list_mods(id: String, preview: bool) -> Result<Vec<GameMod>, String> {
+    let _stable = storage(&data(preview)?, false)?;
     let (folder, version, target, loader) = mod_game(preview, &id)?;
     Ok(mods::list(
         &folder,
@@ -1000,15 +1003,17 @@ pub struct ModPlan {
     pub digest: String,
 }
 pub fn search_mods(id: String, preview: bool, query: String) -> Result<Vec<Project>, String> {
-    let (_, mc, target, _) = mod_game(preview, &id)?;
-    Ok(modrinth::search(&query, &mc, target)?
-        .into_iter()
-        .map(|p| Project {
-            id: p.id,
-            title: p.title,
-            description: p.description,
-        })
-        .collect())
+    let row = runtime::instance(&data(preview)?, &id)?;
+    Ok(
+        modrinth::search(&query, &row.version, mods::Target::for_instance(&row)?)?
+            .into_iter()
+            .map(|p| Project {
+                id: p.id,
+                title: p.title,
+                description: p.description,
+            })
+            .collect(),
+    )
 }
 pub fn plan_mod(
     id: String,

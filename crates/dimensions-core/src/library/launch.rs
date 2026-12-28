@@ -1,0 +1,236 @@
+use super::change;
+use crate::{java, manifest, migration, preferences};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JavaSettings {
+    pub path: String,
+    pub args: Vec<String>,
+}
+
+impl JavaSettings {
+    pub(super) fn inherited(&self) -> bool {
+        self.path.is_empty() && self.args.is_empty()
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        if self.args.len() > 128 || self.args.iter().map(|s| s.len() + 1).sum::<usize>() > 8192 {
+            return Err("Too many JVM arguments (128 arguments or 8 KiB maximum)".into());
+        }
+        for (i, arg) in self.args.iter().enumerate() {
+            if arg.chars().any(char::is_control) || !allowed(arg) {
+                return Err(format!(
+                    "Unsupported or launcher-managed JVM argument #{}",
+                    i + 1
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn configured(
+        &self,
+        major: u32,
+        global: &preferences::Preferences,
+    ) -> Result<Option<PathBuf>, String> {
+        self.validate()?;
+        let path = if !self.path.is_empty() {
+            &self.path
+        } else {
+            match major {
+                21 => &global.java21,
+                25 => &global.java25,
+                _ => return Ok(None),
+            }
+        };
+        if path.is_empty() {
+            return Ok(None);
+        }
+        java::configured(Path::new(path), major).map(Some)
+    }
+}
+
+// Arguments are individual argv entries, never a shell command. Permit tuning,
+// not another entry point, launcher paths, agents, or VM command/file hooks.
+fn allowed(arg: &str) -> bool {
+    if let Some(property) = arg.strip_prefix("-D") {
+        let key = property.split_once('=').map_or(property, |(key, _)| key);
+        return !key.is_empty()
+            && key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            && ![
+                "java.",
+                "jdk.",
+                "sun.",
+                "user.",
+                "os.",
+                "org.lwjgl.",
+                "fabric.",
+                "quilt.",
+                "fml.",
+                "log4j",
+                "libraryDirectory",
+                "FabricMcEmu",
+            ]
+            .iter()
+            .any(|prefix| key.starts_with(prefix));
+    }
+    if let Some(size) = arg.strip_prefix("-Xss") {
+        return quantity(size);
+    }
+    if let Some(flag) = arg.strip_prefix("-XX:") {
+        if let Some(toggle) = flag.strip_prefix(['+', '-']) {
+            return matches!(
+                toggle,
+                "UseG1GC"
+                    | "UseZGC"
+                    | "UseParallelGC"
+                    | "UseSerialGC"
+                    | "UseShenandoahGC"
+                    | "UseStringDeduplication"
+                    | "AlwaysPreTouch"
+                    | "ParallelRefProcEnabled"
+                    | "DisableExplicitGC"
+                    | "UseNUMA"
+                    | "UseLargePages"
+                    | "UnlockExperimentalVMOptions"
+                    | "PerfDisableSharedMem"
+                    | "UseCompressedOops"
+                    | "ZGenerational"
+            );
+        }
+        return flag.split_once('=').is_some_and(|(key, value)| {
+            matches!(
+                key,
+                "MaxGCPauseMillis"
+                    | "G1HeapRegionSize"
+                    | "G1ReservePercent"
+                    | "G1NewSizePercent"
+                    | "G1MaxNewSizePercent"
+                    | "G1MixedGCCountTarget"
+                    | "G1MixedGCLiveThresholdPercent"
+                    | "G1HeapWastePercent"
+                    | "G1RSetUpdatingPauseTimePercent"
+                    | "InitiatingHeapOccupancyPercent"
+                    | "SurvivorRatio"
+                    | "MaxTenuringThreshold"
+                    | "ParallelGCThreads"
+                    | "ConcGCThreads"
+                    | "ActiveProcessorCount"
+                    | "ReservedCodeCacheSize"
+                    | "MaxDirectMemorySize"
+                    | "MaxMetaspaceSize"
+            ) && quantity(value)
+        });
+    }
+    matches!(
+        arg,
+        "-ea" | "-esa" | "-da" | "-dsa" | "-server" | "-Xint" | "-Xmixed" | "-Xbatch"
+    )
+}
+
+fn quantity(value: &str) -> bool {
+    let n = value
+        .strip_suffix(['k', 'K', 'm', 'M', 'g', 'G'])
+        .unwrap_or(value);
+    !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+}
+
+pub fn save_java(root: &Path, id: &str, settings: JavaSettings) -> Result<(), String> {
+    settings.validate()?;
+    change(&root.join("instances"), id, |record| {
+        let row = &mut record.instance;
+        if row.archived || migration::development(root, row)?.is_some() {
+            return Err("Select an active, non-development instance".into());
+        }
+        if !settings.path.is_empty() {
+            let major =
+                manifest::java_major(&row.version).ok_or("Unsupported Minecraft version")?;
+            java::configured(Path::new(&settings.path), major)?;
+        }
+        row.java = settings;
+        Ok(())
+    })?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{library, runtime};
+
+    #[test]
+    fn override_is_atomic_and_snapshotted_by_copies_and_development_players() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let dir = root.join("instances");
+        let row =
+            library::create(&dir, "Game".into(), "26.3".into(), library::Loader::Vanilla).unwrap();
+        let settings = JavaSettings {
+            path: String::new(),
+            args: vec!["-XX:+UseG1GC".into(), "-Dmod.name=a b".into()],
+        };
+        save_java(root, &row.id, settings.clone()).unwrap();
+        let copy = library::duplicate(&dir, &row.id, "Copy".into()).unwrap();
+        let full = migration::duplicate(root, &row.id, "Full".into()).unwrap();
+        let players = migration::develop(root, &row.id, 2, 2048, None).unwrap();
+        assert!(save_java(root, &players[0].id, JavaSettings::default()).is_err());
+        for arg in [
+            "-cp",
+            "-jar",
+            "Main",
+            "@args",
+            "-Xmx4g",
+            "-Duser.home=elsewhere",
+            "-Djava.system.class.loader=Other",
+            "-javaagent:a.jar",
+            "-XX:OnError=cmd",
+            "-XX:MaxHeapSize=1",
+            "-Dfoo=\n",
+            "-XX:Flags=file",
+        ] {
+            let bad = JavaSettings {
+                args: vec![arg.into()],
+                ..Default::default()
+            };
+            assert!(save_java(root, &row.id, bad).is_err(), "{arg}");
+        }
+        assert!(
+            save_java(
+                root,
+                &row.id,
+                JavaSettings {
+                    path: "not-a-java-home".into(),
+                    args: vec![]
+                }
+            )
+            .is_err()
+        );
+        assert_eq!(runtime::instance(root, &row.id).unwrap().java, settings);
+        save_java(root, &row.id, JavaSettings::default()).unwrap();
+        assert_eq!(
+            runtime::instance(root, &row.id).unwrap().java,
+            JavaSettings::default()
+        );
+        for item in players.iter().chain([&copy, &full]) {
+            assert_eq!(runtime::instance(root, &item.id).unwrap().java, settings);
+        }
+    }
+
+    #[test]
+    fn explicit_paths_never_silently_fall_back_or_apply_to_unrelated_majors() {
+        let global = preferences::Preferences {
+            java25: "missing".into(),
+            ..Default::default()
+        };
+        let mut settings = JavaSettings::default();
+        assert!(settings.configured(25, &global).is_err());
+        for major in [8, 17, 21] {
+            assert_eq!(settings.configured(major, &global).unwrap(), None);
+        }
+        settings.path = "missing".into();
+        assert!(settings.configured(21, &global).is_err());
+    }
+}

@@ -90,7 +90,7 @@ class _PackFilterMenuState extends State<PackFilterMenu> {
                   height: 64,
                   child: Center(
                     child: ActivityIndicator(
-                      semanticLabel: tr('Loading filters', '正在加载筛选项'),
+                      semanticLabel: t.modpacks.loadingFilters,
                     ),
                   ),
                 );
@@ -161,7 +161,7 @@ class _PackFilterMenuState extends State<PackFilterMenu> {
   }
 
   Widget _retry() => _row(
-    tr('Retry loading filters', '重新加载筛选项'),
+    t.modpacks.retryLoadingFilters,
     () => setState(() {
       _options = Future.sync(widget.load);
     }),
@@ -189,26 +189,22 @@ class _PackFilterMenuState extends State<PackFilterMenu> {
       );
     }
 
-    group(tr('Categories', '分类'), options.categories, draft.categories);
+    group(t.modpacks.categories, options.categories, draft.categories);
     if (rows.isNotEmpty &&
         (options.loaders.isNotEmpty || options.versions.isNotEmpty)) {
       rows.add(_divider);
     }
-    group(tr('Mod loaders', '模组加载器'), options.loaders, draft.loaders);
-    group(tr('Game versions', '游戏版本'), options.versions, draft.versions);
+    group(t.modpacks.modLoaders, options.loaders, draft.loaders);
+    group(t.modpacks.gameVersions, options.versions, draft.versions);
     if (rows.isNotEmpty &&
         (options.releaseTypes.isNotEmpty || options.openSource)) {
       rows.add(_divider);
     }
-    group(
-      tr('Release types', '发布类型'),
-      options.releaseTypes,
-      draft.releaseTypes,
-    );
+    group(t.modpacks.releaseTypes, options.releaseTypes, draft.releaseTypes);
     if (options.openSource) {
       rows.add(
         _toggle(
-          tr('Open source only', '仅开源'),
+          t.modpacks.openSourceOnly,
           draft.openSource,
           (value) => draft.openSource = value,
         ),
@@ -246,7 +242,7 @@ class _PackFilterMenuState extends State<PackFilterMenu> {
       mainAxisSize: MainAxisSize.min,
       children: [
         Semantics(
-          hint: tr('Back to filters', '返回筛选菜单'),
+          hint: t.modpacks.backToFilters,
           child: _row(
             group.title,
             _back,
@@ -255,20 +251,17 @@ class _PackFilterMenuState extends State<PackFilterMenu> {
         ),
         if (versions)
           _toggle(
-            tr('Major versions only', '仅显示主要版本'),
+            t.modpacks.majorVersionsOnly,
             draft.majorOnly,
             (value) => draft.majorOnly = value,
           ),
         if (identical(group.selected, draft.releaseTypes))
-          Text(
-            tr('Applies to the version list', '用于筛选整合包版本'),
-            style: context.listSubtitleStyle,
-          ),
+          Text(t.modpacks.versionListHint, style: context.listSubtitleStyle),
         if (widget.curseforge &&
             identical(group.selected, draft.loaders) &&
             draft.versions.isEmpty)
           Text(
-            tr('Choose a game version first', '请先选择游戏版本'),
+            t.modpacks.chooseGameVersionFirst,
             style: context.listSubtitleStyle,
           ),
         _divider,

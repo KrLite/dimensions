@@ -1,0 +1,18 @@
+{
+  "assets": "资源",
+  "checkingAssets": "正在检查资源",
+  "checkingLibraries": "正在检查依赖库",
+  "demo": "试玩",
+  "failed": "失败",
+  "libraries": "依赖库",
+  "paused": "已暂停",
+  "pausing": "正在暂停…",
+  "preparing": "准备中",
+  "preparingJava": "正在准备 Java",
+  "queued": "排队中",
+  "running": "运行中",
+  "starting": "启动中",
+  "startingMinecraft": "正在启动 Minecraft",
+  "verifying": "验证中",
+  "verifyingAccount": "正在验证账户"
+}

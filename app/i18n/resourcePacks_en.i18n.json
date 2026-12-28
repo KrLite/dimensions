@@ -1,0 +1,13 @@
+{
+  "availableInGame": "Available in game",
+  "folder": "Folder",
+  "hiddenFromGame": "Hidden from game",
+  "importZip": "Import ZIP…",
+  "invalidPack": "Invalid pack",
+  "loadingPacks": "Loading packs",
+  "noResourcePacks": "No resource packs",
+  "noShaders": "No shaders",
+  "resourcePacks": "Resource Packs",
+  "shaders": "Shaders",
+  "showNameInGame": "Show ${name: String} in game"
+}

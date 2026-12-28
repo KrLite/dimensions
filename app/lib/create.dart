@@ -77,10 +77,7 @@ class _NewInstanceState extends State<_NewInstance> {
             .firstOrNull;
         gameVisible = game != null;
         if (game == null) {
-          loadError = tr(
-            'No supported Minecraft versions',
-            '没有支持的 Minecraft 版本',
-          );
+          loadError = t.creation.noSupportedVersions;
         }
       });
     } catch (e) {
@@ -118,7 +115,7 @@ class _NewInstanceState extends State<_NewInstance> {
         builds = versions;
         loaderVersion = versions.firstOrNull;
         if (versions.isEmpty) {
-          loadError = tr('No compatible $type versions', '没有兼容的 $type 版本');
+          loadError = t.creation.noCompatibleVersions(type: type);
         }
       });
     } catch (e) {
@@ -155,16 +152,13 @@ class _NewInstanceState extends State<_NewInstance> {
   }
 
   Widget status(VoidCallback retry) => loadError == null
-      ? ActivityIndicator(
-          size: 18,
-          semanticLabel: tr('Loading versions', '正在加载版本'),
-        )
+      ? ActivityIndicator(size: 18, semanticLabel: t.common.loadingVersions)
       : Row(
           children: [
             Expanded(
               child: Semantics(liveRegion: true, child: Text(loadError!)),
             ),
-            TextButton(onPressed: retry, child: Text(tr('Retry', '重试'))),
+            TextButton(onPressed: retry, child: Text(t.common.retry)),
           ],
         );
 
@@ -253,13 +247,13 @@ class _NewInstanceState extends State<_NewInstance> {
   }
 
   Widget sourceGrid() => choices([
-    ('grass', tr('Custom', '自定义'), () => go(_CreationStep.game)),
+    ('grass', t.common.custom, () => go(_CreationStep.game)),
     ('curseforge', 'CurseForge', () => packs(true)),
     ('modrinth', 'Modrinth', () => packs(false)),
   ]);
 
   Widget loaderGrid() => choices([
-    ('grass', tr('Vanilla', '原版'), () => select(game!, 'Vanilla')),
+    ('grass', t.common.vanilla, () => select(game!, 'Vanilla')),
     for (final type in ['NeoForge', 'Forge', 'Fabric', 'Quilt', 'LiteLoader'])
       (type.toLowerCase(), type, () => select(game!, type)),
   ]);
@@ -274,11 +268,11 @@ class _NewInstanceState extends State<_NewInstance> {
 
   CreationSheet page(BuildContext context) {
     final labels = [
-      tr('New Instance', '新建实例'),
-      tr('Minecraft version', 'Minecraft 版本'),
-      tr('Mod loader', '模组加载器'),
-      if (loader != 'Vanilla') tr('$loader version', '$loader 版本'),
-      tr('Instance details', '实例信息'),
+      t.common.newInstance,
+      t.creation.minecraftVersion,
+      t.creation.modLoader,
+      if (loader != 'Vanilla') t.creation.loaderVersion(loader: loader),
+      t.common.instanceDetails,
     ];
     final next = switch (step) {
       _CreationStep.game when game != null && gameVisible => () => go(
@@ -295,14 +289,14 @@ class _NewInstanceState extends State<_NewInstance> {
       _CreationStep.game || _CreationStep.build => FilledButton(
         key: ValueKey(next != null),
         onPressed: next,
-        child: Text(tr('Next', '下一步')),
+        child: Text(t.creation.next),
       ),
       _CreationStep.identity => ListenableBuilder(
         listenable: draft.name,
         builder: (context, _) => FilledButton(
           key: ValueKey(canCreate),
           onPressed: canCreate ? submit : null,
-          child: Text(busy ? tr('Creating…', '正在创建…') : tr('Create', '创建')),
+          child: Text(busy ? t.creation.creating : t.creation.create),
         ),
       ),
       _ => null,
@@ -334,7 +328,7 @@ class _NewInstanceState extends State<_NewInstance> {
                   },
                 ),
                 canSelect: (v) => v.supported,
-                hint: tr('Search Minecraft versions', '搜索 Minecraft 版本'),
+                hint: t.creation.searchMinecraftVersions,
                 onVisibility: (v) => setState(() => gameVisible = v),
                 onSelect: (v) => setState(() {
                   if (v != game) {
@@ -350,12 +344,7 @@ class _NewInstanceState extends State<_NewInstance> {
       _CreationStep.build =>
         loader == 'LiteLoader'
             ? Center(
-                child: Text(
-                  tr(
-                    'No supported LiteLoader builds for Minecraft ${game!.id}.',
-                    'Minecraft ${game!.id} 暂无可用的 LiteLoader 版本。',
-                  ),
-                ),
+                child: Text(t.creation.noLiteLoaderBuilds(version: game!.id)),
               )
             : builds.isEmpty
             ? Center(child: status(() => select(game!, loader)))
@@ -366,7 +355,7 @@ class _NewInstanceState extends State<_NewInstance> {
                 items: builds,
                 selected: loaderVersion,
                 label: (v) => v,
-                hint: tr('Search $loader versions', '搜索 $loader 版本'),
+                hint: t.creation.searchLoaderVersions(loader: loader),
                 onVisibility: (v) => setState(() => buildVisible = v),
                 onSelect: (v) => setState(() {
                   loaderVersion = v;
@@ -379,7 +368,7 @@ class _NewInstanceState extends State<_NewInstance> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              'Minecraft ${game!.id} (${loaderVersion == null ? tr('Vanilla', '原版') : '$loader $loaderVersion'})',
+              'Minecraft ${game!.id} (${loaderVersion == null ? t.common.vanilla : '$loader $loaderVersion'})',
               style: context.listSubtitleStyle,
             ),
             InstanceIdentity(draft: draft, preview: _preview, onSubmit: submit),
@@ -549,7 +538,7 @@ class _VersionListState<T extends Object> extends State<_VersionList<T>> {
             extent: rowHeight,
             animate: animateRows,
             row: (item) => _row(item, colors),
-            empty: Center(child: Text(tr('No matches', '没有匹配的版本'))),
+            empty: Center(child: Text(t.creation.noMatchingVersions)),
           ),
         ),
         if (widget.filters case final filters?)
@@ -562,9 +551,7 @@ class _VersionListState<T extends Object> extends State<_VersionList<T>> {
   Widget _row(T item, ColorScheme colors) {
     final enabled = widget.canSelect?.call(item) ?? true;
     final selected = item == widget.selected;
-    final detail = enabled
-        ? widget.detail?.call(item)
-        : tr('Unsupported', '不支持');
+    final detail = enabled ? widget.detail?.call(item) : t.creation.unsupported;
     final ink = selected ? colors.onPrimaryContainer : colors.onSurface;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),

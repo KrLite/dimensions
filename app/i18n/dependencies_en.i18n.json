@@ -1,0 +1,7 @@
+{
+  "fileVerified": "Verified",
+  "noFilesToInstall": "No files to install",
+  "pendingDownload": "Download",
+  "requiredByFile": "Required by ${file: String}",
+  "requiresFile": "Requires ${file: String}"
+}

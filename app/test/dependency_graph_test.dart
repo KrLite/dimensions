@@ -143,9 +143,9 @@ void main() {
   testWidgets(
     'narrow dark dialog scrolls to long releases with enlarged Chinese text and reduced motion',
     (tester) async {
-      final previous = languageOverride;
-      addTearDown(() => languageOverride = previous);
-      languageOverride = const Locale('zh');
+      final previous = LocaleSettings.currentLocale;
+      addTearDown(() => LocaleSettings.setLocaleSync(previous));
+      LocaleSettings.setLocaleSync(AppLocale.zh);
       const long =
           'very-long-file-name-without-spaces-1.20.4+fabric-universal.jar';
       const version = 'release-candidate.4+build.1032-fabric';

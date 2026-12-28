@@ -61,9 +61,7 @@ class PackBody extends StatelessWidget {
         return true;
       },
       onLoadingBuilder: (_, _, _) => Center(
-        child: ActivityIndicator(
-          semanticLabel: tr('Loading description', '正在加载介绍'),
-        ),
+        child: ActivityIndicator(semanticLabel: t.modpacks.loadingDescription),
       ),
     );
   }
@@ -177,7 +175,7 @@ class _BodyFactory extends WidgetFactory {
           when !element.children.any((e) => e.localName == 'summary'):
         element.nodes.insert(
           0,
-          dom.Element.tag('summary')..text = tr('Details', '详情'),
+          dom.Element.tag('summary')..text = t.common.details,
         );
     }
 

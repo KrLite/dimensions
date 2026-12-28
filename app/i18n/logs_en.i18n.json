@@ -1,0 +1,16 @@
+{
+  "advice": "Advice: ${advice: String}",
+  "enabledVersion": "Enabled: ${version: String}",
+  "errorOnLine": "Error on line ${line: int}",
+  "excerptError": "Error: line ${line: int} of this excerpt",
+  "excerptTitle": "Dimensions session log (excerpt)",
+  "exportLog": "Export…",
+  "findOnModrinth": "Find on Modrinth",
+  "findUpdate": "Find Update",
+  "loadingLog": "Loading log",
+  "logSaveFailed": "Could not save the log.",
+  "missing": "Missing",
+  "nextIssue": "Next ${index: int}/${count: int}",
+  "reportedVersion": "Reported: ${version: String}",
+  "text": "Text"
+}

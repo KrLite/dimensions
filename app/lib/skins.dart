@@ -150,10 +150,7 @@ class _SkinPickerState extends State<_SkinPicker> {
       ],
     );
     if (file == null || !mounted) return;
-    final invalid = tr(
-      'Choose a 64×64 or 64×32 PNG up to 1 MB.',
-      '请选择 1 MB 以内的 64×64 或 64×32 PNG。',
-    );
+    final invalid = t.skins.invalidSkin;
     try {
       // Check dimensions before handing a local file to the image decoder.
       // The core revalidates the full PNG on save, including its checksum.
@@ -204,13 +201,11 @@ class _SkinPickerState extends State<_SkinPicker> {
         await _skinProvider(next).evict();
       }
       if (mounted) Navigator.pop(context, next);
-    } on AnyhowException catch (e) {
-      if (mounted) {
-        setState(() {
-          saving = false;
-          error = _message(e);
-        });
-      }
+    } catch (e) {
+      if (!_isBridgeError(e)) rethrow;
+      error = _message(e);
+    } finally {
+      if (mounted) setState(() => saving = false);
     }
   }
 
@@ -287,18 +282,18 @@ class _SkinPickerState extends State<_SkinPicker> {
                   spacing: 12,
                   children: [
                     Text(
-                      tr('Skin', '皮肤'),
+                      t.skins.skin,
                       style: AppTextStyle.title2.of(context, emphasized: true),
                     ),
                     _SettingsGroup(
                       children: [
                         _SettingMenu<bool>(
-                          title: tr('Player Model', '玩家模型'),
+                          title: t.skins.playerModel,
                           glyph: _person,
                           selected: slim,
                           choices: {
-                            false: tr('Steve (Standard Arms)', 'Steve（标准手臂）'),
-                            true: tr('Alex (Thin Arms)', 'Alex（细手臂）'),
+                            false: t.skins.steveStandardArms,
+                            true: t.skins.alexThinArms,
                           },
                           onChanged: model,
                         ),
@@ -336,13 +331,13 @@ class _SkinPickerState extends State<_SkinPicker> {
                               spacing: 6,
                               children: [
                                 if (custom != null)
-                                  option('', tr('Custom', '自定义'), custom!),
+                                  option('', t.common.custom, custom!),
                                 Expanded(
                                   flex: 2,
                                   child: TextButton.icon(
                                     onPressed: choose,
                                     icon: const GlyphIcon(_picture, size: 18),
-                                    label: Text(tr('Choose PNG…', '选取 PNG…')),
+                                    label: Text(t.skins.choosePng),
                                   ),
                                 ),
                               ],
@@ -365,11 +360,11 @@ class _SkinPickerState extends State<_SkinPicker> {
                       children: [
                         TextButton(
                           onPressed: () => Navigator.pop(context),
-                          child: Text(tr('Cancel', '取消')),
+                          child: Text(t.common.cancel),
                         ),
                         FilledButton(
                           onPressed: save,
-                          child: Text(tr('Save', '保存')),
+                          child: Text(t.common.save),
                         ),
                       ],
                     ),

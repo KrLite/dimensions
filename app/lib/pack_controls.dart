@@ -30,8 +30,8 @@ const _clock = Glyph([
 
 // Order and keys follow each provider's sort menu in Prism Launcher.
 enum PackSort {
-  relevance(Glyphs.search, 'Relevance', '相关度'),
-  downloads(downloadGlyph, 'Downloads', '下载量'),
+  relevance(Glyphs.search),
+  downloads(downloadGlyph),
   follows(
     Glyph([
       GlyphPath(
@@ -39,12 +39,10 @@ enum PackSort {
         role: GlyphRole.line,
       ),
     ]),
-    'Followers',
-    '关注人数',
   ),
-  newest(_calendar, 'Newest', '发布时间'),
-  updated(_clock, 'Last updated', '最近更新'),
-  featured(_star, 'Featured', '精选'),
+  newest(_calendar),
+  updated(_clock),
+  featured(_star),
   popularity(
     Glyph([
       GlyphPath(
@@ -52,8 +50,6 @@ enum PackSort {
         role: GlyphRole.line,
       ),
     ]),
-    'Popularity',
-    '热门程度',
   ),
   nameOrder(
     Glyph([
@@ -62,8 +58,6 @@ enum PackSort {
         role: GlyphRole.line,
       ),
     ]),
-    'Name',
-    '名称',
   ),
   author(
     Glyph([
@@ -73,8 +67,6 @@ enum PackSort {
         role: GlyphRole.line,
       ),
     ]),
-    'Author',
-    '作者',
   ),
   category(
     Glyph([
@@ -83,8 +75,6 @@ enum PackSort {
       GlyphBox(3, 14, 10, 21, 2, role: GlyphRole.line),
       GlyphBox(14, 14, 21, 21, 2, role: GlyphRole.line),
     ]),
-    'Category',
-    '分类',
   ),
   gameVersion(
     Glyph([
@@ -93,15 +83,25 @@ enum PackSort {
         role: GlyphRole.line,
       ),
     ]),
-    'Game version',
-    '游戏版本',
   );
 
-  const PackSort(this.glyph, this.en, this.zh);
+  const PackSort(this.glyph);
   final Glyph glyph;
-  final String en, zh;
+
   String get key => this == nameOrder ? 'name' : name;
-  String get label => tr(en, zh);
+  String get label => switch (this) {
+    PackSort.relevance => t.modpacks.relevance,
+    PackSort.downloads => t.modpacks.downloads,
+    PackSort.follows => t.modpacks.followers,
+    PackSort.newest => t.modpacks.newest,
+    PackSort.updated => t.modpacks.lastUpdated,
+    PackSort.featured => t.modpacks.featured,
+    PackSort.popularity => t.modpacks.popularity,
+    PackSort.nameOrder => t.modpacks.name,
+    PackSort.author => t.modpacks.author,
+    PackSort.category => t.modpacks.category,
+    PackSort.gameVersion => t.modpacks.gameVersion,
+  };
   static const modrinth = [relevance, downloads, follows, newest, updated];
   static const curseforge = [
     featured,
@@ -151,11 +151,8 @@ class PackControls extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final filters = tr('Filters', '筛选');
-    final ordering = tr(
-      'Sort by ${sort.label.toLowerCase()}',
-      '按${sort.label}排序',
-    );
+    final filters = t.modpacks.filters;
+    final ordering = t.modpacks.sortBy(field: sort.label.toLowerCase());
     Widget button(
       String label,
       Widget icon,

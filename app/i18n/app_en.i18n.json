@@ -1,0 +1,22 @@
+{
+  "add": "Add",
+  "closeActiveSession": "Close the active session for ${instance: String} first.",
+  "compareLogs": "Compare Logs",
+  "confirmQuit": "Quit Dimensions?",
+  "dimensionsPreview": "Dimensions Preview",
+  "duplicateOfflinePlayer": "This offline player already exists.",
+  "gameWillKeepRunning": "Minecraft will keep running.",
+  "gradleWillStop": "The Gradle task will stop.",
+  "instanceVerified": "${instance: String} verified",
+  "invalidPlayerName": "Use 3–16 letters (A–Z), digits or underscores.",
+  "ok": "OK",
+  "operationInterrupted": "This interrupts the current operation.",
+  "play": "Play",
+  "playerName": "Player name",
+  "quit": "Quit",
+  "savingChanges": "Saving changes",
+  "switchAccountToResume": "Switch back to the original account to resume.",
+  "switchAccountToRetry": "Switch back to the original account to retry.",
+  "waitForLaunch": "Wait for the current launch to finish preparing.",
+  "waitForTheCurrentOperationToFinishBeforeQuitting": "Wait for the current operation to finish before quitting."
+}

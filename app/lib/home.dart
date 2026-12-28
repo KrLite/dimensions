@@ -257,7 +257,7 @@ class _HomeState extends State<Home> {
               ),
             ),
             IconButton(
-              tooltip: tr('Edit Instance', '编辑实例'),
+              tooltip: t.home.editInstance,
               onPressed: onEdit,
               style: ButtonStyle(
                 fixedSize: Size.square(height),
@@ -432,7 +432,7 @@ class _DeckState extends State<_Deck> {
             children: [
               Expanded(
                 child: Text(
-                  tr('Recently Played', '最近游玩'),
+                  t.home.recentlyPlayed,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -445,12 +445,12 @@ class _DeckState extends State<_Deck> {
               ),
               if (last > 0) ...[
                 _pageButton(
-                  tr('Previous Instances', '上一组实例'),
+                  t.home.previousInstances,
                   Glyphs.chevronBack,
                   math.max(0, _first - count),
                 ),
                 _pageButton(
-                  tr('Next Instances', '下一组实例'),
+                  t.home.nextInstances,
                   Glyphs.chevronForward,
                   math.min(last, _first + count),
                 ),

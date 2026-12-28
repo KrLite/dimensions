@@ -1,12 +1,12 @@
 part of 'main.dart';
 
-class _ComparedLog {
-  _ComparedLog(this.client) : run = client.progress!, failure = client.failure;
+class ComparedLog {
+  ComparedLog(this.client) : run = client.progress!, failure = client.failure;
 
-  final _Session client;
+  final GameSession client;
   final Progress run;
   final String? failure;
-  _LogTail? tail;
+  LogTail? tail;
   bool reading = false, readFailed = false, following = true;
   int view = 0;
 
@@ -29,7 +29,7 @@ class _ComparedLog {
     }
     final next =
         tail?.advance(report, atBottom: following) ??
-        _LogTail(report, live: true);
+        LogTail(report, live: true);
     if (next == tail && !readFailed) return false;
     tail = next;
     readFailed = false;
@@ -37,11 +37,11 @@ class _ComparedLog {
   }
 }
 
-class _LogComparison {
-  (_Session, _Session)? pair;
-  final logs = <_Session, _ComparedLog>{};
+class LogComparison {
+  (GameSession, GameSession)? pair;
+  final logs = <GameSession, ComparedLog>{};
 
-  void update(List<_Session> clients) {
+  void update(List<GameSession> clients) {
     if (clients.length < 2) {
       pair = null;
       logs.clear();
@@ -58,19 +58,19 @@ class _LogComparison {
 
     // A queued or preparing client may still have a previous launcher's log.
     // Only the visible pair is polled; keep final reports for all failed runs.
-    bool needsLog(_Session c) =>
+    bool needsLog(GameSession c) =>
         c.progress?.stage == Stage.running &&
         (c == left || c == right || c.failure != null);
     logs.removeWhere(
       (c, log) => !clients.contains(c) || !needsLog(c) || !log.current,
     );
     for (final c in clients) {
-      if (needsLog(c)) logs.putIfAbsent(c, () => _ComparedLog(c));
+      if (needsLog(c)) logs.putIfAbsent(c, () => ComparedLog(c));
     }
   }
 }
 
-String? _compareFailure(_Session client, _LogTail? tail) {
+String? compareFailure(GameSession client, LogTail? tail) {
   if (tail?.issue case final issue?) {
     return '${issue.parent} → ${issue.target} ${issue.constraint}';
   }
@@ -79,111 +79,10 @@ String? _compareFailure(_Session client, _LogTail? tail) {
   return null;
 }
 
-bool _testCompareLogs() {
-  _Session client(String id) => _Session(
-    Instance(
-      id: id,
-      name: id,
-      version: '26.4.1',
-      loader: 'Fabric',
-      loaderVersion: '0.20.1',
-      archived: false,
-      pinned: false,
-      memoryMb: 2048,
-      lastPlayed: 0,
-    ),
-    id,
-    null,
-    false,
-    _LaunchMode.demo,
-    development: true,
-  );
-  const running = Progress(
-    stage: Stage.running,
-    verified: 0,
-    total: 0,
-    remaining: 0,
-    speed: 0,
-    pid: 41,
-  );
-  final a = client('a')
-    ..queued = false
-    ..progress = running;
-  final b = client('b');
-  final c = client('c')
-    ..queued = false
-    ..failure = 'No Java';
-  final comparison = _LogComparison()..update([a, b, c]);
-  assert(comparison.pair == (a, b) && comparison.logs.keys.single == a);
-  assert(_compareFailure(c, null) == 'No Java');
-  final log = comparison.logs[a]!;
-  const error = SessionReport(
-    text: 'missing\nend',
-    culprit: 1,
-    advice: 'Mods',
-    issues: [
-      DependencyIssue(
-        line: 0,
-        parent: 'A',
-        target: 'B',
-        modId: 'bb',
-        constraint: '2+',
-      ),
-    ],
-  );
-  const next = SessionReport(text: 'new', culprit: -1, advice: '', issues: []);
-  final incidental = _LogTail(
-    const SessionReport(
-      text: 'Caused by: MinecraftClientHttpException[status=401]',
-      culprit: 0,
-      advice: '',
-      issues: [],
-    ),
-    live: true,
-  );
-  assert(_compareFailure(a, incidental) == null);
-  assert(log.accept(error) && log.tail!.error == 0);
-  assert(_compareFailure(a, log.tail) == 'A → B 2+');
-  log.seek(log.tail!.error);
-  assert(!log.accept(next) && log.tail!.lines.first == 'missing');
-  log.seek(null);
-  assert(log.accept(next) && _compareFailure(a, log.tail) == null);
-  assert(log.accept(null) && log.readFailed && log.tail!.lines.single == 'new');
-  assert(log.accept(next) && !log.readFailed);
-  comparison.pair = (c, a);
-  comparison.update([b, a, c]);
-  assert(comparison.pair == (c, a) && comparison.logs[a] == log);
-  comparison.update([a, b]);
-  assert(comparison.pair == (b, a));
-  a.failure = 'Exited';
-  comparison.update([a, b, c]);
-  assert(!log.accept(error) && comparison.logs[a] != log);
-  comparison.pair = (b, c);
-  comparison.update([a, b, c]);
-  final failed = comparison.logs[a]!;
-  a
-    ..failure = null
-    ..progress = null
-    ..queued = true;
-  comparison.update([a, b, c]);
-  assert(!failed.accept(error) && comparison.logs.isEmpty);
-  final replacement = client('a')
-    ..queued = false
-    ..progress = running;
-  comparison.update([replacement, b]);
-  assert(
-    comparison.logs.keys.single == replacement &&
-        comparison.logs[replacement]!.tail == null,
-  );
-  comparison.update([b]);
-  assert(comparison.pair == null && comparison.logs.isEmpty);
-  return true;
-}
-
 class _CompareLogs extends StatefulWidget {
   const _CompareLogs({required this.clients, required this.onClose});
 
-  final List<_Session> clients;
+  final List<GameSession> clients;
   final VoidCallback onClose;
 
   @override
@@ -191,13 +90,12 @@ class _CompareLogs extends StatefulWidget {
 }
 
 class _CompareLogsState extends State<_CompareLogs> {
-  final comparison = _LogComparison();
+  final comparison = LogComparison();
   late final Timer timer;
 
   @override
   void initState() {
     super.initState();
-    assert(_testCompareLogs());
     sync();
     timer = Timer.periodic(const Duration(seconds: 1), (_) {
       for (final log in comparison.logs.values) {
@@ -231,7 +129,7 @@ class _CompareLogsState extends State<_CompareLogs> {
     }
   }
 
-  Future<void> read(_ComparedLog log) async {
+  Future<void> read(ComparedLog log) async {
     if (log.reading || !log.current) return;
     log.reading = true;
     SessionReport? report;
@@ -246,7 +144,7 @@ class _CompareLogsState extends State<_CompareLogs> {
     if (log.accept(report)) setState(() {});
   }
 
-  Widget source(_Session client, _Session other, bool left) {
+  Widget source(GameSession client, GameSession other, bool left) {
     final name = Tooltip(
       message: client.title,
       child: Text(
@@ -263,7 +161,7 @@ class _CompareLogsState extends State<_CompareLogs> {
       bare: true,
       placement: PopupPlacement.overAnchorStart,
       targetBuilder: (open) => Semantics(
-        hint: tr('Switch client', '切换客户端'),
+        hint: t.common.switchClient,
         child: PressSurface(
           fill: Colors.transparent,
           shape: AppShape.sm,
@@ -305,20 +203,21 @@ class _CompareLogsState extends State<_CompareLogs> {
     );
   }
 
-  Widget problem(_Session client, String message) {
+  Widget problem(GameSession client, String message) {
     final log = comparison.logs[client];
     final tail = log?.tail;
     final line = tail?.error;
-    final label = tr('${client.title}: $message', '${client.title}：$message');
+    final label = t.compare.clientMessage(
+      client: client.title,
+      message: message,
+    );
     final (left, right) = comparison.pair!;
     final hidden = client != left && client != right;
-    final jump = line == null
-        ? null
-        : tr('Line ${line + 1}', '第 ${line + 1} 行');
+    final jump = line == null ? null : t.compare.lineNumber(line: line + 1);
     final colors = context.colorScheme;
     return Semantics(
       liveRegion: true,
-      hint: jump == null ? null : tr('Jump to error', '跳至错误'),
+      hint: jump == null ? null : t.compare.jumpToError,
       child: Tooltip(
         message: label,
         child: PressSurface(
@@ -363,7 +262,7 @@ class _CompareLogsState extends State<_CompareLogs> {
     );
   }
 
-  Widget lines(_ComparedLog log, _LogTail tail) {
+  Widget lines(ComparedLog log, LogTail tail) {
     final colors = context.colorScheme;
     final pivot = tail.origin ?? tail.lines.length;
     const center = ValueKey('compare-origin');
@@ -437,20 +336,17 @@ class _CompareLogsState extends State<_CompareLogs> {
     );
   }
 
-  Widget body(_Session client, _ComparedLog? log) {
+  Widget body(GameSession client, ComparedLog? log) {
     final tail = log?.tail;
     if (log != null && tail != null && tail.lines.isNotEmpty) {
       return lines(log, tail);
     }
     final status = switch (log) {
       null => client.clientStatus,
-      _ComparedLog(readFailed: true) => tr(
-        'Could not read the log.',
-        '无法读取日志。',
-      ),
-      _ComparedLog(tail: null) => tr('Loading log…', '正在读取日志…'),
-      _ComparedLog(failure: null) => tr('No session log yet', '还没有运行日志'),
-      _ => tr('No session log', '没有运行日志'),
+      ComparedLog(readFailed: true) => t.common.logReadFailed,
+      ComparedLog(tail: null) => t.compare.loadingLogProgress,
+      ComparedLog(failure: null) => t.common.noSessionLogYet,
+      _ => t.compare.noSessionLog,
     };
     return Center(
       child: Semantics(
@@ -461,8 +357,8 @@ class _CompareLogsState extends State<_CompareLogs> {
   }
 
   Widget pane(
-    _Session client,
-    _Session other,
+    GameSession client,
+    GameSession other,
     bool close,
     double headerHeight,
   ) {
@@ -486,14 +382,12 @@ class _CompareLogsState extends State<_CompareLogs> {
                       if (log.failure == null || log.readFailed) read(log);
                     },
                     child: Text(
-                      log.readFailed
-                          ? tr('Retry log', '重试读取')
-                          : tr('Latest', '最新'),
+                      log.readFailed ? t.compare.retryLog : t.compare.latest,
                     ),
                   ),
                 if (close)
                   IconButton(
-                    tooltip: tr('Close comparison', '关闭对比'),
+                    tooltip: t.compare.closeComparison,
                     icon: const GlyphIcon(Glyphs.close, size: 18),
                     onPressed: widget.onClose,
                   ),
@@ -513,7 +407,7 @@ class _CompareLogsState extends State<_CompareLogs> {
     final (left, right) = pair;
     final problems = [
       for (final client in widget.clients)
-        if (_compareFailure(client, comparison.logs[client]?.tail)
+        if (compareFailure(client, comparison.logs[client]?.tail)
             case final message?)
           problem(client, message),
     ];

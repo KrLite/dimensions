@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+
+# Run the indexed policy even when scripts/quality.py is partially staged.
+script=$(mktemp)
+trap 'rm -f "$script"' EXIT
+trap 'exit 1' HUP INT TERM
+git show :scripts/quality.py > "$script"
+if command -v python3 >/dev/null 2>&1; then
+    python3 "$script" --staged
+else
+    python "$script" --staged
+fi

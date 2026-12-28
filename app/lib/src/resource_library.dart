@@ -1,3 +1,6 @@
+import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/widgets.dart';
+
 enum ResourceKind { instances, worlds, servers }
 
 typedef ResourceAnchor = ({String id, double offset});
@@ -10,6 +13,7 @@ final class ResourceListState {
   String? filter;
   final selection = <String>{};
   ResourceAnchor? anchor;
+  int _restoration = 0;
 
   static final _spaces = RegExp(r'\s+');
 
@@ -28,9 +32,8 @@ final class ResourceListState {
       if (words.isEmpty) return true;
       final values = fields(row);
       return words.every(
-        (word) => values.any(
-          (value) => value?.toLowerCase().contains(word) ?? false,
-        ),
+        (word) =>
+            values.any((value) => value?.toLowerCase().contains(word) ?? false),
       );
     });
   }
@@ -44,6 +47,7 @@ final class ResourceListState {
       ..clear()
       ..addAll(saved.selection);
     anchor = saved.anchor;
+    _restoration++;
   }
 
   void _retain(bool Function(String id) exists) {
@@ -51,6 +55,85 @@ final class ResourceListState {
     final saved = anchor;
     if (saved != null && !exists(saved.id)) anchor = null;
   }
+}
+
+class ResourceRows extends StatefulWidget {
+  ResourceRows({
+    super.key,
+    required this.list,
+    required this.ids,
+    required this.builder,
+    required this.scroll,
+  }) : _restoration = list._restoration;
+
+  final ResourceListState list;
+  final List<String> ids;
+  final IndexedWidgetBuilder builder;
+  final ScrollController scroll;
+  // Both widget configurations share the same mutable list.
+  final int _restoration;
+
+  @override
+  State<ResourceRows> createState() => _ResourceRowsState();
+}
+
+class _ResourceRowsState extends State<ResourceRows> {
+  double get extent => 36 + MediaQuery.textScalerOf(context).scale(32);
+
+  @override
+  void initState() {
+    super.initState();
+    restore();
+  }
+
+  @override
+  void didUpdateWidget(ResourceRows oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget._restoration != oldWidget._restoration ||
+        !listEquals(widget.ids, oldWidget.ids)) {
+      restore();
+    }
+  }
+
+  void restore() {
+    final anchor = widget.list.anchor;
+    final id = anchor?.id ?? widget.list.selection.firstOrNull;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.scroll.hasClients) return;
+      final index = id == null ? 0 : widget.ids.indexOf(id);
+      if (index < 0) return;
+      final pos = widget.scroll.position;
+      final offset = index * extent + (anchor?.offset ?? 0);
+      final target = offset.clamp(0.0, pos.maxScrollExtent);
+      if (pos.pixels != target) widget.scroll.jumpTo(target);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      NotificationListener<ScrollUpdateNotification>(
+        onNotification: (event) {
+          final pixels = event.metrics.pixels.clamp(
+            0.0,
+            event.metrics.maxScrollExtent,
+          );
+          final index = (pixels / extent).floor().clamp(
+            0,
+            widget.ids.length - 1,
+          );
+          widget.list.anchor = (
+            id: widget.ids[index],
+            offset: pixels - index * extent,
+          );
+          return false;
+        },
+        child: ListView.builder(
+          controller: widget.scroll,
+          itemCount: widget.ids.length,
+          itemExtent: extent,
+          itemBuilder: widget.builder,
+        ),
+      );
 }
 
 enum LibrarySessionPhase { preparing, running, failed }
@@ -93,7 +176,9 @@ final class ResourceLibraryState {
   void closeLibrary([ResourceKind? section]) {
     if (section == null || section == _section) _section = null;
     for (final session in sessions) {
-      if (section == null || section == session.source) session._snapshot = null;
+      if (section == null || section == session.source) {
+        session._snapshot = null;
+      }
     }
   }
 

@@ -1,8 +1,13 @@
 include: package:flutter_lints/flutter.yaml
 
+formatter:
+  page_width: 80
+
 analyzer:
   exclude:
     - build/**
+    - lib/src/rust/**
+    - '**/*.g.dart'
     - windows/**
     - macos/**
     - linux/**

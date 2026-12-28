@@ -15,7 +15,6 @@ class _GalleryState extends State<_Gallery> {
   @override
   void initState() {
     super.initState();
-    assert(_testGallery());
     load();
   }
 
@@ -31,11 +30,11 @@ class _GalleryState extends State<_Gallery> {
       await showFloatingDialog<void>(
         context: context,
         child: AlertDialog(
-          title: tr('Could not open folder', '无法打开文件夹'),
+          title: t.gallery.folderOpenFailed,
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: Text(tr('Close', '关闭')),
+              child: Text(t.common.close),
             ),
           ],
           child: Text(_message(e)),
@@ -62,7 +61,7 @@ class _GalleryState extends State<_Gallery> {
           ),
         ),
         transitionsBuilder: (_, animation, _, child) {
-          final motion = _photoMotion(animation, toHome: !gallery.isActive);
+          final motion = photoMotion(animation, toHome: !gallery.isActive);
           return FadeTransition(
             opacity: motion.opacity,
             child: ScaleTransition(scale: motion.scale, child: child),
@@ -77,7 +76,7 @@ class _GalleryState extends State<_Gallery> {
       return Center(
         child: ActivityIndicator(
           size: 22,
-          semanticLabel: tr('Loading screenshots', '正在读取截图'),
+          semanticLabel: t.gallery.loadingScreenshots,
         ),
       );
     }
@@ -89,7 +88,7 @@ class _GalleryState extends State<_Gallery> {
               Text(_message(error), textAlign: TextAlign.center),
               TextButton(
                 onPressed: () => setState(load),
-                child: Text(tr('Retry', '重试')),
+                child: Text(t.common.retry),
               ),
             ],
           ),
@@ -98,7 +97,7 @@ class _GalleryState extends State<_Gallery> {
     }
     final paths = snapshot.requireData;
     if (paths.isEmpty) {
-      return Center(child: Text(tr('No screenshots yet', '暂无截图')));
+      return Center(child: Text(t.gallery.noScreenshotsYet));
     }
     final width = (260 * MediaQuery.devicePixelRatioOf(context)).ceil();
     return GridView.builder(
@@ -125,11 +124,11 @@ class _GalleryState extends State<_Gallery> {
               height: width,
               policy: ResizeImagePolicy.fit,
             ),
-            semanticLabel: _photoName(path),
+            semanticLabel: photoName(path),
             fit: BoxFit.cover,
             errorBuilder: (_, _, _) => Center(
               child: Text(
-                _photoName(path),
+                photoName(path),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -167,7 +166,7 @@ class _GalleryState extends State<_Gallery> {
                         children: [
                           Expanded(
                             child: Text(
-                              tr('Screenshots', '游戏截图'),
+                              t.common.screenshots,
                               style: AppTextStyle.headline.of(context),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -175,11 +174,11 @@ class _GalleryState extends State<_Gallery> {
                           ),
                           TextButton(
                             onPressed: folder,
-                            child: Text(tr('Open Folder', '打开文件夹')),
+                            child: Text(t.common.openFolder),
                           ),
                           TextButton(
                             onPressed: close,
-                            child: Text(tr('Close', '关闭')),
+                            child: Text(t.common.close),
                           ),
                         ],
                       ),
@@ -198,15 +197,15 @@ class _GalleryState extends State<_Gallery> {
   }
 }
 
-String _photoName(String path) =>
+String photoName(String path) =>
     path.substring(path.lastIndexOf(Platform.pathSeparator) + 1);
 
-int? _photoStep(int index, int delta, int count) {
+int? photoStep(int index, int delta, int count) {
   final next = index + delta;
   return next >= 0 && next < count ? next : null;
 }
 
-({Animation<double> opacity, Animation<double> scale}) _photoMotion(
+({Animation<double> opacity, Animation<double> scale}) photoMotion(
   Animation<double> animation, {
   required bool toHome,
 }) {
@@ -221,25 +220,6 @@ int? _photoStep(int index, int delta, int count) {
     opacity: progress,
     scale: progress.drive(Tween(begin: 0.96, end: 1.0)),
   );
-}
-
-bool _testGallery() {
-  const halfway = AlwaysStoppedAnimation<double>(0.5);
-  final home = _photoMotion(halfway, toHome: true);
-  assert(home.opacity.value > 0 && home.opacity.value < 1);
-  assert(home.scale.value == 1);
-  assert(_photoMotion(halfway, toHome: false).scale.value < 1);
-  assert(
-    _photoMotion(kAlwaysDismissedAnimation, toHome: true).opacity.value == 0,
-  );
-  assert(_photoStep(0, -1, 1) == null && _photoStep(0, 1, 1) == null);
-  assert(_photoStep(1, 1, 3) == 2 && _photoStep(2, 1, 3) == null);
-  assert(_photoStep(1, -1, 3) == 0 && _photoStep(0, -1, 3) == null);
-  assert(
-    _photoName('screenshots${Platform.pathSeparator}山谷 (2).png') ==
-        '山谷 (2).png',
-  );
-  return true;
 }
 
 class _PhotoViewer extends StatefulWidget {
@@ -296,7 +276,7 @@ class _PhotoViewerState extends State<_PhotoViewer> {
 
     VoidCallback? step(int delta) {
       if (saving) return null;
-      final next = _photoStep(index, delta, count);
+      final next = photoStep(index, delta, count);
       if (next == null) return null;
       return () => setState(() {
         index = next;
@@ -330,13 +310,13 @@ class _PhotoViewerState extends State<_PhotoViewer> {
                   alignment: Alignment.centerLeft,
                   child: TextButton(
                     onPressed: saving ? null : back,
-                    child: Text(tr('Back', '返回')),
+                    child: Text(t.common.back),
                   ),
                 ),
               ),
               if (count > 1) ...[
                 IconButton(
-                  tooltip: tr('Previous screenshot', '上一张'),
+                  tooltip: t.gallery.previousScreenshot,
                   onPressed: previous,
                   icon: const Text(
                     '‹',
@@ -348,7 +328,7 @@ class _PhotoViewerState extends State<_PhotoViewer> {
                   child: Text('${index + 1} / $count'),
                 ),
                 IconButton(
-                  tooltip: tr('Next screenshot', '下一张'),
+                  tooltip: t.gallery.nextScreenshot,
                   onPressed: next,
                   icon: const Text(
                     '›',
@@ -363,9 +343,7 @@ class _PhotoViewerState extends State<_PhotoViewer> {
                     key: ValueKey(ready && !saving),
                     onPressed: ready && !saving ? () => save(path) : null,
                     child: Text(
-                      saving
-                          ? tr('Saving…', '正在保存…')
-                          : tr('Set as Cover', '设为封面'),
+                      saving ? t.gallery.saving : t.gallery.setAsCover,
                     ),
                   ),
                 ),
@@ -395,22 +373,20 @@ class _PhotoViewerState extends State<_PhotoViewer> {
               child: Image.file(
                 File(path),
                 fit: BoxFit.contain,
-                semanticLabel: _photoName(path),
+                semanticLabel: photoName(path),
                 frameBuilder: (_, photo, number, _) => frame(
                   number == null
                       ? Center(
                           child: ActivityIndicator(
                             size: 22,
-                            semanticLabel: tr('Loading screenshot', '正在读取截图'),
+                            semanticLabel: t.gallery.loadingScreenshot,
                           ),
                         )
                       : photo,
                   number != null,
                 ),
                 errorBuilder: (_, _, _) => frame(
-                  Center(
-                    child: Text(tr('Could not load screenshot', '无法读取截图')),
-                  ),
+                  Center(child: Text(t.gallery.screenshotLoadFailed)),
                   false,
                 ),
               ),

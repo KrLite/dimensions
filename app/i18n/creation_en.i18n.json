@@ -1,0 +1,15 @@
+{
+  "create": "Create",
+  "creating": "Creating…",
+  "loaderVersion": "${loader: String} version",
+  "minecraftVersion": "Minecraft version",
+  "modLoader": "Mod loader",
+  "next": "Next",
+  "noCompatibleVersions": "No compatible ${type: String} versions",
+  "noLiteLoaderBuilds": "No supported LiteLoader builds for Minecraft ${version: String}.",
+  "noMatchingVersions": "No matches",
+  "noSupportedVersions": "No supported Minecraft versions",
+  "searchLoaderVersions": "Search ${loader: String} versions",
+  "searchMinecraftVersions": "Search Minecraft versions",
+  "unsupported": "Unsupported"
+}

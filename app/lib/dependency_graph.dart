@@ -33,7 +33,7 @@ class _DependencyGraphState extends State<DependencyGraph> {
     if (releases.isEmpty) {
       return Center(
         child: Text(
-          tr('No files to install', '没有需要安装的文件'),
+          t.dependencies.noFilesToInstall,
           style: context.listSubtitleStyle,
         ),
       );
@@ -80,15 +80,15 @@ class _DependencyGraphState extends State<DependencyGraph> {
         final file = release.filename;
         final selected = i == _selected;
         final status = pending.contains(file)
-            ? tr('Download', '待下载')
-            : tr('Verified', '已校验');
+            ? t.dependencies.pendingDownload
+            : t.dependencies.fileVerified;
         final details = [
           file,
           release.version,
           if (parents.contains(i))
-            tr('Requires $selectedName', '依赖：$selectedName'),
+            t.dependencies.requiresFile(file: selectedName),
           if (children.contains(i))
-            tr('Required by $selectedName', '依赖方：$selectedName'),
+            t.dependencies.requiredByFile(file: selectedName),
         ].join('\n');
         final caption = context.listCaptionStyle.copyWith(
           color: selected ? colors.onPrimaryContainer : colors.onSurfaceVariant,

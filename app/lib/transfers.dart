@@ -11,19 +11,19 @@ String _size(int bytes) {
   return '${value.toStringAsFixed(index == 0 ? 0 : 1)} ${units[index]}';
 }
 
-String _transferSummary(_Session session) {
+String _transferSummary(GameSession session) {
   final p = session.progress!;
   final remaining = _size(p.remaining);
   return [
     '${p.verified} / ${p.total}',
-    if (p.remaining > 0) tr('$remaining left', '$remaining 待下载'),
+    if (p.remaining > 0) t.transfers.remainingSize(remaining: remaining),
     if (session.preparing && session.stopping == null && p.speed > 0)
-      tr('${_size(p.speed)}/s verified', '已校验 ${_size(p.speed)}/秒'),
-  ].join(tr(', ', '，'));
+      t.transfers.verifiedSpeed(speed: _size(p.speed)),
+  ].join(t.common.listSeparator);
 }
 
 extension _SessionControls on _WorkspaceState {
-  Widget sessionTitle(_Session session) {
+  Widget sessionTitle(GameSession session) {
     final title = Text(
       session.title,
       maxLines: 1,
@@ -39,7 +39,7 @@ extension _SessionControls on _WorkspaceState {
       bare: true,
       placement: PopupPlacement.overAnchorStart,
       targetBuilder: (open) => Semantics(
-        hint: tr('Switch client', '切换客户端'),
+        hint: t.common.switchClient,
         child: PressSurface(
           fill: const Color(0x00000000),
           shape: AppShape.all(8),
@@ -72,27 +72,27 @@ extension _SessionControls on _WorkspaceState {
     );
   }
 
-  Widget gameControls(_Session session) {
+  Widget gameControls(GameSession session) {
     final pid = session.gamePid;
     return Wrap(
       spacing: 12,
       children: [
         FilledButton(
           onPressed: pid == null ? null : () => windowAction(session, pid),
-          child: Text(tr('Show Game', '显示游戏')),
+          child: Text(t.transfers.showGame),
         ),
         TextButton(
           onPressed: pid == null
               ? null
               : () => windowAction(session, pid, closeGame: true),
-          child: Text(tr('Quit Game…', '退出游戏…')),
+          child: Text(t.transfers.requestQuitGame),
         ),
       ],
     );
   }
 
   Future<void> windowAction(
-    _Session session,
+    GameSession session,
     int pid, {
     bool closeGame = false,
   }) async {
@@ -101,23 +101,18 @@ extension _SessionControls on _WorkspaceState {
       final ok = await showFloatingDialog<bool>(
         context: context,
         child: AlertDialog(
-          title: tr('Quit ${session.title}?', '退出 ${session.title}？'),
+          title: t.transfers.confirmQuitSession(title: session.title),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, true),
-              child: Text(tr('Quit Game', '退出游戏')),
+              child: Text(t.transfers.quitGame),
             ),
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: Text(tr('Cancel', '取消')),
+              child: Text(t.common.cancel),
             ),
           ],
-          child: Text(
-            tr(
-              'Save your world first. Dimensions will ask Minecraft to quit.',
-              '请先在游戏内保存世界。Dimensions 将请求游戏正常退出。',
-            ),
-          ),
+          child: Text(t.transfers.saveWorldBeforeQuit),
         ),
       );
       if (ok != true || !mounted || !tabs.ownsGame(session, pid)) return;
@@ -138,18 +133,15 @@ extension _SessionControls on _WorkspaceState {
         recovered == null ? pid : [pid, recovered.started],
       );
       if (accepted != true && mounted && tabs.ownsGame(session, pid)) {
-        throw tr(
-          'Game window unavailable. Use the system window switcher.',
-          '暂时无法操作游戏窗口，请通过系统切换窗口。',
-        );
+        throw t.transfers.gameWindowUnavailable;
       }
     });
   }
 
-  Widget restartButton(_Session session, {bool filled = false}) {
+  Widget restartButton(GameSession session, {bool filled = false}) {
     final enabled = tabs.canRestart(session);
     final key = ValueKey((session.paused, enabled));
-    final label = Text(session.paused ? tr('Resume', '继续') : tr('Retry', '重试'));
+    final label = Text(session.paused ? t.transfers.resume : t.common.retry);
     final onPressed = enabled ? () => restart(session) : null;
     return filled
         ? FilledButton(key: key, onPressed: onPressed, child: label)
@@ -158,7 +150,7 @@ extension _SessionControls on _WorkspaceState {
 
   Widget downloads() {
     if (tabs.sessions.isEmpty && completed.isEmpty) {
-      return Center(child: Text(tr('No downloads', '暂无下载任务')));
+      return Center(child: Text(t.transfers.noDownloads));
     }
     return Align(
       alignment: Alignment.topCenter,
@@ -187,7 +179,7 @@ extension _SessionControls on _WorkspaceState {
                             ? null
                             : TextButton(
                                 onPressed: () => go(session),
-                                child: Text(tr('Details', '详情')),
+                                child: Text(t.common.details),
                               ),
                       ),
                       if (session.running)
@@ -217,23 +209,25 @@ extension _SessionControls on _WorkspaceState {
                                 session.stopping == null)
                               TextButton(
                                 key: const ValueKey('pause'),
-                                onPressed: () => stop(session, _Stop.pause),
-                                child: Text(tr('Pause', '暂停')),
+                                onPressed: () =>
+                                    stop(session, SessionStop.pause),
+                                child: Text(t.common.pause),
                               ),
                             if (session.removable)
                               TextButton(
                                 onPressed: () => close(session),
                                 child: Text(
                                   session.queued
-                                      ? tr('Cancel', '取消')
-                                      : tr('Remove', '移除'),
+                                      ? t.common.cancel
+                                      : t.common.remove,
                                 ),
                               )
                             else if (session.canCancel &&
                                 session.stopping == null)
                               TextButton(
-                                onPressed: () => stop(session, _Stop.cancel),
-                                child: Text(tr('Cancel', '取消')),
+                                onPressed: () =>
+                                    stop(session, SessionStop.cancel),
+                                child: Text(t.common.cancel),
                               ),
                           ],
                         ),
@@ -243,7 +237,7 @@ extension _SessionControls on _WorkspaceState {
                 ),
               ),
             for (final name in completed)
-              ListRow(title: Text(name), trailing: Text(tr('Verified', '已验证'))),
+              ListRow(title: Text(name), trailing: Text(t.transfers.verified)),
           ],
         ),
       ),

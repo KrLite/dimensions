@@ -1,0 +1,11 @@
+{
+  "diskFull": "游戏所在磁盘的空间不足。请清理磁盘后重试。",
+  "javaIncompatible": "请选择与当前 Minecraft 版本及模组兼容的 Java 版本。",
+  "memoryReservation": "Java 无法预留内存。请降低实例内存上限，并关闭其他应用。",
+  "outOfMemory": "Minecraft 内存不足。请提高实例内存上限，或停用内存占用较高的模组。",
+  "shutdownStall": "Minecraft 在退出时卡住了。请先保存并退回标题界面，再选择退出游戏。",
+  "graphics": "OpenGL 启动失败。请更新显卡驱动或使用兼容的显卡。",
+  "mixin": "模组无法应用 Mixin。请检查报错的模组是否与当前 Minecraft 版本及其他模组兼容。",
+  "modConflict": "请安装缺少的依赖，或移除相互冲突的模组。",
+  "modLoad": "模组加载失败。请更新或停用错误信息中提到的模组。"
+}

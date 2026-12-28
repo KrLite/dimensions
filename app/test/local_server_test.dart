@@ -16,7 +16,10 @@ List<int> _response(String json) {
 
 const _status = '{"version":{"name":"old","protocol":47},"description":"LAN"}';
 
-Future<bool> _probe(Future<void> Function(Socket) reply) async {
+Future<bool> _probe(
+  Future<void> Function(Socket) reply, {
+  Duration deadline = const Duration(seconds: 2),
+}) async {
   final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
   addTearDown(server.close);
   final port = server.port;
@@ -37,7 +40,7 @@ Future<bool> _probe(Future<void> Function(Socket) reply) async {
     0,
   ];
   final accepted = server.first;
-  final result = localServerReady(port);
+  final result = localServerReady(port).timeout(deadline);
   final peer = await accepted.timeout(const Duration(seconds: 2));
   addTearDown(peer.destroy);
   final request = <int>[];
@@ -50,7 +53,7 @@ Future<bool> _probe(Future<void> Function(Socket) reply) async {
   }).asFuture<void>();
   await received.future.timeout(const Duration(seconds: 2));
   await reply(peer);
-  final ready = await result.timeout(const Duration(seconds: 2));
+  final ready = await result;
   await closed.timeout(const Duration(seconds: 1));
   expect(request, expected);
   return ready;
@@ -151,11 +154,14 @@ void main() {
   test('a trickle of bytes cannot extend the overall deadline', () async {
     final ready = await _probe((peer) async {
       peer.add([100, 0, 98]);
-      final timer = Timer.periodic(const Duration(milliseconds: 100), (_) {
+      // Finish writing well before the one-second close. Resetting a per-read
+      // deadline on the last byte would take at least 1.6 s instead.
+      for (var i = 0; i < 3; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
         peer.add([32]);
-      });
-      addTearDown(timer.cancel);
-    });
+        await peer.flush();
+      }
+    }, deadline: const Duration(milliseconds: 1350));
     expect(ready, isFalse);
   });
 }

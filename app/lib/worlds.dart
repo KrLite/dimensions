@@ -3,11 +3,11 @@ part of 'main.dart';
 Iterable<Instance> _worldTargets(String source, List<Instance> rows) =>
     rows.where((row) => row.id != source && !row.archived);
 
-extension on World {
+extension WorldDetails on World {
   Iterable<Instance> destinations(String source, List<Instance> rows) =>
       backup ? const [] : _worldTargets(source, rows);
 
-  String get kind => backup ? tr('Backup', '备份') : tr('World', '世界');
+  String get kind => backup ? t.worlds.backup : t.common.world;
 
   bool matches(String query) =>
       name.toLowerCase().contains(query) ||
@@ -26,59 +26,15 @@ extension on World {
             .substring(0, 16),
       if (mode case final int m when m >= 0 && m < 4)
         [
-          tr('Survival', '生存'),
-          tr('Creative', '创造'),
-          tr('Adventure', '冒险'),
-          tr('Spectator', '旁观'),
+          t.worlds.survival,
+          t.worlds.creative,
+          t.worlds.adventure,
+          t.worlds.spectator,
         ][m],
       if (difficulty case final int d when d >= 0 && d < 4)
-        [
-          tr('Peaceful', '和平'),
-          tr('Easy', '简单'),
-          tr('Normal', '普通'),
-          tr('Hard', '困难'),
-        ][d],
-    ].join(tr(', ', '，'));
+        [t.worlds.peaceful, t.worlds.easy, t.worlds.normal, t.worlds.hard][d],
+    ].join(t.common.listSeparator);
   }
-}
-
-bool _testWorlds() {
-  Instance row(String id, {bool archived = false}) => Instance(
-    id: id,
-    name: 'Survival',
-    version: '26.4.1',
-    loader: 'Vanilla',
-    loaderVersion: null,
-    archived: archived,
-    pinned: false,
-    memoryMb: 2048,
-    lastPlayed: 0,
-  );
-  final rows = [row('a'), row('b'), row('c', archived: true)];
-  final time = DateTime(2026, 4, 12, 15, 5).millisecondsSinceEpoch ~/ 1000;
-  World world(bool backup) => World(
-    name: '山谷',
-    folder: 'Valley (2)',
-    icon: null,
-    modified: time,
-    played: time - 3600,
-    backup: backup,
-  );
-  final save = world(false);
-  final snapshot = world(true);
-  assert(save.destinations('a', rows).single.id == 'b');
-  assert(snapshot.destinations('a', rows).isEmpty);
-  assert(save.matches('山谷') && snapshot.matches('valley (2)'));
-  assert(!save.matches(snapshot.kind.toLowerCase()));
-  assert(
-    save.details ==
-        [save.kind, 'Valley (2)', '2026-04-12 14:05'].join(tr(', ', '，')),
-  );
-  assert(
-    snapshot.details ==
-        [snapshot.kind, 'Valley (2)', '2026-04-12 15:05'].join(tr(', ', '，')),
-  );
-  return true;
 }
 
 class _Worlds extends StatefulWidget {
@@ -107,7 +63,6 @@ class _WorldsState extends State<_Worlds> {
   @override
   void initState() {
     super.initState();
-    assert(_testWorlds());
     refresh();
   }
 
@@ -152,21 +107,19 @@ class _WorldsState extends State<_Worlds> {
       child: StatefulBuilder(
         builder: (context, update) => AlertDialog(
           title: world.backup
-              ? tr('Restore as New Copy?', '恢复为新副本？')
-              : tr('Copy to Instance', '复制到实例'),
+              ? t.worlds.confirmRestoreCopy
+              : t.worlds.copyToInstance,
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: Text(tr('Cancel', '取消')),
+              child: Text(t.common.cancel),
             ),
             TextButton(
               key: ValueKey(selected == null),
               onPressed: selected == null
                   ? null
                   : () => Navigator.pop(context, selected),
-              child: Text(
-                world.backup ? tr('Restore', '恢复') : tr('Copy', '复制'),
-              ),
+              child: Text(world.backup ? t.common.restore : t.common.copy),
             ),
           ],
           child: Column(
@@ -176,14 +129,9 @@ class _WorldsState extends State<_Worlds> {
             children: [
               Text('${world.name}\n${world.details}'),
               if (world.backup)
-                Text(
-                  tr(
-                    'Create an independent world in ${source.name} without changing the backup or existing worlds.',
-                    '在 ${source.name} 中创建独立的世界，不会更改备份或现有世界。',
-                  ),
-                )
+                Text(t.worlds.restoreCopyNotice(source: source.name))
               else
-                Text(tr('From ${label(source)}', '来源：${label(source)}')),
+                Text(t.worlds.sourceInstance(source: label(source))),
               for (final target in targets)
                 Card(
                   isSelected: selected == target,
@@ -217,38 +165,35 @@ class _WorldsState extends State<_Worlds> {
               !world
                   .destinations(id, widget.rows)
                   .any((row) => row.id == selected.id))) {
-        BannerHost.maybeOf(context)?.show(
-          tr('Worlds or instances changed. Choose again.', '世界或实例已更改，请重新选择。'),
-          level: BannerLevel.error,
-        );
+        BannerHost.maybeOf(context)
+            ?.show(t.worlds.selectionChanged, level: BannerLevel.error);
         return;
       }
       target = selected;
     }
     setState(() => working = world);
     try {
-      final folder = await copyWorld(
-        id: id,
-        preview: _preview,
-        folder: world.folder,
-        target: target.id,
-        action: toInstance
-            ? 'copy'
-            : world.backup
-            ? 'restore'
-            : 'backup',
+      final folder = await pendingWrites.run(
+        () => copyWorld(
+          id: id,
+          preview: _preview,
+          folder: world.folder,
+          target: target.id,
+          action: toInstance
+              ? 'copy'
+              : world.backup
+              ? 'restore'
+              : 'backup',
+        ),
       );
       if (!mounted) return;
       if (!toInstance) refresh();
       BannerHost.maybeOf(context)?.show(
         toInstance
-            ? tr(
-                'Copied to ${target.name}: $folder',
-                '已复制到 ${target.name}：$folder',
-              )
+            ? t.worlds.copiedTo(target: target.name, folder: folder)
             : world.backup
-            ? tr('Restored as $folder', '已恢复为 $folder')
-            : tr('Backup created: $folder', '已创建备份：$folder'),
+            ? t.worlds.restoredAs(folder: folder)
+            : t.worlds.backupCreated(folder: folder),
         level: BannerLevel.success,
       );
     } catch (error) {
@@ -263,10 +208,7 @@ class _WorldsState extends State<_Worlds> {
 
   Widget actions(World world, bool canCopy) {
     if (working == world) {
-      return ActivityIndicator(
-        size: 20,
-        semanticLabel: tr('Copying…', '正在复制…'),
-      );
+      return ActivityIndicator(size: 20, semanticLabel: t.worlds.copying);
     }
     final disabled = widget.locked || working != null;
     final name = world.name == world.folder
@@ -281,11 +223,11 @@ class _WorldsState extends State<_Worlds> {
       alignment: WrapAlignment.end,
       children: [
         button(
-          world.backup ? tr('Restore…', '恢复…') : tr('Back Up', '备份'),
+          world.backup ? t.worlds.restoreFromBackup : t.worlds.backUp,
           () => copy(world),
         ),
         if (!world.backup && canCopy)
-          button(tr('Copy…', '复制…'), () => copy(world, toInstance: true)),
+          button(t.worlds.copyTo, () => copy(world, toInstance: true)),
       ],
     );
   }
@@ -320,7 +262,7 @@ class _WorldsState extends State<_Worlds> {
       return Center(
         child: ActivityIndicator(
           size: 22,
-          semanticLabel: tr('Loading worlds', '正在读取世界'),
+          semanticLabel: t.worlds.loadingWorlds,
         ),
       );
     }
@@ -348,8 +290,8 @@ class _WorldsState extends State<_Worlds> {
           liveRegion: true,
           child: Text(
             items.isEmpty
-                ? tr('No worlds or backups', '暂无世界或备份')
-                : tr('No matches', '没有匹配的世界或备份'),
+                ? t.worlds.noWorldsOrBackups
+                : t.worlds.noMatchingWorldsOrBackups,
           ),
         ),
       );
@@ -393,7 +335,7 @@ class _WorldsState extends State<_Worlds> {
         controller: search,
         focusNode: searchFocus,
         autofocus: true,
-        hintText: tr('Search worlds and backups', '搜索世界和备份'),
+        hintText: t.worlds.searchWorldsAndBackups,
         autocorrect: false,
         height: 40,
         fill: context.colorScheme.surfaceContainerHigh,
@@ -402,7 +344,7 @@ class _WorldsState extends State<_Worlds> {
       final button = TextButton(
         key: ValueKey(ready),
         onPressed: ready ? reload : null,
-        child: Text(tr('Refresh', '刷新')),
+        child: Text(t.common.refresh),
       );
       return CallbackShortcuts(
         bindings: {

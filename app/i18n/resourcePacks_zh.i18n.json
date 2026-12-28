@@ -1,0 +1,13 @@
+{
+  "availableInGame": "游戏内可选",
+  "folder": "文件夹",
+  "hiddenFromGame": "游戏内隐藏",
+  "importZip": "导入 ZIP…",
+  "invalidPack": "格式无效",
+  "loadingPacks": "正在读取资源包和光影",
+  "noResourcePacks": "暂无资源包",
+  "noShaders": "暂无光影",
+  "resourcePacks": "资源包",
+  "shaders": "光影",
+  "showNameInGame": "在游戏内显示 ${name: String}"
+}

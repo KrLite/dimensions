@@ -1,0 +1,11 @@
+{
+  "folderOpenFailed": "无法打开文件夹",
+  "loadingScreenshot": "正在读取截图",
+  "loadingScreenshots": "正在读取截图",
+  "nextScreenshot": "下一张",
+  "noScreenshotsYet": "暂无截图",
+  "previousScreenshot": "上一张",
+  "saving": "正在保存…",
+  "screenshotLoadFailed": "无法读取截图",
+  "setAsCover": "设为封面"
+}

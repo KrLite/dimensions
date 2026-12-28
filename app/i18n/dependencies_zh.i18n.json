@@ -1,0 +1,7 @@
+{
+  "fileVerified": "已校验",
+  "noFilesToInstall": "没有需要安装的文件",
+  "pendingDownload": "待下载",
+  "requiredByFile": "依赖方：${file: String}",
+  "requiresFile": "依赖：${file: String}"
+}

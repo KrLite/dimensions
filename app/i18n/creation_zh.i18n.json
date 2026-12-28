@@ -1,0 +1,15 @@
+{
+  "create": "创建",
+  "creating": "正在创建…",
+  "loaderVersion": "${loader: String} 版本",
+  "minecraftVersion": "Minecraft 版本",
+  "modLoader": "模组加载器",
+  "next": "下一步",
+  "noCompatibleVersions": "没有兼容的 ${type: String} 版本",
+  "noLiteLoaderBuilds": "Minecraft ${version: String} 暂无可用的 LiteLoader 版本。",
+  "noMatchingVersions": "没有匹配的版本",
+  "noSupportedVersions": "没有支持的 Minecraft 版本",
+  "searchLoaderVersions": "搜索 ${loader: String} 版本",
+  "searchMinecraftVersions": "搜索 Minecraft 版本",
+  "unsupported": "不支持"
+}

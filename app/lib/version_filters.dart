@@ -5,11 +5,11 @@ import 'identity.dart';
 import 'strings.dart';
 
 String gameKind(String kind) => switch (kind) {
-  'release' => tr('Release', '正式版'),
-  'snapshot' => tr('Snapshot', '快照'),
+  'release' => t.versions.release,
+  'snapshot' => t.versions.snapshot,
   'old_alpha' => 'Alpha',
   'old_beta' => 'Beta',
-  'experiment' => tr('Experiments', '实验性版本'),
+  'experiment' => t.versions.experiments,
   _ => kind,
 };
 

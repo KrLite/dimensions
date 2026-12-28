@@ -2,7 +2,7 @@ import 'package:dimensions/pack_body.dart';
 import 'package:dimensions/pack_filter_menu.dart';
 import 'package:dimensions/pack_results.dart';
 import 'package:dimensions/src/rust/api.dart';
-import 'package:dimensions/strings.dart';
+import 'package:dimensions/strings.dart' as i18n;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -15,7 +15,7 @@ void main() {
     expect(compactDownloads(BigInt.from(9999), 'zh'), '9999');
   });
   Widget shell(Widget child) => PrismApp(
-    localizationsDelegates: const [PrismStrings()],
+    localizationsDelegates: const [i18n.PrismStrings()],
     home: Center(child: child),
   );
   for (final cf in [false, true]) {
@@ -44,16 +44,16 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
-      final versions = find.text(tr('Game versions', '游戏版本'));
+      final versions = find.text(i18n.t.modpacks.gameVersions);
       expect(
-        find.text(tr('Open source only', '仅开源')),
+        find.text(i18n.t.modpacks.openSourceOnly),
         cf ? findsNothing : findsOneWidget,
       );
       await t.tap(versions);
       await t.pumpAndSettle();
       expect(find.text('1.21.1'), cf ? findsOneWidget : findsNothing);
       if (!cf) {
-        await t.tap(find.text(tr('Major versions only', '仅显示主要版本')));
+        await t.tap(find.text(i18n.t.modpacks.majorVersionsOnly));
         await t.pumpAndSettle();
         expect(selection.count, 0);
       }
@@ -62,7 +62,7 @@ void main() {
       expect(selection.versions, {'1.21.1'});
       await t.tap(versions);
       await t.pumpAndSettle();
-      await t.tap(find.text(tr('Categories', '分类')));
+      await t.tap(find.text(i18n.t.modpacks.categories));
       await t.pumpAndSettle();
       await t.tap(find.text('RPG'));
       await t.pump();
@@ -120,11 +120,9 @@ void main() {
       expect(t.getCenter(author), before);
       await t.tap(author);
       await t.pump();
-      await t.tap(
-        find.bySemanticsLabel(tr('Open modpack page', '打开整合包主页')).first,
-      );
+      await t.tap(find.bySemanticsLabel(i18n.t.modpacks.openModpackPage).first);
       await t.pump();
-      await t.tap(find.byTooltip(tr('Project links', '相关链接')));
+      await t.tap(find.byTooltip(i18n.t.modpacks.projectLinks));
       await t.pumpAndSettle();
       await t.tap(find.text('Discord'));
       await t.pumpAndSettle();

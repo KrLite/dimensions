@@ -3,7 +3,7 @@ import 'strings.dart';
 
 extension InstanceLoader on Instance {
   String get loaderLabel {
-    final label = loader == 'Vanilla' ? tr('Vanilla', '原版') : loader;
+    final label = loader == 'Vanilla' ? t.common.vanilla : loader;
     final revision = loaderVersion;
     return revision == null || revision.isEmpty ? label : '$label $revision';
   }

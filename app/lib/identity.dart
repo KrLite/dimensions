@@ -78,7 +78,7 @@ class CreationActions extends StatelessWidget {
       TextButton(
         key: ValueKey(('back', back != null)),
         onPressed: back,
-        child: Text(tr('Previous', '上一步')),
+        child: Text(t.instances.previous),
       ),
       ?next,
     ],
@@ -251,7 +251,7 @@ class _CreationSheetState extends State<CreationSheet> {
                             child: IconButton(
                               key: ValueKey(widget.busy),
                               icon: const GlyphIcon(Glyphs.close, size: 18),
-                              tooltip: tr('Close', '关闭'),
+                              tooltip: t.common.close,
                               onPressed: widget.busy
                                   ? null
                                   : () => Navigator.maybePop(context),
@@ -380,18 +380,18 @@ class _InstanceIdentityState extends State<InstanceIdentity> {
     final draft = widget.draft;
     final colors = context.colorScheme;
     final icons = {
-      'grass': tr('Grass block', '草方块'),
-      'stone': tr('Stone', '石头'),
-      'dirt': tr('Dirt', '泥土'),
-      'diamond': tr('Diamond', '钻石'),
-      'emerald': tr('Emerald', '绿宝石'),
-      'gold': tr('Gold', '金锭'),
-      'redstone': tr('Redstone', '红石'),
-      'book': tr('Book', '书'),
-      'apple': tr('Apple', '苹果'),
-      'compass': tr('Compass', '指南针'),
-      'ender_pearl': tr('Ender pearl', '末影珍珠'),
-      'star': tr('Nether star', '下界之星'),
+      'grass': t.instances.grassBlock,
+      'stone': t.instances.stone,
+      'dirt': t.instances.dirt,
+      'diamond': t.instances.diamond,
+      'emerald': t.instances.emerald,
+      'gold': t.instances.gold,
+      'redstone': t.instances.redstone,
+      'book': t.instances.book,
+      'apple': t.instances.apple,
+      'compass': t.instances.compass,
+      'ender_pearl': t.instances.enderPearl,
+      'star': t.instances.netherStar,
     };
     return FilledInputTheme(
       fillColor: colors.surfaceContainerHighest,
@@ -403,7 +403,7 @@ class _InstanceIdentityState extends State<InstanceIdentity> {
             controller: draft.name,
             autofocus: true,
             textInputAction: TextInputAction.next,
-            decoration: InputDecoration(hintText: tr('Instance name', '实例名称')),
+            decoration: InputDecoration(hintText: t.common.instanceName),
           ),
           Row(
             spacing: 6,
@@ -413,7 +413,7 @@ class _InstanceIdentityState extends State<InstanceIdentity> {
                   controller: draft.group,
                   onSubmitted: (_) => widget.onSubmit?.call(),
                   decoration: InputDecoration(
-                    hintText: tr('Group (optional)', '分组（可选）'),
+                    hintText: t.instances.optionalGroup,
                   ),
                 ),
               ),
@@ -433,7 +433,7 @@ class _InstanceIdentityState extends State<InstanceIdentity> {
                     targetBuilder: (open) => IconButton(
                       icon: const GlyphIcon(Glyphs.chevronDown),
                       onPressed: open,
-                      tooltip: tr('Choose group', '选择分组'),
+                      tooltip: t.instances.chooseGroup,
                     ),
                     popupBuilder: (_) => PopupMenu(
                       items: [

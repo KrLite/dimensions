@@ -50,7 +50,7 @@ class _Downloads extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.colorScheme;
     return Tooltip(
-      message: tr('$count downloads', '下载 $count 次'),
+      message: t.modpacks.downloadCount(count: count),
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: colors.surfaceContainerHighest,
@@ -68,7 +68,10 @@ class _Downloads extends StatelessWidget {
                 color: colors.onSurfaceVariant,
               ),
               Text(
-                compactDownloads(count, tr('en', 'zh')),
+                compactDownloads(
+                  count,
+                  LocaleSettings.currentLocale.languageCode,
+                ),
                 style: AppTextStyle.footnote
                     .of(context)
                     .copyWith(color: colors.onSurfaceVariant),
@@ -260,9 +263,7 @@ class PackResults extends StatelessWidget {
                           if (retry != null)
                             TextButton(
                               onPressed: retry,
-                              child: Text(
-                                tr('Retry loading description', '重新加载介绍'),
-                              ),
+                              child: Text(t.modpacks.retryLoadingDescription),
                             )
                           else if (data == null)
                             const LinearProgressIndicator(),
@@ -306,7 +307,7 @@ class PackResults extends StatelessWidget {
     );
     if (url == null) return label;
     return Tooltip(
-      message: tr('Open author page', '打开作者主页'),
+      message: t.modpacks.openAuthorPage,
       child: PressSurface(
         shape: AppShape.sm,
         fill: const Color(0x00000000),
@@ -363,15 +364,15 @@ class _Links extends StatelessWidget {
       return (FontAwesomeIcons.paypal, 'PayPal');
     }
     return switch (name.toLowerCase()) {
-      'issues' => (FontAwesomeIcons.bug, tr('Issues', '问题反馈')),
+      'issues' => (FontAwesomeIcons.bug, t.modpacks.issues),
       'wiki' => (FontAwesomeIcons.book, 'Wiki'),
       'source' || 'source code' => (
         host == 'github.com' ? FontAwesomeIcons.github : FontAwesomeIcons.code,
-        tr('Source', '源代码'),
+        t.modpacks.source,
       ),
       'donate' ||
       'donation' ||
-      'sponsor' => (FontAwesomeIcons.heart, tr('Sponsor', '赞助')),
+      'sponsor' => (FontAwesomeIcons.heart, t.modpacks.sponsor),
       _ => (
         host == 'github.com' ? FontAwesomeIcons.github : FontAwesomeIcons.globe,
         name.isEmpty || name.contains('://') ? host : name,
@@ -381,7 +382,7 @@ class _Links extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final label = tr('Project links', '相关链接');
+    final label = t.modpacks.projectLinks;
     return IconButton(
       tooltip: label,
       icon: const GlyphIcon(Glyphs.more, size: 18),
@@ -494,7 +495,7 @@ class _ProjectLinkState extends State<_ProjectLink> {
     final url = widget.item.projectUrl;
     if (url == null) return widget.child;
     return Semantics(
-      label: tr('Open modpack page', '打开整合包主页'),
+      label: t.modpacks.openModpackPage,
       link: true,
       child: MouseRegion(
         onEnter: (_) => setState(() => hover = true),

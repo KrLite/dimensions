@@ -1,0 +1,10 @@
+{
+  "addAccount": "添加账户",
+  "cancelSignIn": "取消登录",
+  "changeSkin": "更换皮肤",
+  "continueInYourBrowser": "请在浏览器中继续",
+  "offlineAccount": "离线账户",
+  "removeAccount": "移除账户",
+  "signInWithMicrosoft": "使用 Microsoft 账户登录",
+  "signOut": "退出登录"
+}

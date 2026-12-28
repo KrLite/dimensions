@@ -1,0 +1,16 @@
+{
+  "advice": "建议：${advice: String}",
+  "enabledVersion": "已启用：${version: String}",
+  "errorOnLine": "第 ${line: int} 行出错",
+  "excerptError": "错误：本节选第 ${line: int} 行",
+  "excerptTitle": "Dimensions 运行日志（节选）",
+  "exportLog": "导出…",
+  "findOnModrinth": "查找依赖",
+  "findUpdate": "查找替代版本",
+  "loadingLog": "正在读取日志",
+  "logSaveFailed": "无法保存日志。",
+  "missing": "缺失",
+  "nextIssue": "下一项 ${index: int}/${count: int}",
+  "reportedVersion": "日志版本：${version: String}",
+  "text": "文本"
+}

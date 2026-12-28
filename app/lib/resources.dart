@@ -8,9 +8,9 @@ extension _ResourceViews on _LibraryState {
   Widget sectionPicker() => SegmentedControl<ResourceKind>(
     value: section,
     segments: [
-      (ResourceKind.instances, tr('Instances', '实例')),
-      (ResourceKind.worlds, tr('Worlds', '世界')),
-      (ResourceKind.servers, tr('Servers', '服务器')),
+      (ResourceKind.instances, t.resources.instances),
+      (ResourceKind.worlds, t.resources.worlds),
+      (ResourceKind.servers, t.resources.servers),
     ],
     onChanged: switchSection,
   );
@@ -109,7 +109,7 @@ extension _ResourceViews on _LibraryState {
                         Text(catalogError!),
                         TextButton(
                           onPressed: loadCatalog,
-                          child: Text(tr('Retry', '重试')),
+                          child: Text(t.common.retry),
                         ),
                       ],
                     ),
@@ -192,14 +192,14 @@ extension _ResourceViews on _LibraryState {
             alignment: Alignment.centerLeft,
             child: TextButton(
               onPressed: () => updateCatalog(() => compactResource = false),
-              child: Text(tr('Back', '返回')),
+              child: Text(t.common.back),
             ),
           ),
         details(item),
       ],
     );
     if (compact && compactResource && chosen != null) return detail(chosen);
-    final all = tr('All instances', '全部实例');
+    final all = t.common.allInstances;
     final side = Column(
       spacing: 10,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -214,8 +214,8 @@ extension _ResourceViews on _LibraryState {
                 controller: catalogSearch,
                 focusNode: searchFocus,
                 hintText: worlds
-                    ? tr('Search worlds', '搜索世界')
-                    : tr('Search servers', '搜索服务器'),
+                    ? t.resources.searchWorlds
+                    : t.resources.searchServers,
                 onChanged: (text) => updateCatalog(() {
                   list.query = text;
                   list.anchor = null;
@@ -228,7 +228,7 @@ extension _ResourceViews on _LibraryState {
             ),
             IconButton(
               key: ValueKey(loadingCatalog),
-              tooltip: tr('Refresh', '刷新'),
+              tooltip: t.common.refresh,
               icon: loadingCatalog
                   ? const ActivityIndicator()
                   : const GlyphIcon(_refreshIcon, size: 18),
@@ -285,13 +285,13 @@ extension _ResourceViews on _LibraryState {
               ? Center(
                   child: Text(
                     rows.isNotEmpty
-                        ? tr('No matches', '没有匹配结果')
+                        ? t.resources.noMatches
                         : worlds
-                        ? tr('No worlds', '还没有世界')
-                        : tr('No servers', '还没有服务器'),
+                        ? t.resources.noWorlds
+                        : t.resources.noServers,
                   ),
                 )
-              : _ResourceRows(
+              : ResourceRows(
                   key: ValueKey(section),
                   list: list,
                   scroll: scroll,
@@ -326,12 +326,12 @@ extension _ResourceViews on _LibraryState {
         if (worlds && names.isNotEmpty)
           TextButton(
             onPressed: () => restoreBackup(names),
-            child: Text(tr('Restore backup…', '恢复备份…')),
+            child: Text(t.resources.restoreBackup),
           )
         else if (!worlds)
           FilledButton(
             onPressed: () => editServer(names),
-            child: Text(tr('Add Server', '添加服务器')),
+            child: Text(t.resources.addServer),
           ),
       ],
     );
@@ -369,75 +369,4 @@ class _WorldIcon extends StatelessWidget {
       ),
     );
   }
-}
-
-class _ResourceRows extends StatefulWidget {
-  const _ResourceRows({
-    super.key,
-    required this.list,
-    required this.ids,
-    required this.builder,
-    required this.scroll,
-  });
-  final ResourceListState list;
-  final List<String> ids;
-  final IndexedWidgetBuilder builder;
-  final ScrollController scroll;
-  @override
-  State<_ResourceRows> createState() => _ResourceRowsState();
-}
-
-class _ResourceRowsState extends State<_ResourceRows> {
-  double get extent => 36 + MediaQuery.textScalerOf(context).scale(32);
-  @override
-  void initState() {
-    super.initState();
-    restore();
-  }
-
-  @override
-  void didUpdateWidget(_ResourceRows oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!listEquals(widget.ids, oldWidget.ids)) restore();
-  }
-
-  void restore() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !widget.scroll.hasClients) return;
-      final anchor = widget.list.anchor;
-      final index = widget.ids.indexOf(
-        anchor?.id ?? widget.list.selection.firstOrNull ?? '',
-      );
-      if (index < 0) return;
-      final pos = widget.scroll.position;
-      final offset = index * extent + (anchor?.offset ?? 0);
-      widget.scroll.jumpTo(offset.clamp(0.0, pos.maxScrollExtent));
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) =>
-      NotificationListener<ScrollUpdateNotification>(
-        onNotification: (event) {
-          final pixels = event.metrics.pixels.clamp(
-            0.0,
-            event.metrics.maxScrollExtent,
-          );
-          final index = (pixels / extent).floor().clamp(
-            0,
-            widget.ids.length - 1,
-          );
-          widget.list.anchor = (
-            id: widget.ids[index],
-            offset: pixels - index * extent,
-          );
-          return false;
-        },
-        child: ListView.builder(
-          controller: widget.scroll,
-          itemCount: widget.ids.length,
-          itemExtent: extent,
-          itemBuilder: widget.builder,
-        ),
-      );
 }

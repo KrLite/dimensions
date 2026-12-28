@@ -164,10 +164,7 @@ class _Step extends StatelessWidget {
       ),
     );
     return Semantics(
-      label: tr(
-        'Step $number of $count, $label',
-        '第 $number 步，共 $count 步，$label',
-      ),
+      label: t.common.stepProgress(number: number, count: count, label: label),
       liveRegion: active,
       header: active,
       button: onPressed != null,

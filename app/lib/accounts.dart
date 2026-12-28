@@ -76,14 +76,14 @@ class _AccountsPanel extends StatelessWidget {
                         Expanded(
                           child: Text(
                             signingIn
-                                ? tr('Continue in your browser', '请在浏览器中继续')
-                                : tr('Add account', '添加账户'),
+                                ? t.accounts.continueInYourBrowser
+                                : t.accounts.addAccount,
                             style: context.listTitleStyle,
                           ),
                         ),
                         if (signingIn)
                           _DismissButton(
-                            label: tr('Cancel sign-in', '取消登录'),
+                            label: t.accounts.cancelSignIn,
                             onPressed: cancel,
                           )
                         else
@@ -95,11 +95,11 @@ class _AccountsPanel extends StatelessWidget {
                 popupBuilder: (_) => PopupMenu(
                   items: [
                     PopupMenuItem(
-                      label: tr('Sign in with Microsoft', '使用 Microsoft 账户登录'),
+                      label: t.accounts.signInWithMicrosoft,
                       onPressed: login,
                     ),
                     PopupMenuItem(
-                      label: tr('Add offline account', '添加离线账户'),
+                      label: t.common.addOfflineAccount,
                       onPressed: offline,
                     ),
                   ],
@@ -193,7 +193,7 @@ class _AccountCardState extends State<_AccountCard> {
                           overflow: TextOverflow.ellipsis,
                         ),
                         Text(
-                          p.local ? tr('Offline', '离线账户') : 'Microsoft',
+                          p.local ? t.accounts.offlineAccount : 'Microsoft',
                           style: context.listSubtitleStyle.copyWith(
                             color: p.selected
                                 ? colors.onPrimaryContainer.withValues(
@@ -236,8 +236,8 @@ class _AccountCardState extends State<_AccountCard> {
                       opacity: remove ? 1 : 0,
                       child: _DismissButton(
                         label: p.local
-                            ? tr('Remove account', '移除账户')
-                            : tr('Sign out', '退出登录'),
+                            ? t.accounts.removeAccount
+                            : t.accounts.signOut,
                         onPressed: () => widget.choose(p, true),
                       ),
                     ),
@@ -281,7 +281,8 @@ class _PlayerHeadState extends State<_PlayerHead> {
       try {
         final current = await offlineSkin(preview: _preview, id: profile.id);
         if (mounted) apply(current);
-      } on AnyhowException catch (error) {
+      } catch (error) {
+        if (!_isBridgeError(error)) rethrow;
         if (mounted) await widget.guard(() => Future.error(error));
       }
       return;
@@ -289,7 +290,8 @@ class _PlayerHeadState extends State<_PlayerHead> {
     String? path;
     try {
       path = await accountSkin(preview: _preview, id: profile.id);
-    } on AnyhowException {
+    } catch (error) {
+      if (!_isBridgeError(error)) rethrow;
       // An online profile can still use its default skin without a network.
     }
     if (mounted) {
@@ -321,7 +323,7 @@ class _PlayerHeadState extends State<_PlayerHead> {
     if (source == null) return const SizedBox.square(dimension: 44);
     final child = _SkinFace(source, key: ObjectKey(source), size: 44);
     if (!widget.profile.local) return IgnorePointer(child: child);
-    final label = tr('Change skin', '更换皮肤');
+    final label = t.accounts.changeSkin;
     return Tooltip(
       message: label,
       child: Semantics(

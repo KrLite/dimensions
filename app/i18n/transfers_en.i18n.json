@@ -1,0 +1,13 @@
+{
+  "confirmQuitSession": "Quit ${title: String}?",
+  "gameWindowUnavailable": "Game window unavailable. Use the system window switcher.",
+  "noDownloads": "No downloads",
+  "quitGame": "Quit Game",
+  "remainingSize": "${remaining: String} left",
+  "requestQuitGame": "Quit Game…",
+  "resume": "Resume",
+  "saveWorldBeforeQuit": "Save your world first. Dimensions will ask Minecraft to quit.",
+  "showGame": "Show Game",
+  "verified": "Verified",
+  "verifiedSpeed": "${speed: String}/s verified"
+}

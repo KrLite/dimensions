@@ -1,0 +1,31 @@
+{
+  "changeJdk": "Change…",
+  "chooseGradleProject": "Open Gradle Project…",
+  "confirmTrust": "Trust this project?",
+  "discoverTasks": "Discover Tasks…",
+  "discoveringTasks": "Discovering tasks…",
+  "discoveryFailed": "Discovery failed",
+  "discoveryStopped": "Discovery stopped",
+  "filterTasks": "Filter tasks",
+  "forgetProject": "Forget ${root: String}",
+  "loadingProjects": "Loading projects",
+  "noMatchingTasks": "No matches",
+  "noTasksFound": "No tasks found",
+  "openGradleProject": "Open Gradle Project",
+  "recentlyRun": "Recently run",
+  "runTask": "Run ${task: String}",
+  "runningTask": "Running ${task: String}",
+  "stop": "Stop",
+  "stopping": "Stopping…",
+  "systemJdk": "System JDK…",
+  "taskCount": {
+    "one": "1 task",
+    "other": "$count tasks"
+  },
+  "taskFailed": "${task: String} failed",
+  "taskStopped": "${task: String} stopped",
+  "taskSucceeded": "${task: String} succeeded",
+  "trustDiscover": "Trust & Discover",
+  "trustWarning": "The Gradle wrapper and build scripts execute code on your computer, even when listing tasks.",
+  "useSystemJdk": "Use system JDK"
+}

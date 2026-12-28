@@ -1,5 +1,25 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:dimensions/panorama.dart';
 import 'package:dimensions/src/resource_library.dart';
+import 'package:dimensions/src/rust/frb_generated.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+class _Artwork extends Fake implements RustLibApi {
+  final requests = <Completer<List<String>>>[];
+
+  @override
+  Future<List<String>> crateApiPanorama({
+    required String version,
+    required bool preview,
+  }) {
+    final request = Completer<List<String>>();
+    requests.add(request);
+    return request.future;
+  }
+}
 
 void main() {
   const instances = ResourceKind.instances;
@@ -132,6 +152,119 @@ void main() {
     expect(list.selection, {'b'});
     expect(list.anchor, isNull);
     expect(library.sessions, isEmpty);
+  });
+
+  testWidgets('same-tab return restores the retained viewport only once', (
+    tester,
+  ) async {
+    library.show(worlds);
+    final scroll = ScrollController(keepScrollOffset: false);
+    addTearDown(scroll.dispose);
+    final ids = List.generate(40, (i) => 'world-$i');
+    Future<void> show() => tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Visibility(
+          visible: library.focused == null,
+          maintainState: true,
+          child: ResourceRows(
+            list: library[worlds],
+            ids: ids,
+            scroll: scroll,
+            builder: (_, index) => Text(ids[index]),
+          ),
+        ),
+      ),
+    );
+
+    await show();
+    final position = scroll.position;
+    for (final origin in [0.0, 311.5]) {
+      scroll.jumpTo(origin);
+      final game = library.startSession('game');
+      library.markRunning(game);
+      await show();
+      library.show(worlds);
+      await show();
+      scroll.jumpTo(780);
+      await show();
+      expect(scroll.offset, 780);
+      library.focusSession(game);
+      await show();
+      library.finish(game);
+      await show();
+      expect(scroll.position, same(position));
+      expect(scroll.offset, origin);
+      scroll.jumpTo(490);
+      await show();
+      expect(scroll.offset, 490);
+    }
+  });
+
+  testWidgets('panorama retries only on resume or renewed visibility', (
+    tester,
+  ) async {
+    final api = _Artwork();
+    RustLib.initMock(api: api);
+    addTearDown(RustLib.dispose);
+    const fallback = Key('fallback');
+    Future<void> show({bool visible = true}) => tester.pumpWidget(
+      TickerMode(
+        enabled: visible,
+        child: MediaQuery(
+          data: const MediaQueryData(disableAnimations: true),
+          child: Panorama(
+            version: 'offline',
+            preview: true,
+            transient: true,
+            fallback: const SizedBox(key: fallback),
+          ),
+        ),
+      ),
+    );
+    Future<void> supply(String path, int height) async {
+      final image = await tester.runAsync(
+        () => createTestImage(height: height),
+      );
+      final key = await ResizeImage(
+        FileImage(File(path)),
+        width: 512,
+      ).obtainKey(ImageConfiguration.empty);
+      imageCache.putIfAbsent(
+        key,
+        () => OneFrameImageStreamCompleter(
+          Future.value(ImageInfo(image: image!)),
+        ),
+      );
+      api.requests.last.complete(List.filled(6, path));
+      await tester.pumpAndSettle();
+    }
+
+    const dwell = Duration(milliseconds: 450);
+    await show();
+    await tester.pump(dwell);
+    api.requests.single.completeError('offline');
+    await tester.pump();
+    await show();
+    await tester.pump(dwell);
+    expect(api.requests, hasLength(1));
+    expect(find.byKey(fallback), findsOneWidget);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump(dwell);
+    expect(api.requests, hasLength(2));
+    await supply('malformed', 2);
+    expect(find.byKey(fallback), findsOneWidget);
+    await show(visible: false);
+    await tester.pump(dwell);
+    expect(api.requests, hasLength(2));
+    await show();
+    await tester.pump(dwell);
+    expect(api.requests, hasLength(3));
+    await supply('square', 1);
+    expect(find.byKey(fallback), findsNothing);
+    expect(find.byType(CustomPaint), findsOneWidget);
   });
 
   test('background events never navigate or roll back newer edits', () {

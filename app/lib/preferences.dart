@@ -239,7 +239,9 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
     );
     try {
       await widget.guard(() async {
-        await settingsSave(preview: _preview, value: next);
+        await pendingWrites.run(
+          () => settingsSave(preview: _preview, value: next),
+        );
         _preferences.value = next;
       });
     } finally {
@@ -255,28 +257,23 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
   Future<void> move(String destination) async {
     if (destination == widget.config.games) return;
     final label = destination.isEmpty
-        ? tr('the default folder', '默认目录')
+        ? t.preferences.defaultFolderDescription
         : destination;
     final ok = await showFloatingDialog<bool>(
       context: context,
       child: AlertDialog(
-        title: tr('Move all game files?', '移动所有游戏文件？'),
+        title: t.preferences.confirmMoveGameFiles,
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: Text(tr('Cancel', '取消')),
+            child: Text(t.common.cancel),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: Text(tr('Move', '移动')),
+            child: Text(t.preferences.move),
           ),
         ],
-        child: Text(
-          tr(
-            'Close all games first. Worlds, mods and settings will move to $label. Choose the same disk.',
-            '请先关闭所有游戏。存档、模组和配置将移动到$label。请选择同一磁盘。',
-          ),
-        ),
+        child: Text(t.preferences.moveGameFilesWarning(label: label)),
       ),
     );
     if (ok == true && mounted) await save(games: destination);
@@ -294,17 +291,12 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
   }
 
   Future<void> pickJava([int? expected]) => widget.guard(() async {
-    final path = await getDirectoryPath(
-      confirmButtonText: tr('Choose JDK', '选择 JDK'),
-    );
+    final path = await getDirectoryPath(confirmButtonText: t.common.chooseJdk);
     if (path == null || !mounted) return;
     final major = await javaRuntimeMajor(path: path);
     if (!mounted) return;
     if (expected != null && major != expected) {
-      throw tr(
-        'Choose Java $expected. This folder contains Java $major.',
-        '请选择 Java $expected。此目录包含 Java $major。',
-      );
+      throw t.preferences.wrongJavaVersion(expected: expected, major: major);
     }
     await setJava(major, path);
   });
@@ -312,22 +304,22 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
   Widget location(String title, String value, {int? java}) {
     Future<void> pickFolder() => widget.guard(() async {
       final path = await getDirectoryPath(
-        confirmButtonText: tr('Choose', '选择'),
+        confirmButtonText: t.preferences.choose,
       );
       if (!mounted || path == null) return;
       final folder = _preview ? 'Dimensions Preview Games' : 'Dimensions Games';
       await move('$path${Platform.pathSeparator}$folder');
     });
     final automatic = java == null
-        ? tr('Default folder', '默认目录')
-        : tr('Automatic', '自动');
+        ? t.preferences.defaultFolder
+        : t.preferences.automatic;
     return _SettingMenu<String>(
       glyph: java == null ? _folder : _coffee,
       title: title,
       subtitle: value.isEmpty ? automatic : value,
       enabled: java != null || !widget.locked,
       selected: value.isEmpty ? 'default' : 'custom',
-      choices: {'default': automatic, 'custom': tr('Choose folder…', '选取文件夹…')},
+      choices: {'default': automatic, 'custom': t.preferences.chooseFolder},
       onChanged: (key) {
         if (key == 'custom') {
           java == null ? pickFolder() : pickJava(java);
@@ -342,21 +334,21 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
   Widget build(BuildContext context) {
     final config = widget.config;
     final memory = editing ?? config.memoryMb.toDouble();
-    final system = tr('System', '跟随系统');
+    final system = t.preferences.system;
     return AbsorbPointer(
       absorbing: saving,
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
         children: [
           _SettingsGroup(
-            title: tr('Appearance', '外观'),
+            title: t.preferences.appearance,
             children: [
               _Appearance(
                 value: config.appearance,
                 select: (v) => save(appearance: v),
               ),
               _AppIconPicker(
-                title: tr('App icon', '应用图标'),
+                title: t.preferences.appIcon,
                 value: config.appIcon,
                 select: (v) => save(appIcon: v),
               ),
@@ -364,7 +356,7 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
                 duration: const Duration(milliseconds: 210),
                 child: config.appearance == 'system'
                     ? _AppIconPicker(
-                        title: tr('Dark mode app icon', '深色模式应用图标'),
+                        title: t.preferences.darkModeAppIcon,
                         value: config.darkAppIcon,
                         enabled: config.useDarkAppIcon,
                         toggle: (v) => save(useDarkAppIcon: v),
@@ -375,18 +367,18 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
               _SettingMenu<String>(
                 glyph: _globe,
                 separateFirst: true,
-                title: tr('Language', '语言'),
+                title: t.preferences.language,
                 choices: {'system': system, 'zh': '简体中文', 'en': 'English'},
                 selected: config.language,
                 onChanged: (v) => save(language: v),
               ),
               _SettingMenu<String>(
                 glyph: _activity,
-                title: tr('Motion', '动画效果'),
+                title: t.preferences.motion,
                 choices: {
-                  'full': tr('Full', '完整'),
-                  'reduced': tr('Reduced', '减弱'),
-                  'off': tr('Off', '关闭'),
+                  'full': t.preferences.full,
+                  'reduced': t.preferences.reduced,
+                  'off': t.preferences.off,
                 },
                 selected: config.motion,
                 onChanged: (v) => save(motion: v),
@@ -394,25 +386,25 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
             ],
           ),
           _SettingsGroup(
-            title: tr('Runtime', '游戏运行'),
+            title: t.preferences.runtime,
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
                 child: _MemorySlider(
-                  title: tr('Memory for new instances', '新实例默认内存'),
+                  title: t.preferences.memoryForNewInstances,
                   value: memory,
                   onChanged: (v) => setState(() => editing = v),
                   onEnd: (v) => save(memory: v.round()),
                 ),
               ),
-              location(tr('Game files', '游戏目录'), config.games),
+              location(t.preferences.gameDirectory, config.games),
               PressSurface(
                 shape: AppShape.none,
                 fill: const Color(0x00000000),
                 onPressed: () => setState(() => showJava = !showJava),
                 child: ListRow(
                   leading: const GlyphIcon(_coffee, size: 20),
-                  title: Text(tr('Java runtimes', 'Java 运行时')),
+                  title: Text(t.preferences.javaRuntimes),
                   trailing: AnimatedRotation(
                     turns: showJava ? .25 : 0,
                     duration: context.motionDuration(
@@ -439,7 +431,7 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
                             child: TextButton.icon(
                               onPressed: () => pickJava(),
                               icon: const GlyphIcon(_plus, size: 18),
-                              label: Text(tr('Add Java…', '添加 Java…')),
+                              label: Text(t.preferences.addJava),
                             ),
                           ),
                         ],
@@ -448,11 +440,11 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
             ],
           ),
           _SettingsGroup(
-            title: tr('Game downloads', '游戏下载'),
+            title: t.preferences.gameDownloads,
             children: [
               _SettingMenu<bool>(
                 glyph: downloadGlyph,
-                title: tr('Preferred source', '优先下载源'),
+                title: t.preferences.preferredSource,
                 choices: const {true: 'BMCLAPI', false: 'Mojang'},
                 selected: widget.mirror,
                 onChanged: widget.onMirror,
@@ -461,13 +453,13 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
             ],
           ),
           _SettingsGroup(
-            title: tr('Developer tools', '开发工具'),
+            title: t.preferences.developerTools,
             children: [
               Card(
                 onPressed: widget.onGradle,
                 child: ListRow(
                   leading: const GlyphIcon(_terminal),
-                  title: Text(tr('Gradle tasks', 'Gradle 任务')),
+                  title: Text(t.preferences.gradleTasks),
                   trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
                 ),
               ),
@@ -687,15 +679,15 @@ class _NetworkOptionsState extends State<_NetworkOptions> {
     final result = await showFloatingDialog<String>(
       context: context,
       child: AlertDialog(
-        title: tr('HTTP or HTTPS proxy', 'HTTP 或 HTTPS 代理'),
+        title: t.preferences.httpOrHttpsProxy,
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: Text(tr('Cancel', '取消')),
+            child: Text(t.common.cancel),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, input.text.trim()),
-            child: Text(tr('Save', '保存')),
+            child: Text(t.common.save),
           ),
         ],
         child: TextField(
@@ -720,7 +712,7 @@ class _NetworkOptionsState extends State<_NetworkOptions> {
             onPressed: () => setState(() {
               current = downloadSettings(preview: _preview);
             }),
-            child: Text(tr('Retry', '重试')),
+            child: Text(t.common.retry),
           ),
         );
       }
@@ -743,12 +735,12 @@ class _NetworkOptionsState extends State<_NetworkOptions> {
           children: [
             _SettingMenu<String>(
               glyph: _globe,
-              title: tr('Download proxy', '下载代理'),
+              title: t.preferences.downloadProxy,
               selected: kind,
               choices: {
-                'system': tr('System', '跟随系统'),
-                'direct': tr('Direct', '直连'),
-                'custom': tr('Custom…', '自定义…'),
+                'system': t.preferences.system,
+                'direct': t.preferences.direct,
+                'custom': t.preferences.customProxy,
               },
               subtitle: kind == 'custom' ? proxy : null,
               onChanged: (v) {
@@ -762,7 +754,7 @@ class _NetworkOptionsState extends State<_NetworkOptions> {
             ListRow(
               minHeight: 54,
               leading: const GlyphIcon(_folder, size: 20),
-              title: Text(tr('Use cached files only', '仅使用已缓存的文件')),
+              title: Text(t.preferences.useCachedFilesOnly),
               trailing: Switch(
                 value: config.offline,
                 onChanged: (v) => update(config, offline: v),
@@ -789,7 +781,7 @@ Future<void> _applyAppIcon(String id) async {
   const channel = MethodChannel('dev.krlite.dimensions/icon');
   final path = _iconFolder.resolve('$id.${Platform.isWindows ? 'ico' : 'png'}');
   if (await channel.invokeMethod<bool>('set', path.toFilePath()) != true) {
-    throw tr('Could not change the app icon.', '无法更改应用图标。');
+    throw t.preferences.iconChangeFailed;
   }
 }
 
@@ -810,14 +802,14 @@ class _AppIconPicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final names = {
-      'obsidian': tr('Obsidian', '黑曜石'),
-      'black_wool': tr('Black Wool', '黑色羊毛'),
-      'blackstone': tr('Blackstone', '黑石'),
-      'bedrock': tr('Bedrock', '基岩'),
-      'andesite': tr('Andesite', '安山岩'),
-      'diorite': tr('Diorite', '闪长岩'),
-      'calcite': tr('Calcite', '方解石'),
-      'white_wool': tr('White Wool', '白色羊毛'),
+      'obsidian': t.preferences.obsidian,
+      'black_wool': t.preferences.blackWool,
+      'blackstone': t.preferences.blackstone,
+      'bedrock': t.preferences.bedrock,
+      'andesite': t.preferences.andesite,
+      'diorite': t.preferences.diorite,
+      'calcite': t.preferences.calcite,
+      'white_wool': t.preferences.whiteWool,
     };
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
@@ -923,9 +915,9 @@ class _Appearance extends StatelessWidget {
         spacing: 8,
         children: [
           for (final (key, label) in [
-            ('system', tr('System', '跟随系统')),
-            ('light', tr('Light', '浅色')),
-            ('dark', tr('Dark', '深色')),
+            ('system', t.preferences.system),
+            ('light', t.preferences.light),
+            ('dark', t.preferences.dark),
           ])
             Expanded(
               child: PressSurface(

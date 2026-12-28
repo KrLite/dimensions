@@ -65,37 +65,36 @@ const _fps = 24;
 const _turn = Duration(minutes: 6);
 final _framesPerTurn = _fps * _turn.inSeconds;
 
-int _frameAt(int ms) => ms * _fps ~/ Duration.millisecondsPerSecond;
+int panoramaFrameAt(int ms) => ms * _fps ~/ Duration.millisecondsPerSecond;
 
-double _turnsAt(int frame) => frame % _framesPerTurn / _framesPerTurn;
+double panoramaTurnsAt(int frame) => frame % _framesPerTurn / _framesPerTurn;
 
 class _PanoramaState extends State<Panorama> {
   final _pan = ValueNotifier<double>(0);
   final _clock = Stopwatch();
   late final AppLifecycleListener _lifecycle;
   Timer? _frame, _dwell;
-  List<ui.ImageShader>? _faces;
+  Object? _loading;
   _PanoramaPainter? _painter;
-  bool _visible = false, _reduceMotion = false;
+  bool _visible = false, _active = false, _reduceMotion = false;
 
   @override
   void initState() {
     super.initState();
-    assert(_testProjection());
-    _lifecycle = AppLifecycleListener(onStateChange: (_) => _sync());
+    _lifecycle = AppLifecycleListener(
+      onStateChange: (state) =>
+          _sync(retry: state == AppLifecycleState.resumed),
+    );
   }
 
   @override
   void didUpdateWidget(Panorama oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.version != widget.version ||
-        oldWidget.preview != widget.preview) {
-      _dwell?.cancel();
-      _dwell = null;
-      _releaseFaces();
-      _faces = null;
-    }
-    _sync();
+    final changed =
+        oldWidget.version != widget.version ||
+        oldWidget.preview != widget.preview;
+    if (changed) _releaseFaces();
+    _sync(retry: changed || (oldWidget.transient && !widget.transient));
   }
 
   @override
@@ -106,7 +105,7 @@ class _PanoramaState extends State<Panorama> {
     _sync();
   }
 
-  void _sync() {
+  void _sync({bool retry = false}) {
     final state = WidgetsBinding.instance.lifecycleState;
     // On desktop an inactive window can still be fully visible.
     final active =
@@ -114,17 +113,19 @@ class _PanoramaState extends State<Panorama> {
         (state == null ||
             state == AppLifecycleState.resumed ||
             state == AppLifecycleState.inactive);
-    final load = active && _faces == null;
-    if (load &&
-        widget.transient &&
-        _source(widget.version, widget.preview).files == null) {
-      // Scrubbing past a card must not start a jar download.
-      _dwell ??= Timer(const Duration(milliseconds: 450), _load);
-    } else {
-      _dwell?.cancel();
-      _dwell = null;
-      if (load) _load();
+    // Rebuilds alone must not keep retrying unavailable artwork.
+    if (!active) {
+      _cancelDwell();
+    } else if ((!_active || retry) && _loading == null && _painter == null) {
+      if (widget.transient &&
+          _source(widget.version, widget.preview).files == null) {
+        // Scrubbing past a card must not start a jar download.
+        _dwell ??= Timer(const Duration(milliseconds: 450), _load);
+      } else {
+        _load();
+      }
     }
+    _active = active;
     if (active && !_reduceMotion && _painter != null) {
       if (_frame == null) {
         _clock.start();
@@ -141,30 +142,36 @@ class _PanoramaState extends State<Panorama> {
   // Absolute deadlines skip missed frames without drifting or counting pauses.
   void _tick() {
     final ms = _clock.elapsedMilliseconds;
-    final frame = _frameAt(ms);
-    _pan.value = _turnsAt(frame);
+    final frame = panoramaFrameAt(ms);
+    _pan.value = panoramaTurnsAt(frame);
     final next = ((frame + 1) * Duration.millisecondsPerSecond / _fps).ceil();
     _frame = Timer(Duration(milliseconds: next - ms), _tick);
   }
 
+  void _cancelDwell() {
+    _dwell?.cancel();
+    _dwell = null;
+  }
+
   Future<void> _load() async {
-    final faces = _faces = <ui.ImageShader>[];
+    _cancelDwell();
+    final ticket = _loading = Object();
     final source = _source(widget.version, widget.preview);
     final request = source.files ??= source.open(
       widget.version,
       widget.preview,
     );
-    final files = await request;
-    if (files == null) {
-      if (source.files == request) source.files = null;
-      return;
-    }
-    // Resolve all six streams together, preserving cube order even when a
-    // thumbnail is already decoded. Ignore stale completions after A → B → A.
-    if (!mounted || faces != _faces) return;
-    final frames = await Future.wait(files.map(_firstFrame));
+    List<ImageInfo?>? frames;
     try {
-      if (!mounted || faces != _faces) return;
+      final files = await request;
+      if (files == null) {
+        if (source.files == request) source.files = null;
+        return;
+      }
+      // A → B → A can reuse the same source request, but not the same view.
+      if (_loading != ticket) return;
+      frames = await Future.wait(files.map(_firstFrame));
+      if (_loading != ticket || source.files != request) return;
       final edge = frames.first?.image.width;
       if (edge == null ||
           frames.any(
@@ -176,6 +183,7 @@ class _PanoramaState extends State<Panorama> {
       }
       final local = Matrix4.diagonal3Values(2 / edge, 2 / edge, 1)
         ..setTranslationRaw(-1, -1, 0);
+      final faces = <ui.ImageShader>[];
       for (final frame in frames) {
         faces.add(
           ui.ImageShader(
@@ -187,15 +195,18 @@ class _PanoramaState extends State<Panorama> {
           ),
         );
       }
+      // The initial view looks closest to the center of the second face.
+      source.thumbnail.value = files[1];
+      setState(() => _painter = _PanoramaPainter(faces, _pan));
+      _sync();
     } finally {
-      for (final frame in frames) {
-        frame?.dispose();
+      if (_loading == ticket) _loading = null;
+      if (frames != null) {
+        for (final frame in frames) {
+          frame?.dispose();
+        }
       }
     }
-    // The initial view looks closest to the center of the second face.
-    source.thumbnail.value = files[1];
-    setState(() => _painter = _PanoramaPainter(faces, _pan));
-    _sync();
   }
 
   Future<ImageInfo?> _firstFrame(FileImage file) {
@@ -222,8 +233,10 @@ class _PanoramaState extends State<Panorama> {
   }
 
   void _releaseFaces() {
+    _cancelDwell();
+    _loading = null;
+    final faces = _painter?.faces;
     _painter = null;
-    final faces = _faces;
     if (faces == null) return;
     for (final face in faces) {
       face.dispose();
@@ -234,7 +247,6 @@ class _PanoramaState extends State<Panorama> {
   @override
   void dispose() {
     _lifecycle.dispose();
-    _dwell?.cancel();
     _frame?.cancel();
     _pan.dispose();
     _releaseFaces();
@@ -274,7 +286,7 @@ class _PanoramaPainter extends CustomPainter {
 
   final List<ui.ImageShader> faces;
   final ValueListenable<double> pan;
-  final _projection = _Projection();
+  final _projection = PanoramaProjection();
   final _paint = Paint()..isAntiAlias = false;
 
   @override
@@ -314,7 +326,7 @@ class _PanoramaPainter extends CustomPainter {
       faces != oldDelegate.faces || pan != oldDelegate.pan;
 }
 
-class _Projection {
+class PanoramaProjection {
   final matrix = Matrix4.identity().storage;
   final _points = Float32List(10);
 
@@ -370,35 +382,4 @@ class _Projection {
     }
     return count < 6 ? null : Float32List.sublistView(_points, 0, count);
   }
-}
-
-bool _testProjection() {
-  assert(_frameAt(41) == 0 && _frameAt(42) == 1);
-  assert(_frameAt(999) == 23 && _frameAt(1000) == 24);
-  assert(_turnsAt(_frameAt(90000)) == .25);
-  assert(_turnsAt(_frameAt(_turn.inMilliseconds)) == 0);
-  final projection = _Projection();
-  Offset project(int face, double u, double v) {
-    projection.orient(face, .8, .6);
-    return MatrixUtils.transformPoint(
-      Matrix4.fromFloat64List(projection.matrix),
-      Offset(u, v),
-    );
-  }
-
-  // Off-center samples distinguish reversed edges from correctly joined ones.
-  assert(project(0, 1, -.5) == project(1, -1, -.5));
-  assert(project(0, -1, .5) == project(3, 1, .5));
-  assert(project(1, 1, .5) == project(2, -1, .5));
-  assert(project(0, .5, -1) == project(4, .5, 1));
-  assert(project(0, .5, 1) == project(5, .5, -1));
-  assert(project(1, .5, -1) == project(4, 1, -.5));
-  assert(project(2, .5, -1) == project(4, -.5, -1));
-  assert(project(3, -.5, 1) == project(5, -1, .5));
-  projection.orient(2, 1, 0);
-  assert(projection.clip() == null);
-  projection.orient(3, 1, 0);
-  final left = projection.clip()!;
-  assert(left[0] == .25 && left[2] == 1 && left[6] == .25);
-  return true;
 }

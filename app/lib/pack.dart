@@ -14,6 +14,7 @@ import 'identity.dart';
 import 'pack_controls.dart';
 import 'pack_filter_menu.dart';
 import 'pack_results.dart';
+import 'pending_writes.dart';
 import 'src/rust/api.dart';
 import 'strings.dart';
 
@@ -23,7 +24,7 @@ Future<Instance?> importPack(BuildContext context, bool preview) async {
     file = await openFile(
       acceptedTypeGroups: [
         XTypeGroup(
-          label: tr('Modpack', '整合包'),
+          label: t.modpacks.modpack,
           extensions: const ['mrpack', 'zip'],
         ),
       ],
@@ -32,7 +33,7 @@ Future<Instance?> importPack(BuildContext context, bool preview) async {
     if (!context.mounted) return null;
     return showFloatingDialog<Instance>(
       context: context,
-      child: _ImportError(tr('Could not open the file picker.', '无法打开文件选择器。')),
+      child: _ImportError(t.modpacks.filePickerFailed),
     );
   }
   if (file == null || !context.mounted) return null;
@@ -208,13 +209,10 @@ class _PackBrowserState extends State<PackBrowser> {
     final order = sort.key;
     final picked = tags;
     load(
-      tr('Searching $provider', '正在搜索 $provider'),
+      t.modpacks.searchingProvider(provider: provider),
       () async {
         if (cf && !await curseforgeConfigured()) {
-          throw tr(
-            'CurseForge is not configured. You can import a local ZIP.',
-            '尚未配置 CurseForge，可导入本地 ZIP 整合包。',
-          );
+          throw t.modpacks.curseForgeNotConfigured;
         }
         return searchModpacks(
           query: text,
@@ -250,7 +248,7 @@ class _PackBrowserState extends State<PackBrowser> {
     releases = const [];
     project = item;
     load(
-      tr('Loading versions', '正在加载版本'),
+      t.common.loadingVersions,
       () => widget.curseforge
           ? curseforgeReleases(
               kind: 'modpack',
@@ -305,7 +303,7 @@ class _PackBrowserState extends State<PackBrowser> {
     if (activity != null) return;
     downloading = true;
     load(
-      tr('Downloading modpack', '正在下载整合包'),
+      t.modpacks.downloadingModpack,
       () => widget.curseforge
           ? fetchCurseforge(
               kind: 'modpack',
@@ -339,7 +337,7 @@ class _PackBrowserState extends State<PackBrowser> {
     }
     if (!mounted || ticket != request) return;
     setState(() {
-      error = tr('Could not open the browser.', '无法打开浏览器。');
+      error = t.modpacks.browserOpenFailed;
       retry = () => openLink(value);
     });
   }
@@ -355,10 +353,10 @@ class _PackBrowserState extends State<PackBrowser> {
           ? 2
           : 1,
       labels: [
-        tr('New Instance', '新建实例'),
+        t.common.newInstance,
         provider,
-        tr('Pack version', '整合包版本'),
-        tr('Instance details', '实例信息'),
+        t.modpacks.packVersion,
+        t.common.instanceDetails,
       ],
       wide: item == null,
       busy: installing,
@@ -409,9 +407,8 @@ class _PackBrowserState extends State<PackBrowser> {
                               controller: query,
                               autofocus: true,
                               autocorrect: false,
-                              hintText: tr(
-                                'Search $provider modpacks',
-                                '搜索 $provider 整合包',
+                              hintText: t.modpacks.searchModpacks(
+                                provider: provider,
                               ),
                               height: 40,
                               fill: context.colorScheme.surfaceContainerHigh,
@@ -426,7 +423,7 @@ class _PackBrowserState extends State<PackBrowser> {
                             onPressed: canChoose
                                 ? () => versions(preview!)
                                 : null,
-                            child: Text(tr('Choose Version', '选择版本')),
+                            child: Text(t.modpacks.chooseVersion),
                           )
                         : FilledButton(
                             key: ValueKey(('download', canDownload)),
@@ -435,8 +432,8 @@ class _PackBrowserState extends State<PackBrowser> {
                                 : null,
                             child: Text(
                               downloading
-                                  ? tr('Downloading…', '正在下载…')
-                                  : tr('Download', '下载'),
+                                  ? t.modpacks.downloading
+                                  : t.modpacks.download,
                             ),
                           ),
                   ),
@@ -459,7 +456,7 @@ class _PackBrowserState extends State<PackBrowser> {
     }
     if (retry != null) {
       return Center(
-        child: TextButton(onPressed: retry, child: Text(tr('Retry', '重试'))),
+        child: TextButton(onPressed: retry, child: Text(t.common.retry)),
       );
     }
     return Center(
@@ -480,7 +477,7 @@ class _PackBrowserState extends State<PackBrowser> {
   Widget results() {
     final selected = preview;
     if (selected == null || stale && activity == null) {
-      return status(tr('No matching modpacks', '没有匹配的整合包'));
+      return status(t.modpacks.noMatchingModpacks);
     }
     return Stack(
       fit: StackFit.expand,
@@ -498,7 +495,7 @@ class _PackBrowserState extends State<PackBrowser> {
               ? TextButton(
                   key: ValueKey(activity == null),
                   onPressed: activity == null ? loadPage : null,
-                  child: Text(tr('Load more', '加载更多')),
+                  child: Text(t.modpacks.loadMore),
                 )
               : null,
         ),
@@ -516,7 +513,7 @@ class _PackBrowserState extends State<PackBrowser> {
   Widget versionList() {
     final releases = this.releases;
     final selectedId = selectedRelease?.id;
-    if (releases.isEmpty) return status(tr('No versions available', '暂无可用版本'));
+    if (releases.isEmpty) return status(t.modpacks.noVersionsAvailable);
     return FadedScroll(
       child: ListView.separated(
         key: PageStorageKey(('versions', project!.id)),
@@ -606,20 +603,17 @@ class _PackBrowserState extends State<PackBrowser> {
 String _packError(String provider, Object e) {
   final message = e is AnyhowException ? e.message : e.toString();
   if (message.contains('Modpack file read timed out')) {
-    return tr('The modpack download stalled.', '$provider 整合包下载中断，读取文件超时。');
+    return t.modpacks.downloadStalled(provider: provider);
   }
   if (message.contains('response read failed') && message.contains('timeout') ||
       message.contains('response timed out')) {
-    return tr('$provider did not respond in time.', '$provider 响应超时。');
+    return t.modpacks.responseTimeout(provider: provider);
   }
   if (message.contains('connection timed out')) {
-    return tr('Connection to $provider timed out.', '连接 $provider 超时。');
+    return t.modpacks.connectionTimeout(provider: provider);
   }
   if (message.contains('Could not reach')) {
-    return tr(
-      'Could not reach $provider. Check your network or proxy.',
-      '无法连接 $provider，请检查网络或下载代理。',
-    );
+    return t.modpacks.providerUnreachable(provider: provider);
   }
   return message;
 }
@@ -668,7 +662,7 @@ class _PackFeedback extends StatelessWidget {
                         if (retry != null)
                           TextButton(
                             onPressed: retry,
-                            child: Text(tr('Retry', '重试')),
+                            child: Text(t.common.retry),
                           ),
                         IconButton(
                           icon: GlyphIcon(
@@ -676,7 +670,7 @@ class _PackFeedback extends StatelessWidget {
                             color: context.colorScheme.onErrorContainer,
                             size: 17,
                           ),
-                          tooltip: tr('Dismiss', '关闭提示'),
+                          tooltip: t.modpacks.dismissNotice,
                           onPressed: close,
                         ),
                       ],
@@ -700,11 +694,11 @@ class _ImportError extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: tr('Cannot Import Modpack', '无法导入整合包'),
+    title: t.modpacks.cannotImportModpack,
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: Text(tr('Close', '关闭')),
+        child: Text(t.common.close),
       ),
     ],
     child: Text(message),
@@ -762,7 +756,7 @@ class _PackDialogState extends State<_PackDialog> {
     }
   }
 
-  Future<void> install() async {
+  Future<void> install() => pendingWrites.run(() async {
     final instanceName = name.text.trim();
     if (installing || instanceName.isEmpty) return;
     setState(() {
@@ -800,7 +794,7 @@ class _PackDialogState extends State<_PackDialog> {
       });
       widget.onInstalling?.call(false);
     }
-  }
+  });
 
   Future<void> cancel() async {
     if (cancelling) return;
@@ -853,7 +847,7 @@ class _PackDialogState extends State<_PackDialog> {
           listenable: name,
           builder: (context, _) {
             final submit = name.text.trim().isEmpty ? null : install;
-            final label = Text(tr('Install', '安装'));
+            final label = Text(t.common.install);
             if (embedded) {
               return CreationActions(
                 back: widget.onBack,
@@ -868,7 +862,7 @@ class _PackDialogState extends State<_PackDialog> {
               actions: [
                 TextButton(
                   onPressed: () => Navigator.pop(context),
-                  child: Text(tr('Cancel', '取消')),
+                  child: Text(t.common.cancel),
                 ),
                 TextButton(
                   key: ValueKey(submit != null),
@@ -900,7 +894,7 @@ class _PackDialogState extends State<_PackDialog> {
           if (installing)
             TextButton(
               onPressed: cancelling ? null : cancel,
-              child: Text(tr('Cancel', '取消')),
+              child: Text(t.common.cancel),
             ),
         ],
       );
@@ -909,10 +903,10 @@ class _PackDialogState extends State<_PackDialog> {
       canPop: !installing,
       child: AlertDialog(
         title: !installing
-            ? tr('Reading Modpack', '正在读取整合包')
+            ? t.modpacks.readingModpack
             : cancelling
-            ? tr('Cancelling…', '正在取消…')
-            : tr('Installing Modpack', '正在安装整合包'),
+            ? t.common.cancelling
+            : t.modpacks.installingModpack,
         actions: [
           TextButton(
             key: ValueKey(cancelling),
@@ -921,7 +915,7 @@ class _PackDialogState extends State<_PackDialog> {
                 : installing
                 ? cancel
                 : () => Navigator.pop(context),
-            child: Text(tr('Cancel', '取消')),
+            child: Text(t.common.cancel),
           ),
         ],
         child: Column(
@@ -930,7 +924,12 @@ class _PackDialogState extends State<_PackDialog> {
           children: [
             if (event != null && event.total > 0) ...[
               LinearProgressIndicator(value: event.done / event.total),
-              Text('${event.done} ${tr('of', '/')} ${event.total}'),
+              Text(
+                t.modpacks.installProgress(
+                  done: event.done,
+                  total: event.total,
+                ),
+              ),
             ] else
               const LinearProgressIndicator(),
             if (error != null) _problem(context, error!),
@@ -950,24 +949,19 @@ class _PackDialogState extends State<_PackDialog> {
           children: [
             if (widget.onInstalling == null)
               Text(
-                tr('Import Modpack', '导入整合包'),
+                t.modpacks.importModpack,
                 style: AppTextStyle.headline.of(context),
               ),
             if (error != null) _problem(context, error!),
             InstanceIdentity(draft: draft, preview: widget.preview),
             Text('Minecraft ${pack.version} (${pack.loader})'),
-            Text(
-              tr(
-                'Modpacks can run code on your computer. Only install packs you trust.',
-                '整合包可以在你的电脑上运行代码。请只安装你信任的整合包。',
-              ),
-            ),
+            Text(t.modpacks.installWarning),
           ],
         ),
       ),
-      ...files(tr('Optional files', '可选文件'), pack.optional, optional: true),
-      ...files(tr('Required files', '必需文件'), pack.requiredFiles),
-      ...files(tr('Included files', '内置文件'), pack.overrides),
+      ...files(t.modpacks.optionalFiles, pack.optional, optional: true),
+      ...files(t.modpacks.requiredFiles, pack.requiredFiles),
+      ...files(t.modpacks.includedFiles, pack.overrides),
     ],
   );
 

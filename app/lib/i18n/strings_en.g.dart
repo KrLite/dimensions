@@ -1,0 +1,1928 @@
+///
+/// Generated file. Do not edit.
+///
+// coverage:ignore-file
+// ignore_for_file: type=lint, unused_import
+
+part of 'strings.g.dart';
+
+// Path: <root>
+typedef TranslationsEn = Translations; // ignore: unused_element
+
+class Translations with BaseTranslations<AppLocale, Translations> {
+  /// Returns the current translations of the given [context].
+  ///
+  /// Usage:
+  /// final t = Translations.of(context);
+  static Translations of(BuildContext context) =>
+      InheritedLocaleData.of<AppLocale, Translations>(context).translations;
+
+  /// You can call this constructor and build your own translation instance of this locale.
+  /// Constructing via the enum [AppLocale.build] is preferred.
+  Translations({
+    Map<String, Node>? overrides,
+    PluralResolver? cardinalResolver,
+    PluralResolver? ordinalResolver,
+    TranslationMetadata<AppLocale, Translations>? meta,
+  }) : assert(
+         overrides == null,
+         'Set "translation_overrides: true" in order to enable this feature.',
+       ),
+       _meta =
+           meta ??
+           TranslationMetadata(
+             locale: AppLocale.en,
+             overrides: overrides ?? {},
+             cardinalResolver: cardinalResolver,
+             ordinalResolver: ordinalResolver,
+           );
+
+  /// Metadata for the translations of <en>.
+  final TranslationMetadata<AppLocale, Translations> _meta;
+  @override
+  TranslationMetadata<AppLocale, Translations> get $meta => _meta;
+
+  late final Translations _root = this; // ignore: unused_field
+
+  Translations $copyWith({
+    TranslationMetadata<AppLocale, Translations>? meta,
+  }) => Translations(meta: meta ?? this.$meta);
+
+  // Translations
+  late final Translations$accounts$en accounts = Translations$accounts$en._(
+    _root,
+  );
+  late final Translations$app$en app = Translations$app$en._(_root);
+  late final Translations$common$en common = Translations$common$en._(_root);
+  late final Translations$compare$en compare = Translations$compare$en._(_root);
+  late final Translations$creation$en creation = Translations$creation$en._(
+    _root,
+  );
+  late final Translations$dependencies$en dependencies =
+      Translations$dependencies$en._(_root);
+  late final Translations$developer$en developer = Translations$developer$en._(
+    _root,
+  );
+  late final Translations$diagnostics$en diagnostics =
+      Translations$diagnostics$en._(_root);
+  late final Translations$gallery$en gallery = Translations$gallery$en._(_root);
+  late final Translations$home$en home = Translations$home$en._(_root);
+  late final Translations$instances$en instances = Translations$instances$en._(
+    _root,
+  );
+  late final Translations$library$en library = Translations$library$en._(_root);
+  late final Translations$logs$en logs = Translations$logs$en._(_root);
+  late final Translations$modpacks$en modpacks = Translations$modpacks$en._(
+    _root,
+  );
+  late final Translations$mods$en mods = Translations$mods$en._(_root);
+  late final Translations$navigation$en navigation =
+      Translations$navigation$en._(_root);
+  late final Translations$preferences$en preferences =
+      Translations$preferences$en._(_root);
+  late final Translations$projects$en projects = Translations$projects$en._(
+    _root,
+  );
+  late final Translations$resourcePacks$en resourcePacks =
+      Translations$resourcePacks$en._(_root);
+  late final Translations$resources$en resources = Translations$resources$en._(
+    _root,
+  );
+  late final Translations$sessions$en sessions = Translations$sessions$en._(
+    _root,
+  );
+  late final Translations$skins$en skins = Translations$skins$en._(_root);
+  late final Translations$transfers$en transfers = Translations$transfers$en._(
+    _root,
+  );
+  late final Translations$versions$en versions = Translations$versions$en._(
+    _root,
+  );
+  late final Translations$worlds$en worlds = Translations$worlds$en._(_root);
+}
+
+// Path: accounts
+class Translations$accounts$en {
+  Translations$accounts$en._(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'Add account'
+  String get addAccount => 'Add account';
+
+  /// en: 'Cancel sign-in'
+  String get cancelSignIn => 'Cancel sign-in';
+
+  /// en: 'Change skin'
+  String get changeSkin => 'Change skin';
+
+  /// en: 'Continue in your browser'
+  String get continueInYourBrowser => 'Continue in your browser';
+
+  /// en: 'Offline'
+  String get offlineAccount => 'Offline';
+
+  /// en: 'Remove account'
+  String get removeAccount => 'Remove account';
+
+  /// en: 'Sign in with Microsoft'
+  String get signInWithMicrosoft => 'Sign in with Microsoft';
+
+  /// en: 'Sign out'
+  String get signOut => 'Sign out';
+}
+
+// Path: app
+class Translations$app$en {
+  Translations$app$en._(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'Add'
+  String get add => 'Add';
+
+  /// en: 'Close the active session for ${instance: String} first.'
+  String closeActiveSession({required String instance}) =>
+      'Close the active session for ${instance} first.';
+
+  /// en: 'Compare Logs'
+  String get compareLogs => 'Compare Logs';
+
+  /// en: 'Quit Dimensions?'
+  String get confirmQuit => 'Quit Dimensions?';
+
+  /// en: 'Dimensions Preview'
+  String get dimensionsPreview => 'Dimensions Preview';
+
+  /// en: 'This offline player already exists.'
+  String get duplicateOfflinePlayer => 'This offline player already exists.';
+
+  /// en: 'Minecraft will keep running.'
+  String get gameWillKeepRunning => 'Minecraft will keep running.';
+
+  /// en: 'The Gradle task will stop.'
+  String get gradleWillStop => 'The Gradle task will stop.';
+
+  /// en: '${instance: String} verified'
+  String instanceVerified({required String instance}) => '${instance} verified';
+
+  /// en: 'Use 3–16 letters (A–Z), digits or underscores.'
+  String get invalidPlayerName =>
+      'Use 3–16 letters (A–Z), digits or underscores.';
+
+  /// en: 'OK'
+  String get ok => 'OK';
+
+  /// en: 'This interrupts the current operation.'
+  String get operationInterrupted => 'This interrupts the current operation.';
+
+  /// en: 'Play'
+  String get play => 'Play';
+
+  /// en: 'Player name'
+  String get playerName => 'Player name';
+
+  /// en: 'Quit'
+  String get quit => 'Quit';
+
+  /// en: 'Saving changes'
+  String get savingChanges => 'Saving changes';
+
+  /// en: 'Switch back to the original account to resume.'
+  String get switchAccountToResume =>
+      'Switch back to the original account to resume.';
+
+  /// en: 'Switch back to the original account to retry.'
+  String get switchAccountToRetry =>
+      'Switch back to the original account to retry.';
+
+  /// en: 'Wait for the current launch to finish preparing.'
+  String get waitForLaunch =>
+      'Wait for the current launch to finish preparing.';
+
+  /// en: 'Wait for the current operation to finish before quitting.'
+  String get waitForTheCurrentOperationToFinishBeforeQuitting =>
+      'Wait for the current operation to finish before quitting.';
+}
+
+// Path: common
+class Translations$common$en {
+  Translations$common$en._(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'Add offline account'
+  String get addOfflineAccount => 'Add offline account';
+
+  /// en: 'All instances'
+  String get allInstances => 'All instances';
+
+  /// en: 'Back'
+  String get back => 'Back';
+
+  /// en: 'Cancel'
+  String get cancel => 'Cancel';
+
+  /// en: 'Cancelling…'
+  String get cancelling => 'Cancelling…';
+
+  /// en: 'Choose JDK'
+  String get chooseJdk => 'Choose JDK';
+
+  /// en: 'Clear search'
+  String get clearSearch => 'Clear search';
+
+  /// en: 'Close'
+  String get close => 'Close';
+
+  /// en: 'Copy'
+  String get copy => 'Copy';
+
+  /// en: 'Custom'
+  String get custom => 'Custom';
+
+  /// en: 'Cut'
+  String get cut => 'Cut';
+
+  /// en: 'Details'
+  String get details => 'Details';
+
+  /// en: 'Dialog'
+  String get dialog => 'Dialog';
+
+  /// en: 'Go to line ${line: int}'
+  String goToLine({required int line}) => 'Go to line ${line}';
+
+  /// en: 'Hide password'
+  String get hidePassword => 'Hide password';
+
+  /// en: 'Install'
+  String get install => 'Install';
+
+  /// en: 'Instance details'
+  String get instanceDetails => 'Instance details';
+
+  /// en: 'Instance name'
+  String get instanceName => 'Instance name';
+
+  /// en: 'Enter a port from 1 to 65535.'
+  String get invalidPort => 'Enter a port from 1 to 65535.';
+
+  /// en: 'Join'
+  String get join => 'Join';
+
+  /// en: ', '
+  String get listSeparator => ', ';
+
+  /// en: 'Loading versions'
+  String get loadingVersions => 'Loading versions';
+
+  /// en: 'Could not read the log.'
+  String get logReadFailed => 'Could not read the log.';
+
+  /// en: 'Main menu'
+  String get mainMenu => 'Main menu';
+
+  /// en: 'More'
+  String get more => 'More';
+
+  /// en: 'New Instance'
+  String get newInstance => 'New Instance';
+
+  /// en: 'No instances'
+  String get noInstances => 'No instances';
+
+  /// en: 'No search results'
+  String get noSearchResults => 'No search results';
+
+  /// en: 'No session log yet'
+  String get noSessionLogYet => 'No session log yet';
+
+  /// en: 'Offline'
+  String get offline => 'Offline';
+
+  /// en: 'Open Folder'
+  String get openFolder => 'Open Folder';
+
+  /// en: 'Paste'
+  String get paste => 'Paste';
+
+  /// en: 'Pause'
+  String get pause => 'Pause';
+
+  /// en: 'Refresh'
+  String get refresh => 'Refresh';
+
+  /// en: 'Remove'
+  String get remove => 'Remove';
+
+  /// en: 'Reset'
+  String get reset => 'Reset';
+
+  /// en: 'Restore'
+  String get restore => 'Restore';
+
+  /// en: 'Retry'
+  String get retry => 'Retry';
+
+  /// en: 'Save'
+  String get save => 'Save';
+
+  /// en: 'Screenshots'
+  String get screenshots => 'Screenshots';
+
+  /// en: 'Search'
+  String get search => 'Search';
+
+  /// en: 'Select'
+  String get select => 'Select';
+
+  /// en: 'Select all'
+  String get selectAll => 'Select all';
+
+  /// en: 'Settings'
+  String get settings => 'Settings';
+
+  /// en: 'Show less'
+  String get showLess => 'Show less';
+
+  /// en: 'Show more'
+  String get showMore => 'Show more';
+
+  /// en: 'Show password'
+  String get showPassword => 'Show password';
+
+  /// en: 'Sign in'
+  String get signIn => 'Sign in';
+
+  /// en: 'Sort'
+  String get sort => 'Sort';
+
+  /// en: 'Step ${number: int} of ${count: int}, ${label: String}'
+  String stepProgress({
+    required int number,
+    required int count,
+    required String label,
+  }) => 'Step ${number} of ${count}, ${label}';
+
+  /// en: 'Submit'
+  String get submit => 'Submit';
+
+  /// en: 'Switch client'
+  String get switchClient => 'Switch client';
+
+  /// en: 'Vanilla'
+  String get vanilla => 'Vanilla';
+
+  /// en: 'World'
+  String get world => 'World';
+}
+
+// Path: compare
+class Translations$compare$en {
+  Translations$compare$en._(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: '${client: String}: ${message: String}'
+  String clientMessage({required String client, required String message}) =>
+      '${client}: ${message}';
+
+  /// en: 'Close comparison'
+  String get closeComparison => 'Close comparison';
+
+  /// en: 'Jump to error'
+  String get jumpToError => 'Jump to error';
+
+  /// en: 'Latest'
+  String get latest => 'Latest';
+
+  /// en: 'Line ${line: int}'
+  String lineNumber({required int line}) => 'Line ${line}';
+
+  /// en: 'Loading log…'
+  String get loadingLogProgress => 'Loading log…';
+
+  /// en: 'No session log'
+  String get noSessionLog => 'No session log';
+
+  /// en: 'Retry log'
+  String get retryLog => 'Retry log';
+}
+
+// Path: creation
+class Translations$creation$en {
+  Translations$creation$en._(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'Create'
+  String get create => 'Create';
+
+  /// en: 'Creating…'
+  String get creating => 'Creating…';
+
+  /// en: '${loader: String} version'
+  String loaderVersion({required String loader}) => '${loader} version';
+
+  /// en: 'Minecraft version'
+  String get minecraftVersion => 'Minecraft version';
+
+  /// en: 'Mod loader'
+  String get modLoader => 'Mod loader';
+
+  /// en: 'Next'
+  String get next => 'Next';
+
+  /// en: 'No compatible ${type: String} versions'
+  String noCompatibleVersions({required String type}) =>
+      'No compatible ${type} versions';
+
+  /// en: 'No supported LiteLoader builds for Minecraft ${version: String}.'
+  String noLiteLoaderBuilds({required String version}) =>
+      'No supported LiteLoader builds for Minecraft ${version}.';
+
+  /// en: 'No matches'
+  String get noMatchingVersions => 'No matches';
+
+  /// en: 'No supported Minecraft versions'
+  String get noSupportedVersions => 'No supported Minecraft versions';
+
+  /// en: 'Search ${loader: String} versions'
+  String searchLoaderVersions({required String loader}) =>
+      'Search ${loader} versions';
+
+  /// en: 'Search Minecraft versions'
+  String get searchMinecraftVersions => 'Search Minecraft versions';
+
+  /// en: 'Unsupported'
+  String get unsupported => 'Unsupported';
+}
+
+// Path: dependencies
+class Translations$dependencies$en {
+  Translations$dependencies$en._(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'Verified'
+  String get fileVerified => 'Verified';
+
+  /// en: 'No files to install'
+  String get noFilesToInstall => 'No files to install';
+
+  /// en: 'Download'
+  String get pendingDownload => 'Download';
+
+  /// en: 'Required by ${file: String}'
+  String requiredByFile({required String file}) => 'Required by ${file}';
+
+  /// en: 'Requires ${file: String}'
+  String requiresFile({required String file}) => 'Requires ${file}';
+}
+
+// Path: developer
+class Translations$developer$en {
+  Translations$developer$en._(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'Checking server'
+  String get checkingServer => 'Checking server';
+
+  /// en: '${count: int} clients'
+  String clientCount({required int count}) => '${count} clients';
+
+  /// en: 'Developer Session'
+  String get developerSession => 'Developer Session';
+
+  /// en: 'Enter 1024–8192 MB.'
+  String get invalidMemory => 'Enter 1024–8192 MB.';
+
+  /// en: 'Launch Demo'
+  String get launchDemo => 'Launch Demo';
+
+  /// en: 'Launch Offline'
+  String get launchOffline => 'Launch Offline';
+
+  /// en: 'Local server'
+  String get localServer => 'Local server';
+
+  /// en: 'Local server port'
+  String get localServerPort => 'Local server port';
+
+  /// en: 'Local server unavailable.'
+  String get localServerUnavailable => 'Local server unavailable.';
+
+  /// en: '${total: int} MB total exceeds ${physical: int} MB of physical memory.'
+  String memoryExceeded({required int total, required int physical}) =>
+      '${total} MB total exceeds ${physical} MB of physical memory.';
+
+  /// en: 'Memory per client'
+  String get memoryPerClient => 'Memory per client';
+
+  /// en: 'Each client uses a different local name. The server must accept offline players.'
+  String get offlinePlayersRequired =>
+      'Each client uses a different local name. The server must accept offline players.';
+
+  /// en: 'No account selected. All clients use Player, so a LAN world may accept only one.'
+  String get sharedPlayerWarning =>
+      'No account selected. All clients use Player, so a LAN world may accept only one.';
+
+  /// en: '${total: int} MB total'
+  String totalMemory({required int total}) => '${total} MB total';
+}
+
+// Path: diagnostics
+class Translations$diagnostics$en {
+  Translations$diagnostics$en._(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'Free up space on the game drive and try again.'
+  String get diskFull => 'Free up space on the game drive and try again.';
+
+  /// en: 'Use a Java version supported by Minecraft and its mods.'
+  String get javaIncompatible =>
+      'Use a Java version supported by Minecraft and its mods.';
+
+  /// en: 'Java could not reserve memory. Lower the instance memory limit and close other apps.'
+  String get memoryReservation =>
+      'Java could not reserve memory. Lower the instance memory limit and close other apps.';
+
+  /// en: 'Minecraft ran out of memory. Raise the instance memory limit or disable memory-intensive mods.'
+  String get outOfMemory =>
+      'Minecraft ran out of memory. Raise the instance memory limit or disable memory-intensive mods.';
+
+  /// en: 'Minecraft stalled during shutdown. Save and quit to the title screen, then choose Quit Game.'
+  String get shutdownStall =>
+      'Minecraft stalled during shutdown. Save and quit to the title screen, then choose Quit Game.';
+
+  /// en: 'OpenGL could not start. Update your graphics driver or use a compatible GPU.'
+  String get graphics =>
+      'OpenGL could not start. Update your graphics driver or use a compatible GPU.';
+
+  /// en: 'A mod could not apply a mixin. Check that the named mod supports this Minecraft version and your other mods.'
+  String get mixin =>
+      'A mod could not apply a mixin. Check that the named mod supports this Minecraft version and your other mods.';
+
+  /// en: 'Install the missing dependencies or remove conflicting mods.'
+  String get modConflict =>
+      'Install the missing dependencies or remove conflicting mods.';
+
+  /// en: 'A mod failed to load. Update or disable the mod named in the error.'
+  String get modLoad =>
+      'A mod failed to load. Update or disable the mod named in the error.';
+}
+
+// Path: gallery
+class Translations$gallery$en {
+  Translations$gallery$en._(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'Could not open folder'
+  String get folderOpenFailed => 'Could not open folder';
+
+  /// en: 'Loading screenshot'
+  String get loadingScreenshot => 'Loading screenshot';
+
+  /// en: 'Loading screenshots'
+  String get loadingScreenshots => 'Loading screenshots';
+
+  /// en: 'Next screenshot'
+  String get nextScreenshot => 'Next screenshot';
+
+  /// en: 'No screenshots yet'
+  String get noScreenshotsYet => 'No screenshots yet';
+
+  /// en: 'Previous screenshot'
+  String get previousScreenshot => 'Previous screenshot';
+
+  /// en: 'Saving…'
+  String get saving => 'Saving…';
+
+  /// en: 'Could not load screenshot'
+  String get screenshotLoadFailed => 'Could not load screenshot';
+
+  /// en: 'Set as Cover'
+  String get setAsCover => 'Set as Cover';
+}
+
+// Path: home
+class Translations$home$en {
+  Translations$home$en._(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'Edit Instance'
+  String get editInstance => 'Edit Instance';
+
+  /// en: 'Next Instances'
+  String get nextInstances => 'Next Instances';
+
+  /// en: 'Previous Instances'
+  String get previousInstances => 'Previous Instances';
+
+  /// en: 'Recently Played'
+  String get recentlyPlayed => 'Recently Played';
+}
+
+// Path: instances
+class Translations$instances$en {
+  Translations$instances$en._(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'Apple'
+  String get apple => 'Apple';
+
+  /// en: 'Book'
+  String get book => 'Book';
+
+  /// en: 'Choose group'
+  String get chooseGroup => 'Choose group';
+
+  /// en: 'Compass'
+  String get compass => 'Compass';
+
+  /// en: 'Diamond'
+  String get diamond => 'Diamond';
+
+  /// en: 'Dirt'
+  String get dirt => 'Dirt';
+
+  /// en: 'Emerald'
+  String get emerald => 'Emerald';
+
+  /// en: 'Ender pearl'
+  String get enderPearl => 'Ender pearl';
+
+  /// en: 'Gold'
+  String get gold => 'Gold';
+
+  /// en: 'Grass block'
+  String get grassBlock => 'Grass block';
+
+  /// en: 'Nether star'
+  String get netherStar => 'Nether star';
+
+  /// en: 'Group (optional)'
+  String get optionalGroup => 'Group (optional)';
+
+  /// en: 'Previous'
+  String get previous => 'Previous';
+
+  /// en: 'Redstone'
+  String get redstone => 'Redstone';
+
+  /// en: 'Stone'
+  String get stone => 'Stone';
+}
+
+// Path: library
+class Translations$library$en {
+  Translations$library$en._(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'Archive'
+  String get archive => 'Archive';
+
+  /// en: 'Archive Instance'
+  String get archiveInstance => 'Archive Instance';
+
+  /// en: 'Archived'
+  String get archived => 'Archived';
+
+  /// en: 'Choose Image…'
+  String get chooseImage => 'Choose Image…';
+
+  /// en: 'Choose Instance or Minecraft Folder'
+  String get chooseInstanceFolder => 'Choose Instance or Minecraft Folder';
+
+  /// en: 'Choose Launcher Profile'
+  String get chooseLauncherProfile => 'Choose Launcher Profile';
+
+  /// en: 'Import Modpack…'
+  String get chooseModpack => 'Import Modpack…';
+
+  /// en: 'Join Server…'
+  String get chooseServer => 'Join Server…';
+
+  /// en: 'Copy Settings'
+  String get copySettings => 'Copy Settings';
+
+  /// en: 'Copy'
+  String get copySuffix => 'Copy';
+
+  /// en: 'Cover'
+  String get cover => 'Cover';
+
+  /// en: 'Cover image'
+  String get coverImage => 'Cover image';
+
+  /// en: 'Deselect All'
+  String get deselectAll => 'Deselect All';
+
+  /// en: 'Duplicate Instance'
+  String get duplicateInstance => 'Duplicate Instance';
+
+  /// en: '(one) {1 file} (other) {$count files}'
+  String fileCount({required num count}) =>
+      (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('en'))(
+        count,
+        one: '1 file',
+        other: '${count} files',
+      );
+
+  /// en: 'Game files'
+  String get gameFiles => 'Game files';
+
+  /// en: 'Group…'
+  String get groupSelection => 'Group…';
+
+  /// en: 'Home'
+  String get home => 'Home';
+
+  /// en: 'Host[:port]'
+  String get hostAndPort => 'Host[:port]';
+
+  /// en: 'Import'
+  String get importAction => 'Import';
+
+  /// en: 'Import Instance'
+  String get importInstance => 'Import Instance';
+
+  /// en: 'Import Instance or Profile…'
+  String get importInstanceFolder => 'Import Instance or Profile…';
+
+  /// en: 'Close the game before importing. Only import from a trusted source.'
+  String get importWarning =>
+      'Close the game before importing. Only import from a trusted source.';
+
+  /// en: 'Install or Repair'
+  String get installOrRepair => 'Install or Repair';
+
+  /// en: 'Enter a host or [IPv6] address.'
+  String get invalidHost => 'Enter a host or [IPv6] address.';
+
+  /// en: 'Join Server'
+  String get joinServer => 'Join Server';
+
+  /// en: 'Leave empty to ungroup'
+  String get leaveEmptyToUngroup => 'Leave empty to ungroup';
+
+  /// en: 'Logs'
+  String get logs => 'Logs';
+
+  /// en: 'Maximum memory'
+  String get maximumMemory => 'Maximum memory';
+
+  /// en: 'Mods'
+  String get mods => 'Mods';
+
+  /// en: 'Move to group'
+  String get moveToGroup => 'Move to group';
+
+  /// en: 'No archived instances'
+  String get noArchivedInstances => 'No archived instances';
+
+  /// en: 'No matches'
+  String get noMatchingInstances => 'No matches';
+
+  /// en: 'Packs'
+  String get packs => 'Packs';
+
+  /// en: 'Pin to Home'
+  String get pinToHome => 'Pin to Home';
+
+  /// en: 'Pinned'
+  String get pinned => 'Pinned';
+
+  /// en: 'Play'
+  String get play => 'Play';
+
+  /// en: 'Play Demo'
+  String get playDemo => 'Play Demo';
+
+  /// en: 'Play Offline'
+  String get playOffline => 'Play Offline';
+
+  /// en: 'Reuse shared launcher resources'
+  String get reuseSharedResources => 'Reuse shared launcher resources';
+
+  /// en: 'Search'
+  String get searchInstances => 'Search';
+
+  /// en: 'Select Visible'
+  String get selectVisible => 'Select Visible';
+
+  /// en: 'Server address'
+  String get serverAddress => 'Server address';
+
+  /// en: 'Shared game folder'
+  String get sharedGameFolder => 'Shared game folder';
+
+  /// en: 'This profile shares its game folder. The copy may include worlds, mods, and settings from other profiles.'
+  String get sharedImportWarning =>
+      'This profile shares its game folder. The copy may include worlds, mods, and settings from other profiles.';
+
+  /// en: 'Show on Home'
+  String get showOnHome => 'Show on Home';
+
+  /// en: 'Start Developer Session…'
+  String get startDeveloperSession => 'Start Developer Session…';
+
+  /// en: 'Working…'
+  String get working => 'Working…';
+
+  /// en: 'Worlds'
+  String get worlds => 'Worlds';
+}
+
+// Path: logs
+class Translations$logs$en {
+  Translations$logs$en._(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'Advice: ${advice: String}'
+  String advice({required String advice}) => 'Advice: ${advice}';
+
+  /// en: 'Enabled: ${version: String}'
+  String enabledVersion({required String version}) => 'Enabled: ${version}';
+
+  /// en: 'Error on line ${line: int}'
+  String errorOnLine({required int line}) => 'Error on line ${line}';
+
+  /// en: 'Error: line ${line: int} of this excerpt'
+  String excerptError({required int line}) =>
+      'Error: line ${line} of this excerpt';
+
+  /// en: 'Dimensions session log (excerpt)'
+  String get excerptTitle => 'Dimensions session log (excerpt)';
+
+  /// en: 'Export…'
+  String get exportLog => 'Export…';
+
+  /// en: 'Find on Modrinth'
+  String get findOnModrinth => 'Find on Modrinth';
+
+  /// en: 'Find Update'
+  String get findUpdate => 'Find Update';
+
+  /// en: 'Loading log'
+  String get loadingLog => 'Loading log';
+
+  /// en: 'Could not save the log.'
+  String get logSaveFailed => 'Could not save the log.';
+
+  /// en: 'Missing'
+  String get missing => 'Missing';
+
+  /// en: 'Next ${index: int}/${count: int}'
+  String nextIssue({required int index, required int count}) =>
+      'Next ${index}/${count}';
+
+  /// en: 'Reported: ${version: String}'
+  String reportedVersion({required String version}) => 'Reported: ${version}';
+
+  /// en: 'Text'
+  String get text => 'Text';
+}
+
+// Path: modpacks
+class Translations$modpacks$en {
+  Translations$modpacks$en._(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'Author'
+  String get author => 'Author';
+
+  /// en: 'Back to filters'
+  String get backToFilters => 'Back to filters';
+
+  /// en: 'Could not open the browser.'
+  String get browserOpenFailed => 'Could not open the browser.';
+
+  /// en: 'Cannot Import Modpack'
+  String get cannotImportModpack => 'Cannot Import Modpack';
+
+  /// en: 'Categories'
+  String get categories => 'Categories';
+
+  /// en: 'Category'
+  String get category => 'Category';
+
+  /// en: 'Choose a game version first'
+  String get chooseGameVersionFirst => 'Choose a game version first';
+
+  /// en: 'Choose Version'
+  String get chooseVersion => 'Choose Version';
+
+  /// en: 'Connection to ${provider: String} timed out.'
+  String connectionTimeout({required String provider}) =>
+      'Connection to ${provider} timed out.';
+
+  /// en: 'CurseForge is not configured. You can import a local ZIP.'
+  String get curseForgeNotConfigured =>
+      'CurseForge is not configured. You can import a local ZIP.';
+
+  /// en: 'Dismiss'
+  String get dismissNotice => 'Dismiss';
+
+  /// en: 'Download'
+  String get download => 'Download';
+
+  /// en: '${count: BigInt} downloads'
+  String downloadCount({required BigInt count}) => '${count} downloads';
+
+  /// en: 'The ${provider: String} modpack download stalled.'
+  String downloadStalled({required String provider}) =>
+      'The ${provider} modpack download stalled.';
+
+  /// en: 'Downloading…'
+  String get downloading => 'Downloading…';
+
+  /// en: 'Downloading modpack'
+  String get downloadingModpack => 'Downloading modpack';
+
+  /// en: 'Downloads'
+  String get downloads => 'Downloads';
+
+  /// en: 'Featured'
+  String get featured => 'Featured';
+
+  /// en: 'Could not open the file picker.'
+  String get filePickerFailed => 'Could not open the file picker.';
+
+  /// en: 'Filters'
+  String get filters => 'Filters';
+
+  /// en: 'Followers'
+  String get followers => 'Followers';
+
+  /// en: 'Game version'
+  String get gameVersion => 'Game version';
+
+  /// en: 'Game versions'
+  String get gameVersions => 'Game versions';
+
+  /// en: 'Import Modpack'
+  String get importModpack => 'Import Modpack';
+
+  /// en: 'Included files'
+  String get includedFiles => 'Included files';
+
+  /// en: '${done: int} of ${total: int}'
+  String installProgress({required int done, required int total}) =>
+      '${done} of ${total}';
+
+  /// en: 'Modpacks can run code on your computer. Only install packs you trust.'
+  String get installWarning =>
+      'Modpacks can run code on your computer. Only install packs you trust.';
+
+  /// en: 'Installing Modpack'
+  String get installingModpack => 'Installing Modpack';
+
+  /// en: 'Issues'
+  String get issues => 'Issues';
+
+  /// en: 'Last updated'
+  String get lastUpdated => 'Last updated';
+
+  /// en: 'Load more'
+  String get loadMore => 'Load more';
+
+  /// en: 'Loading description'
+  String get loadingDescription => 'Loading description';
+
+  /// en: 'Loading filters'
+  String get loadingFilters => 'Loading filters';
+
+  /// en: 'Major versions only'
+  String get majorVersionsOnly => 'Major versions only';
+
+  /// en: 'Mod loaders'
+  String get modLoaders => 'Mod loaders';
+
+  /// en: 'Modpack'
+  String get modpack => 'Modpack';
+
+  /// en: 'Name'
+  String get name => 'Name';
+
+  /// en: 'Newest'
+  String get newest => 'Newest';
+
+  /// en: 'No matching modpacks'
+  String get noMatchingModpacks => 'No matching modpacks';
+
+  /// en: 'No versions available'
+  String get noVersionsAvailable => 'No versions available';
+
+  /// en: 'Open author page'
+  String get openAuthorPage => 'Open author page';
+
+  /// en: 'Open modpack page'
+  String get openModpackPage => 'Open modpack page';
+
+  /// en: 'Open source only'
+  String get openSourceOnly => 'Open source only';
+
+  /// en: 'Optional files'
+  String get optionalFiles => 'Optional files';
+
+  /// en: 'Pack version'
+  String get packVersion => 'Pack version';
+
+  /// en: 'Popularity'
+  String get popularity => 'Popularity';
+
+  /// en: 'Project links'
+  String get projectLinks => 'Project links';
+
+  /// en: 'Could not reach ${provider: String}. Check your network or proxy.'
+  String providerUnreachable({required String provider}) =>
+      'Could not reach ${provider}. Check your network or proxy.';
+
+  /// en: 'Reading Modpack'
+  String get readingModpack => 'Reading Modpack';
+
+  /// en: 'Release types'
+  String get releaseTypes => 'Release types';
+
+  /// en: 'Relevance'
+  String get relevance => 'Relevance';
+
+  /// en: 'Required files'
+  String get requiredFiles => 'Required files';
+
+  /// en: '${provider: String} did not respond in time.'
+  String responseTimeout({required String provider}) =>
+      '${provider} did not respond in time.';
+
+  /// en: 'Retry loading description'
+  String get retryLoadingDescription => 'Retry loading description';
+
+  /// en: 'Retry loading filters'
+  String get retryLoadingFilters => 'Retry loading filters';
+
+  /// en: 'Search ${provider: String} modpacks'
+  String searchModpacks({required String provider}) =>
+      'Search ${provider} modpacks';
+
+  /// en: 'Searching ${provider: String}'
+  String searchingProvider({required String provider}) =>
+      'Searching ${provider}';
+
+  /// en: 'Sort by ${field: String}'
+  String sortBy({required String field}) => 'Sort by ${field}';
+
+  /// en: 'Source'
+  String get source => 'Source';
+
+  /// en: 'Sponsor'
+  String get sponsor => 'Sponsor';
+
+  /// en: 'Applies to the version list'
+  String get versionListHint => 'Applies to the version list';
+}
+
+// Path: mods
+class Translations$mods$en {
+  Translations$mods$en._(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'Checking files'
+  String get checkingFiles => 'Checking files';
+
+  /// en: 'Install ${project: String}?'
+  String confirmInstall({required String project}) => 'Install ${project}?';
+
+  /// en: 'Replace ${project: String}?'
+  String confirmReplace({required String project}) => 'Replace ${project}?';
+
+  /// en: 'Undo the last replacement?'
+  String get confirmUndoReplacement => 'Undo the last replacement?';
+
+  /// en: 'Dismiss'
+  String get dismiss => 'Dismiss';
+
+  /// en: 'Enable'
+  String get enable => 'Enable';
+
+  /// en: 'Enabling ${mod: String}'
+  String enablingMod({required String mod}) => 'Enabling ${mod}';
+
+  /// en: 'Filter mods'
+  String get filterMods => 'Filter mods';
+
+  /// en: 'Find'
+  String get find => 'Find';
+
+  /// en: 'Import JAR'
+  String get importJar => 'Import JAR';
+
+  /// en: 'Importing JAR'
+  String get importingJar => 'Importing JAR';
+
+  /// en: 'Requires ${requirement: String}, but ${current: String} is installed.'
+  String incompatibleVersion({
+    required String requirement,
+    required String current,
+  }) => 'Requires ${requirement}, but ${current} is installed.';
+
+  /// en: 'Installing'
+  String get installing => 'Installing';
+
+  /// en: 'Invalid or incompatible JAR'
+  String get invalidOrIncompatibleJar => 'Invalid or incompatible JAR';
+
+  /// en: 'Loading mods'
+  String get loadingMods => 'Loading mods';
+
+  /// en: 'Missing: ${requirement: String}'
+  String missingRequirement({required String requirement}) =>
+      'Missing: ${requirement}';
+
+  /// en: 'No matching mods'
+  String get noMatchingMods => 'No matching mods';
+
+  /// en: 'No mods installed'
+  String get noModsInstalled => 'No mods installed';
+
+  /// en: 'Could not complete the mod operation.'
+  String get operationFailed => 'Could not complete the mod operation.';
+
+  /// en: 'Replace'
+  String get replace => 'Replace';
+
+  /// en: 'Restoring mod'
+  String get restoringMod => 'Restoring mod';
+
+  /// en: 'Review'
+  String get review => 'Review';
+
+  /// en: 'Search Modrinth'
+  String get searchModrinth => 'Search Modrinth';
+
+  /// en: 'Searching Modrinth'
+  String get searchingModrinth => 'Searching Modrinth';
+
+  /// en: 'Undo Replacement…'
+  String get undoReplacement => 'Undo Replacement…';
+
+  /// en: 'Restore the previous JAR and remove dependencies added by that replacement.'
+  String get undoReplacementDescription =>
+      'Restore the previous JAR and remove dependencies added by that replacement.';
+
+  /// en: 'Updating'
+  String get updating => 'Updating';
+}
+
+// Path: navigation
+class Translations$navigation$en {
+  Translations$navigation$en._(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'Accounts'
+  String get accounts => 'Accounts';
+
+  /// en: 'Downloads'
+  String get downloads => 'Downloads';
+
+  /// en: 'Home'
+  String get home => 'Home';
+
+  /// en: 'Library'
+  String get instanceLibrary => 'Library';
+
+  /// en: 'Live status'
+  String get liveStatus => 'Live status';
+
+  /// en: 'No active sessions'
+  String get noActiveSessions => 'No active sessions';
+}
+
+// Path: preferences
+class Translations$preferences$en {
+  Translations$preferences$en._(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'Add Java…'
+  String get addJava => 'Add Java…';
+
+  /// en: 'Andesite'
+  String get andesite => 'Andesite';
+
+  /// en: 'App icon'
+  String get appIcon => 'App icon';
+
+  /// en: 'Appearance'
+  String get appearance => 'Appearance';
+
+  /// en: 'Automatic'
+  String get automatic => 'Automatic';
+
+  /// en: 'Bedrock'
+  String get bedrock => 'Bedrock';
+
+  /// en: 'Black Wool'
+  String get blackWool => 'Black Wool';
+
+  /// en: 'Blackstone'
+  String get blackstone => 'Blackstone';
+
+  /// en: 'Calcite'
+  String get calcite => 'Calcite';
+
+  /// en: 'Choose'
+  String get choose => 'Choose';
+
+  /// en: 'Choose folder…'
+  String get chooseFolder => 'Choose folder…';
+
+  /// en: 'Move all game files?'
+  String get confirmMoveGameFiles => 'Move all game files?';
+
+  /// en: 'Custom…'
+  String get customProxy => 'Custom…';
+
+  /// en: 'Dark'
+  String get dark => 'Dark';
+
+  /// en: 'Dark mode app icon'
+  String get darkModeAppIcon => 'Dark mode app icon';
+
+  /// en: 'Default folder'
+  String get defaultFolder => 'Default folder';
+
+  /// en: 'the default folder'
+  String get defaultFolderDescription => 'the default folder';
+
+  /// en: 'Developer tools'
+  String get developerTools => 'Developer tools';
+
+  /// en: 'Diorite'
+  String get diorite => 'Diorite';
+
+  /// en: 'Direct'
+  String get direct => 'Direct';
+
+  /// en: 'Download proxy'
+  String get downloadProxy => 'Download proxy';
+
+  /// en: 'Full'
+  String get full => 'Full';
+
+  /// en: 'Game files'
+  String get gameDirectory => 'Game files';
+
+  /// en: 'Game downloads'
+  String get gameDownloads => 'Game downloads';
+
+  /// en: 'Gradle tasks'
+  String get gradleTasks => 'Gradle tasks';
+
+  /// en: 'HTTP or HTTPS proxy'
+  String get httpOrHttpsProxy => 'HTTP or HTTPS proxy';
+
+  /// en: 'Could not change the app icon.'
+  String get iconChangeFailed => 'Could not change the app icon.';
+
+  /// en: 'Java runtimes'
+  String get javaRuntimes => 'Java runtimes';
+
+  /// en: 'Language'
+  String get language => 'Language';
+
+  /// en: 'Light'
+  String get light => 'Light';
+
+  /// en: 'Memory for new instances'
+  String get memoryForNewInstances => 'Memory for new instances';
+
+  /// en: 'Motion'
+  String get motion => 'Motion';
+
+  /// en: 'Move'
+  String get move => 'Move';
+
+  /// en: 'Close all games first. Worlds, mods and settings will move to ${label: String}. Choose the same disk.'
+  String moveGameFilesWarning({required String label}) =>
+      'Close all games first. Worlds, mods and settings will move to ${label}. Choose the same disk.';
+
+  /// en: 'Obsidian'
+  String get obsidian => 'Obsidian';
+
+  /// en: 'Off'
+  String get off => 'Off';
+
+  /// en: 'Preferred source'
+  String get preferredSource => 'Preferred source';
+
+  /// en: 'Reduced'
+  String get reduced => 'Reduced';
+
+  /// en: 'Runtime'
+  String get runtime => 'Runtime';
+
+  /// en: 'System'
+  String get system => 'System';
+
+  /// en: 'Use cached files only'
+  String get useCachedFilesOnly => 'Use cached files only';
+
+  /// en: 'White Wool'
+  String get whiteWool => 'White Wool';
+
+  /// en: 'Choose Java ${expected: int}. This folder contains Java ${major: int}.'
+  String wrongJavaVersion({required int expected, required int major}) =>
+      'Choose Java ${expected}. This folder contains Java ${major}.';
+}
+
+// Path: projects
+class Translations$projects$en {
+  Translations$projects$en._(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'Change…'
+  String get changeJdk => 'Change…';
+
+  /// en: 'Open Gradle Project…'
+  String get chooseGradleProject => 'Open Gradle Project…';
+
+  /// en: 'Trust this project?'
+  String get confirmTrust => 'Trust this project?';
+
+  /// en: 'Discover Tasks…'
+  String get discoverTasks => 'Discover Tasks…';
+
+  /// en: 'Discovering tasks…'
+  String get discoveringTasks => 'Discovering tasks…';
+
+  /// en: 'Discovery failed'
+  String get discoveryFailed => 'Discovery failed';
+
+  /// en: 'Discovery stopped'
+  String get discoveryStopped => 'Discovery stopped';
+
+  /// en: 'Filter tasks'
+  String get filterTasks => 'Filter tasks';
+
+  /// en: 'Forget ${root: String}'
+  String forgetProject({required String root}) => 'Forget ${root}';
+
+  /// en: 'Loading projects'
+  String get loadingProjects => 'Loading projects';
+
+  /// en: 'No matches'
+  String get noMatchingTasks => 'No matches';
+
+  /// en: 'No tasks found'
+  String get noTasksFound => 'No tasks found';
+
+  /// en: 'Open Gradle Project'
+  String get openGradleProject => 'Open Gradle Project';
+
+  /// en: 'Recently run'
+  String get recentlyRun => 'Recently run';
+
+  /// en: 'Run ${task: String}'
+  String runTask({required String task}) => 'Run ${task}';
+
+  /// en: 'Running ${task: String}'
+  String runningTask({required String task}) => 'Running ${task}';
+
+  /// en: 'Stop'
+  String get stop => 'Stop';
+
+  /// en: 'Stopping…'
+  String get stopping => 'Stopping…';
+
+  /// en: 'System JDK…'
+  String get systemJdk => 'System JDK…';
+
+  /// en: '(one) {1 task} (other) {$count tasks}'
+  String taskCount({required num count}) =>
+      (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('en'))(
+        count,
+        one: '1 task',
+        other: '${count} tasks',
+      );
+
+  /// en: '${task: String} failed'
+  String taskFailed({required String task}) => '${task} failed';
+
+  /// en: '${task: String} stopped'
+  String taskStopped({required String task}) => '${task} stopped';
+
+  /// en: '${task: String} succeeded'
+  String taskSucceeded({required String task}) => '${task} succeeded';
+
+  /// en: 'Trust & Discover'
+  String get trustDiscover => 'Trust & Discover';
+
+  /// en: 'The Gradle wrapper and build scripts execute code on your computer, even when listing tasks.'
+  String get trustWarning =>
+      'The Gradle wrapper and build scripts execute code on your computer, even when listing tasks.';
+
+  /// en: 'Use system JDK'
+  String get useSystemJdk => 'Use system JDK';
+}
+
+// Path: resourcePacks
+class Translations$resourcePacks$en {
+  Translations$resourcePacks$en._(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'Available in game'
+  String get availableInGame => 'Available in game';
+
+  /// en: 'Folder'
+  String get folder => 'Folder';
+
+  /// en: 'Hidden from game'
+  String get hiddenFromGame => 'Hidden from game';
+
+  /// en: 'Import ZIP…'
+  String get importZip => 'Import ZIP…';
+
+  /// en: 'Invalid pack'
+  String get invalidPack => 'Invalid pack';
+
+  /// en: 'Loading packs'
+  String get loadingPacks => 'Loading packs';
+
+  /// en: 'No resource packs'
+  String get noResourcePacks => 'No resource packs';
+
+  /// en: 'No shaders'
+  String get noShaders => 'No shaders';
+
+  /// en: 'Resource Packs'
+  String get resourcePacks => 'Resource Packs';
+
+  /// en: 'Shaders'
+  String get shaders => 'Shaders';
+
+  /// en: 'Show ${name: String} in game'
+  String showNameInGame({required String name}) => 'Show ${name} in game';
+}
+
+// Path: resources
+class Translations$resources$en {
+  Translations$resources$en._(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'Account'
+  String get account => 'Account';
+
+  /// en: 'Add Server'
+  String get addServer => 'Add Server';
+
+  /// en: 'Automatic (${automatic: String})'
+  String automaticInstance({required String automatic}) =>
+      'Automatic (${automatic})';
+
+  /// en: 'Back up here'
+  String get backUpHere => 'Back up here';
+
+  /// en: 'Back up to…'
+  String get backUpTo => 'Back up to…';
+
+  /// en: 'Backup saved to ${path: String}'
+  String backupSaved({required String path}) => 'Backup saved to ${path}';
+
+  /// en: 'Choose an available instance.'
+  String get chooseAvailableInstance => 'Choose an available instance.';
+
+  /// en: 'Choose backup'
+  String get chooseBackup => 'Choose backup';
+
+  /// en: 'Choose on join'
+  String get chooseOnJoin => 'Choose on join';
+
+  /// en: 'Choose the world from the singleplayer menu.'
+  String get chooseWorldInGame =>
+      'Choose the world from the singleplayer menu.';
+
+  /// en: 'Open a copy?'
+  String get confirmOpenCopy => 'Open a copy?';
+
+  /// en: 'Open Minecraft?'
+  String get confirmOpenGame => 'Open Minecraft?';
+
+  /// en: 'Remove ${server: String}?'
+  String confirmRemoveServer({required String server}) => 'Remove ${server}?';
+
+  /// en: 'Switch account?'
+  String get confirmSwitchAccount => 'Switch account?';
+
+  /// en: 'Connection'
+  String get connection => 'Connection';
+
+  /// en: 'Copy and play'
+  String get copyAndPlay => 'Copy and play';
+
+  /// en: 'Copy ${world: String} to ${instance: String}. Changes will only affect the copy.'
+  String copyWorldNotice({required String world, required String instance}) =>
+      'Copy ${world} to ${instance}. Changes will only affect the copy.';
+
+  /// en: 'Create an instance before joining.'
+  String get createInstanceFirst => 'Create an instance before joining.';
+
+  /// en: 'Current account'
+  String get currentAccount => 'Current account';
+
+  /// en: 'Default instance'
+  String get defaultInstance => 'Default instance';
+
+  /// en: 'Edit'
+  String get edit => 'Edit';
+
+  /// en: 'Edit Server'
+  String get editServer => 'Edit Server';
+
+  /// en: 'Found in'
+  String get foundIn => 'Found in';
+
+  /// en: 'Host[:port]'
+  String get hostAndPort => 'Host[:port]';
+
+  /// en: 'Independent world'
+  String get independentWorld => 'Independent world';
+
+  /// en: 'Instance'
+  String get instance => 'Instance';
+
+  /// en: 'Instances'
+  String get instances => 'Instances';
+
+  /// en: 'Join'
+  String get join => 'Join';
+
+  /// en: 'Join ${server: String}'
+  String joinNamedServer({required String server}) => 'Join ${server}';
+
+  /// en: 'Join with…'
+  String get joinWith => 'Join with…';
+
+  /// en: 'Launch'
+  String get launch => 'Launch';
+
+  /// en: 'Enter a name.'
+  String get missingServerName => 'Enter a name.';
+
+  /// en: 'No matches'
+  String get noMatches => 'No matches';
+
+  /// en: 'No servers'
+  String get noServers => 'No servers';
+
+  /// en: 'No worlds'
+  String get noWorlds => 'No worlds';
+
+  /// en: 'Online'
+  String get online => 'Online';
+
+  /// en: 'Open with…'
+  String get openWith => 'Open with…';
+
+  /// en: 'Play'
+  String get play => 'Play';
+
+  /// en: 'Only remove it from Dimensions. Minecraft server lists stay intact.'
+  String get removeServerNotice =>
+      'Only remove it from Dimensions. Minecraft server lists stay intact.';
+
+  /// en: 'Restore backup…'
+  String get restoreBackup => 'Restore backup…';
+
+  /// en: 'Restore copy'
+  String get restoreCopy => 'Restore copy';
+
+  /// en: 'Restore to instance'
+  String get restoreToInstance => 'Restore to instance';
+
+  /// en: 'The saved account is unavailable. Edit this server or choose Join with…'
+  String get savedAccountUnavailable =>
+      'The saved account is unavailable. Edit this server or choose Join with…';
+
+  /// en: 'Search servers'
+  String get searchServers => 'Search servers';
+
+  /// en: 'Search worlds'
+  String get searchWorlds => 'Search worlds';
+
+  /// en: 'Accounts'
+  String get selectAccount => 'Accounts';
+
+  /// en: 'Select ${account: String} in Accounts to join ${server: String}.'
+  String selectAccountToJoin({
+    required String account,
+    required String server,
+  }) => 'Select ${account} in Accounts to join ${server}.';
+
+  /// en: 'Server name'
+  String get serverName => 'Server name';
+
+  /// en: 'Servers'
+  String get servers => 'Servers';
+
+  /// en: ', '
+  String get sourceSeparator => ', ';
+
+  /// en: 'Status unknown'
+  String get statusUnknown => 'Status unknown';
+
+  /// en: 'Stored in'
+  String get storedIn => 'Stored in';
+
+  /// en: 'Unavailable'
+  String get unavailable => 'Unavailable';
+
+  /// en: 'Worlds'
+  String get worlds => 'Worlds';
+}
+
+// Path: sessions
+class Translations$sessions$en {
+  Translations$sessions$en._(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'Assets'
+  String get assets => 'Assets';
+
+  /// en: 'Checking assets'
+  String get checkingAssets => 'Checking assets';
+
+  /// en: 'Checking libraries'
+  String get checkingLibraries => 'Checking libraries';
+
+  /// en: 'Demo'
+  String get demo => 'Demo';
+
+  /// en: 'Failed'
+  String get failed => 'Failed';
+
+  /// en: 'Libraries'
+  String get libraries => 'Libraries';
+
+  /// en: 'Paused'
+  String get paused => 'Paused';
+
+  /// en: 'Pausing…'
+  String get pausing => 'Pausing…';
+
+  /// en: 'Preparing'
+  String get preparing => 'Preparing';
+
+  /// en: 'Preparing Java'
+  String get preparingJava => 'Preparing Java';
+
+  /// en: 'Queued'
+  String get queued => 'Queued';
+
+  /// en: 'Running'
+  String get running => 'Running';
+
+  /// en: 'Starting'
+  String get starting => 'Starting';
+
+  /// en: 'Starting Minecraft'
+  String get startingMinecraft => 'Starting Minecraft';
+
+  /// en: 'Verifying'
+  String get verifying => 'Verifying';
+
+  /// en: 'Verifying account'
+  String get verifyingAccount => 'Verifying account';
+}
+
+// Path: skins
+class Translations$skins$en {
+  Translations$skins$en._(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'Alex (Thin Arms)'
+  String get alexThinArms => 'Alex (Thin Arms)';
+
+  /// en: 'Choose PNG…'
+  String get choosePng => 'Choose PNG…';
+
+  /// en: 'Choose a 64×64 or 64×32 PNG up to 1 MB.'
+  String get invalidSkin => 'Choose a 64×64 or 64×32 PNG up to 1 MB.';
+
+  /// en: 'Player Model'
+  String get playerModel => 'Player Model';
+
+  /// en: 'Skin'
+  String get skin => 'Skin';
+
+  /// en: 'Steve (Standard Arms)'
+  String get steveStandardArms => 'Steve (Standard Arms)';
+}
+
+// Path: transfers
+class Translations$transfers$en {
+  Translations$transfers$en._(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'Quit ${title: String}?'
+  String confirmQuitSession({required String title}) => 'Quit ${title}?';
+
+  /// en: 'Game window unavailable. Use the system window switcher.'
+  String get gameWindowUnavailable =>
+      'Game window unavailable. Use the system window switcher.';
+
+  /// en: 'No downloads'
+  String get noDownloads => 'No downloads';
+
+  /// en: 'Quit Game'
+  String get quitGame => 'Quit Game';
+
+  /// en: '${remaining: String} left'
+  String remainingSize({required String remaining}) => '${remaining} left';
+
+  /// en: 'Quit Game…'
+  String get requestQuitGame => 'Quit Game…';
+
+  /// en: 'Resume'
+  String get resume => 'Resume';
+
+  /// en: 'Save your world first. Dimensions will ask Minecraft to quit.'
+  String get saveWorldBeforeQuit =>
+      'Save your world first. Dimensions will ask Minecraft to quit.';
+
+  /// en: 'Show Game'
+  String get showGame => 'Show Game';
+
+  /// en: 'Verified'
+  String get verified => 'Verified';
+
+  /// en: '${speed: String}/s verified'
+  String verifiedSpeed({required String speed}) => '${speed}/s verified';
+}
+
+// Path: versions
+class Translations$versions$en {
+  Translations$versions$en._(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'Experiments'
+  String get experiments => 'Experiments';
+
+  /// en: 'Release'
+  String get release => 'Release';
+
+  /// en: 'Snapshot'
+  String get snapshot => 'Snapshot';
+}
+
+// Path: worlds
+class Translations$worlds$en {
+  Translations$worlds$en._(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'Adventure'
+  String get adventure => 'Adventure';
+
+  /// en: 'Back Up'
+  String get backUp => 'Back Up';
+
+  /// en: 'Backup'
+  String get backup => 'Backup';
+
+  /// en: 'Backup created: ${folder: String}'
+  String backupCreated({required String folder}) => 'Backup created: ${folder}';
+
+  /// en: 'Restore as New Copy?'
+  String get confirmRestoreCopy => 'Restore as New Copy?';
+
+  /// en: 'Copied to ${target: String}: ${folder: String}'
+  String copiedTo({required String target, required String folder}) =>
+      'Copied to ${target}: ${folder}';
+
+  /// en: 'Copy…'
+  String get copyTo => 'Copy…';
+
+  /// en: 'Copy to Instance'
+  String get copyToInstance => 'Copy to Instance';
+
+  /// en: 'Copying…'
+  String get copying => 'Copying…';
+
+  /// en: 'Creative'
+  String get creative => 'Creative';
+
+  /// en: 'Easy'
+  String get easy => 'Easy';
+
+  /// en: 'Hard'
+  String get hard => 'Hard';
+
+  /// en: 'Loading worlds'
+  String get loadingWorlds => 'Loading worlds';
+
+  /// en: 'No matches'
+  String get noMatchingWorldsOrBackups => 'No matches';
+
+  /// en: 'No worlds or backups'
+  String get noWorldsOrBackups => 'No worlds or backups';
+
+  /// en: 'Normal'
+  String get normal => 'Normal';
+
+  /// en: 'Peaceful'
+  String get peaceful => 'Peaceful';
+
+  /// en: 'Create an independent world in ${source: String} without changing the backup or existing worlds.'
+  String restoreCopyNotice({required String source}) =>
+      'Create an independent world in ${source} without changing the backup or existing worlds.';
+
+  /// en: 'Restore…'
+  String get restoreFromBackup => 'Restore…';
+
+  /// en: 'Restored as ${folder: String}'
+  String restoredAs({required String folder}) => 'Restored as ${folder}';
+
+  /// en: 'Search worlds and backups'
+  String get searchWorldsAndBackups => 'Search worlds and backups';
+
+  /// en: 'Worlds or instances changed. Choose again.'
+  String get selectionChanged => 'Worlds or instances changed. Choose again.';
+
+  /// en: 'From ${source: String}'
+  String sourceInstance({required String source}) => 'From ${source}';
+
+  /// en: 'Spectator'
+  String get spectator => 'Spectator';
+
+  /// en: 'Survival'
+  String get survival => 'Survival';
+}

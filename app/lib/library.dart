@@ -18,7 +18,7 @@ class _AddActions extends StatelessWidget {
       Expanded(
         child: FilledButton(
           onPressed: () => add(_SourceAction.create),
-          child: Text(tr('New Instance', '新建实例')),
+          child: Text(t.common.newInstance),
         ),
       ),
       PopupAnchor(
@@ -28,7 +28,7 @@ class _AddActions extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             spacing: 4,
             children: [
-              Text(tr('Import', '导入')),
+              Text(t.library.importAction),
               const GlyphIcon(Glyphs.chevronDown, size: 14),
             ],
           ),
@@ -36,11 +36,11 @@ class _AddActions extends StatelessWidget {
         popupBuilder: (_) => PopupMenu(
           items: [
             PopupMenuItem(
-              label: tr('Import Modpack…', '导入整合包…'),
+              label: t.library.chooseModpack,
               onPressed: () => add(_SourceAction.pack),
             ),
             PopupMenuItem(
-              label: tr('Import Instance Folder…', '导入实例文件夹…'),
+              label: t.library.importInstanceFolder,
               onPressed: importFolder,
             ),
           ],
@@ -68,21 +68,19 @@ class _GroupDialogState extends State<_GroupDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: tr('Move to group', '移至分组'),
+    title: t.library.moveToGroup,
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: Text(tr('Cancel', '取消')),
+        child: Text(t.common.cancel),
       ),
-      TextButton(onPressed: save, child: Text(tr('Save', '保存'))),
+      TextButton(onPressed: save, child: Text(t.common.save)),
     ],
     child: TextField(
       controller: controller,
       autofocus: true,
       onSubmitted: (_) => save(),
-      decoration: InputDecoration(
-        hintText: tr('Leave empty to ungroup', '留空取消分组'),
-      ),
+      decoration: InputDecoration(hintText: t.library.leaveEmptyToUngroup),
     ),
   );
 }
@@ -127,7 +125,7 @@ class _Library extends StatefulWidget {
   final Future<void> Function([String?]) onChange;
   final void Function(
     Instance, {
-    _LaunchMode mode,
+    LaunchMode mode,
     String? server,
     WorldTarget? world,
     String? worldName,
@@ -209,8 +207,11 @@ class _LibraryState extends State<_Library> {
         if (!values.any((l) => l.group == group)) group = null;
         retainVisible();
       });
-    } on AnyhowException catch (error) {
-      if (mounted) await widget.guard(() => Future.error(error));
+    } on Object catch (error) {
+      if (!_isBridgeError(error)) rethrow;
+      if (mounted && ticket == layoutRequest) {
+        await widget.guard(() => Future.error(error));
+      }
     }
   }
 
@@ -284,7 +285,7 @@ class _LibraryState extends State<_Library> {
     if (busy) return;
     setState(() => busy = true);
     try {
-      await widget.guard(operation);
+      await widget.guard(() => pendingWrites.run(operation));
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -331,7 +332,7 @@ class _LibraryState extends State<_Library> {
     final copy = entire ? copyInstance : duplicateInstance;
     final created = await copy(
       id: row.id,
-      name: '${row.name} ${tr('Copy', '副本')}',
+      name: '${row.name} ${t.library.copySuffix}',
       preview: _preview,
     );
     await selectCreated(created);
@@ -339,29 +340,12 @@ class _LibraryState extends State<_Library> {
 
   void importInstance() => run(() async {
     final source = await getDirectoryPath(
-      confirmButtonText: tr('Choose Instance Folder', '选择实例文件夹'),
+      confirmButtonText: t.library.chooseInstanceFolder,
       canCreateDirectories: false,
     );
     if (source == null || !mounted) return;
-    final review = await inspectLauncher(source: source);
-    if (!mounted) return;
-    final options = await showFloatingDialog<_ImportOptions>(
-      context: context,
-      dismissible: false,
-      child: _LauncherReview(
-        review: review,
-        launcher: Directory(source).parent.parent.path,
-      ),
-    );
-    if (options == null || !mounted) return;
-    final created = await importLauncher(
-      preview: _preview,
-      source: source,
-      name: options.name,
-      reuse: options.reuse,
-      fingerprint: review.fingerprint,
-    );
-    await selectCreated(created);
+    final created = await importLauncherFolder(context, source);
+    if (created != null) await selectCreated(created);
   });
 
   Widget sidebar() {
@@ -386,7 +370,7 @@ class _LibraryState extends State<_Library> {
               child: SearchField(
                 controller: search,
                 focusNode: searchFocus,
-                hintText: tr('Search', '搜索实例'),
+                hintText: t.library.searchInstances,
                 onChanged: (_) => setState(retainVisible),
               ),
             ),
@@ -396,7 +380,7 @@ class _LibraryState extends State<_Library> {
                   () => selection = selected == null ? <String>{} : null,
                 ),
                 child: Text(
-                  selected == null ? tr('Select', '选择') : tr('Cancel', '取消'),
+                  selected == null ? t.common.select : t.common.cancel,
                 ),
               ),
           ],
@@ -410,8 +394,8 @@ class _LibraryState extends State<_Library> {
                 Expanded(
                   child: Text(
                     archived
-                        ? tr('Archived', '已归档')
-                        : group ?? tr('All instances', '全部实例'),
+                        ? t.library.archived
+                        : group ?? t.common.allInstances,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -424,7 +408,7 @@ class _LibraryState extends State<_Library> {
             items: [
               for (final g in <String?>[null, ...groups])
                 PopupMenuItem(
-                  label: g ?? tr('All instances', '全部实例'),
+                  label: g ?? t.common.allInstances,
                   checked: !archived && group == g,
                   onPressed: () => setState(() {
                     archived = false;
@@ -433,7 +417,7 @@ class _LibraryState extends State<_Library> {
                   }),
                 ),
               PopupMenuItem(
-                label: tr('Archived', '已归档'),
+                label: t.library.archived,
                 checked: archived,
                 onPressed: () => setState(() {
                   archived = true;
@@ -450,10 +434,10 @@ class _LibraryState extends State<_Library> {
               ? Center(
                   child: Text(
                     search.text.isNotEmpty
-                        ? tr('No matches', '没有匹配的实例')
+                        ? t.library.noMatchingInstances
                         : archived
-                        ? tr('No archived instances', '没有已归档的实例')
-                        : tr('No instances', '还没有实例'),
+                        ? t.library.noArchivedInstances
+                        : t.common.noInstances,
                   ),
                 )
               : ListView.builder(
@@ -511,10 +495,10 @@ class _LibraryState extends State<_Library> {
                                   onPressed: widget.locked
                                       ? null
                                       : () => setArchived([row.id], false),
-                                  child: Text(tr('Restore', '恢复')),
+                                  child: Text(t.common.restore),
                                 )
                               : row.pinned
-                              ? Text(tr('Pinned', '已固定'))
+                              ? Text(t.library.pinned)
                               : null,
                         ),
                       ),
@@ -540,9 +524,7 @@ class _LibraryState extends State<_Library> {
                     }
                   }),
                   child: Text(
-                    all
-                        ? tr('Deselect All', '取消全选')
-                        : tr('Select Visible', '选择可见项'),
+                    all ? t.library.deselectAll : t.library.selectVisible,
                   ),
                 ),
               TextButton(
@@ -550,7 +532,7 @@ class _LibraryState extends State<_Library> {
                 onPressed: disabled
                     ? null
                     : () => assignGroup(selected.toList()),
-                child: Text(tr('Group…', '分组…')),
+                child: Text(t.library.groupSelection),
               ),
               FilledButton(
                 key: ValueKey(disabled),
@@ -561,7 +543,7 @@ class _LibraryState extends State<_Library> {
                         !archived,
                       ),
                 child: Text(
-                  '${archived ? tr('Restore', '恢复') : tr('Archive', '归档')} (${selected.length})',
+                  '${archived ? t.common.restore : t.library.archive} (${selected.length})',
                 ),
               ),
             ],
@@ -620,25 +602,25 @@ class _LibraryState extends State<_Library> {
           }
 
           return AlertDialog(
-            title: tr('Join Server', '加入服务器'),
+            title: t.library.joinServer,
             hasFields: true,
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(context),
-                child: Text(tr('Cancel', '取消')),
+                child: Text(t.common.cancel),
               ),
               TextButton(
                 key: ValueKey(error == null),
                 onPressed: error == null ? submit : null,
-                child: Text(tr('Join', '加入')),
+                child: Text(t.common.join),
               ),
             ],
             child: Semantics(
-              label: tr('Server address', '服务器地址'),
+              label: t.library.serverAddress,
               child: TextFormField(
                 autofocus: true,
                 decoration: InputDecoration(
-                  hintText: tr('Host[:port]', '主机[:端口]'),
+                  hintText: t.library.hostAndPort,
                   errorText: input.isEmpty ? null : error,
                 ),
                 onChanged: (text) => setState(() => input = text),
@@ -655,25 +637,25 @@ class _LibraryState extends State<_Library> {
   }
 
   Widget detail(Instance row, bool compact, {bool narrow = false}) {
-    final mode = widget.signedIn ? _LaunchMode.offline : _LaunchMode.demo;
+    final mode = widget.signedIn ? LaunchMode.offline : LaunchMode.demo;
     final actions = [
       if (widget.signedIn)
         TextButton(
           key: ValueKey(('join', widget.locked)),
           onPressed: widget.locked ? null : () => joinServer(row),
-          child: Text(tr('Join Server…', '加入服务器…')),
+          child: Text(t.library.chooseServer),
         ),
       TextButton(
         key: ValueKey((mode, widget.locked)),
         onPressed: widget.locked ? null : () => widget.onPlay(row, mode: mode),
         child: Text(
-          widget.signedIn ? tr('Play Offline', '离线启动') : tr('Play Demo', '试玩'),
+          widget.signedIn ? t.library.playOffline : t.library.playDemo,
         ),
       ),
       FilledButton(
         key: ValueKey(widget.locked),
         onPressed: widget.locked ? null : () => widget.onPlay(row),
-        child: Text(widget.signedIn ? tr('Play', '启动游戏') : tr('Sign in', '登录')),
+        child: Text(widget.signedIn ? t.library.play : t.common.signIn),
       ),
     ];
     return Column(
@@ -685,13 +667,13 @@ class _LibraryState extends State<_Library> {
             if (compact)
               TextButton(
                 onPressed: () => setState(() => compactDetail = false),
-                child: Text(tr('Back', '返回')),
+                child: Text(t.common.back),
               ),
             if (!narrow)
               Semantics(
                 button: true,
                 child: Tooltip(
-                  message: tr('Show on Home', '在首页显示'),
+                  message: t.library.showOnHome,
                   child: PressRegion(
                     onTap: () => widget.onHome(row),
                     child: ClipRRect(
@@ -708,7 +690,7 @@ class _LibraryState extends State<_Library> {
             if (narrow)
               TextButton(
                 onPressed: () => widget.onHome(row),
-                child: Text(tr('Home', '首页')),
+                child: Text(t.library.home),
               ),
             Expanded(
               child: Column(
@@ -733,11 +715,11 @@ class _LibraryState extends State<_Library> {
         if (narrow) Wrap(spacing: 8, children: actions),
         SegmentedControl<_Tab>(
           segments: [
-            (_Tab.settings, tr('Settings', '设置')),
-            if (row.supportsMods) (_Tab.mods, tr('Mods', '模组')),
-            (_Tab.packs, tr('Packs', '资源')),
-            (_Tab.worlds, tr('Worlds', '存档')),
-            (_Tab.logs, tr('Logs', '日志')),
+            (_Tab.settings, t.common.settings),
+            if (row.supportsMods) (_Tab.mods, t.library.mods),
+            (_Tab.packs, t.library.packs),
+            (_Tab.worlds, t.library.worlds),
+            (_Tab.logs, t.library.logs),
           ],
           value: tab,
           onChanged: (t) => setState(() => tab = t),
@@ -759,7 +741,7 @@ class _LibraryState extends State<_Library> {
                 onCopySettings: () => duplicate(row, entire: false),
                 onDuplicate: () => duplicate(row, entire: true),
                 onArchive: () => setArchived([row.id], true),
-                verify: () => widget.onPlay(row, mode: _LaunchMode.verify),
+                verify: () => widget.onPlay(row, mode: LaunchMode.verify),
                 refresh: widget.onChange,
               ),
               if (row.supportsMods)
@@ -857,7 +839,7 @@ class _LibraryState extends State<_Library> {
           right: 0,
           child: Semantics(
             liveRegion: true,
-            label: tr('Working…', '正在处理…'),
+            label: t.library.working,
             child: const LinearProgressIndicator(),
           ),
         ),
@@ -882,22 +864,102 @@ String? _serverError(String address) {
                       InternetAddressType.IPv4
                 : host.split('.').every(_dnsLabel.hasMatch));
   if (!valid) {
-    return tr('Enter a host or [IPv6] address.', '请输入主机名、IPv4 或 [IPv6] 地址。');
+    return t.library.invalidHost;
   }
   final port = parts?[3];
   if (port != null &&
       (port.length > 5 || _ClientSettings._number(port, 1, 65535) == null)) {
-    return tr('Enter a port from 1 to 65535.', '请输入 1 到 65535 之间的端口号。');
+    return t.common.invalidPort;
   }
   return null;
+}
+
+Future<Instance?> importLauncherFolder(
+  BuildContext context,
+  String source,
+) async {
+  final profiles = await launcherProfiles(source: source);
+  if (!context.mounted) return null;
+  // Match the core's automatic selection rules, but always inspect by key.
+  final profile = switch (profiles) {
+    [LauncherProfile(shared: false, loader: 'Vanilla' || 'Fabric')] =>
+      profiles.single,
+    _ => await showFloatingDialog<LauncherProfile>(
+      context: context,
+      child: _LauncherPicker(profiles),
+    ),
+  };
+  if (profile == null || !context.mounted) return null;
+  final review = await inspectLauncherProfile(source: source, key: profile.key);
+  if (!context.mounted) return null;
+  final options = await showFloatingDialog<_ImportOptions>(
+    context: context,
+    dismissible: false,
+    child: _LauncherReview(source: source, profile: profile, review: review),
+  );
+  if (options == null || !context.mounted) return null;
+  return importLauncher(
+    preview: _preview,
+    source: source,
+    name: options.name,
+    reuse: profile.canReuse && options.reuse,
+    fingerprint: review.fingerprint,
+  );
+}
+
+String _profileDescription(LauncherProfile profile) {
+  final loader = profile.loader == 'Vanilla'
+      ? t.common.vanilla
+      : '${profile.loader} ${profile.loaderVersion}';
+  return 'Minecraft ${profile.version} ($loader)';
+}
+
+class _LauncherPicker extends StatelessWidget {
+  const _LauncherPicker(this.profiles);
+  final List<LauncherProfile> profiles;
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: t.library.chooseLauncherProfile,
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: Text(t.common.cancel),
+      ),
+    ],
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 8,
+      children: [
+        for (final profile in profiles)
+          Card(
+            onPressed: () => Navigator.pop(context, profile),
+            child: ListRow(
+              title: Text(profile.name),
+              subtitle: Text(
+                profile.shared
+                    ? '${_profileDescription(profile)}\n${t.library.sharedGameFolder}'
+                    : _profileDescription(profile),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
 }
 
 typedef _ImportOptions = ({String name, bool reuse});
 
 class _LauncherReview extends StatefulWidget {
-  const _LauncherReview({required this.review, required this.launcher});
+  const _LauncherReview({
+    required this.source,
+    required this.profile,
+    required this.review,
+  });
+  final String source;
+  final LauncherProfile profile;
   final MigrationReview review;
-  final String launcher;
 
   @override
   State<_LauncherReview> createState() => _LauncherReviewState();
@@ -928,21 +990,18 @@ class _LauncherReviewState extends State<_LauncherReview> {
   @override
   Widget build(BuildContext context) {
     final review = widget.review;
-    final files = tr(
-      review.files == 1 ? '1 file' : '${review.files} files',
-      '${review.files} 个文件',
-    );
-    final loader = review.loader.isEmpty ? tr('unknown', '未知') : review.loader;
-    final label = tr('Instance name', '实例名称');
+    final files = t.library.fileCount(count: review.files);
+    final profile = widget.profile;
+    final label = t.common.instanceName;
     final instanceName = name.text.trim();
     void toggle() => setState(() => reuse = !reuse);
     return AlertDialog(
-      title: tr('Import Instance', '导入实例'),
+      title: t.library.importInstance,
       hasFields: true,
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: Text(tr('Cancel', '取消')),
+          child: Text(t.common.cancel),
         ),
         TextButton(
           key: ValueKey(instanceName.isEmpty),
@@ -952,7 +1011,7 @@ class _LauncherReviewState extends State<_LauncherReview> {
                   name: instanceName,
                   reuse: reuse,
                 )),
-          child: Text(tr('Import', '导入')),
+          child: Text(t.library.importAction),
         ),
       ],
       child: Column(
@@ -968,39 +1027,26 @@ class _LauncherReviewState extends State<_LauncherReview> {
               onChanged: (_) => setState(() {}),
             ),
           ),
-          Text(
-            review.fabric
-                ? 'Minecraft ${review.version} (Fabric $loader)'
-                : 'Minecraft ${review.version}',
-          ),
+          Text(_profileDescription(profile)),
+          Text(widget.source),
           Text('$files (${fileSize(review.bytes)})'),
-          MergeSemantics(
-            child: PressRegion(
-              onTap: toggle,
-              shape: AppShape.all(AppCorner.sm),
-              child: Row(
-                children: [
-                  ExcludeFocus(
-                    child: Checkbox(value: reuse, onChanged: (_) => toggle()),
-                  ),
-                  Expanded(
-                    child: Text(
-                      tr(
-                        'Reuse shared resources from ${widget.launcher}',
-                        '复用 ${widget.launcher} 中的共享资源',
-                      ),
+          if (profile.shared) Text(t.library.sharedImportWarning),
+          if (profile.canReuse)
+            MergeSemantics(
+              child: PressRegion(
+                onTap: toggle,
+                shape: AppShape.all(AppCorner.sm),
+                child: Row(
+                  children: [
+                    ExcludeFocus(
+                      child: Checkbox(value: reuse, onChanged: (_) => toggle()),
                     ),
-                  ),
-                ],
+                    Expanded(child: Text(t.library.reuseSharedResources)),
+                  ],
+                ),
               ),
             ),
-          ),
-          Text(
-            tr(
-              'Close the game before importing. Only import from a trusted source.',
-              '导入前请关闭游戏。请只导入来源可信的实例。',
-            ),
-          ),
+          Text(t.library.importWarning),
         ],
       ),
     );
@@ -1055,7 +1101,7 @@ class _EditorState extends State<_Editor> {
         : await openFile(
             acceptedTypeGroups: [
               XTypeGroup(
-                label: tr('Cover image', '封面图片'),
+                label: t.library.coverImage,
                 extensions: const ['jpg', 'jpeg', 'png', 'webp'],
               ),
             ],
@@ -1105,7 +1151,7 @@ class _EditorState extends State<_Editor> {
                         child: TextField(
                           controller: name,
                           decoration: InputDecoration(
-                            hintText: tr('Instance name', '实例名称'),
+                            hintText: t.common.instanceName,
                           ),
                           onChanged: (_) => setState(() {}),
                         ),
@@ -1117,7 +1163,7 @@ class _EditorState extends State<_Editor> {
                           ? null
                           : () =>
                                 widget.onSave(name.text.trim(), memory.round()),
-                      child: Text(tr('Save', '保存')),
+                      child: Text(t.common.save),
                     ),
                   ],
                 ),
@@ -1125,7 +1171,7 @@ class _EditorState extends State<_Editor> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
                 child: _MemorySlider(
-                  title: tr('Maximum memory', '最大内存'),
+                  title: t.library.maximumMemory,
                   value: memory,
                   onChanged: (v) => setState(() => memory = v),
                 ),
@@ -1134,7 +1180,7 @@ class _EditorState extends State<_Editor> {
             const SizedBox(height: 12),
             group([
               ListRow(
-                title: Text(tr('Pin to Home', '固定到首页')),
+                title: Text(t.library.pinToHome),
                 trailing: Switch(
                   key: ValueKey(locked),
                   value: row.pinned,
@@ -1142,7 +1188,7 @@ class _EditorState extends State<_Editor> {
                 ),
               ),
               ListRow(
-                title: Text(tr('Cover', '封面')),
+                title: Text(t.library.cover),
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   spacing: 8,
@@ -1150,21 +1196,21 @@ class _EditorState extends State<_Editor> {
                     if (row.coverPath != null)
                       TextButton(
                         onPressed: () => cover(true),
-                        child: Text(tr('Reset', '重置')),
+                        child: Text(t.common.reset),
                       ),
                     TextButton(
                       onPressed: () => cover(false),
-                      child: Text(tr('Choose Image…', '选取图片…')),
+                      child: Text(t.library.chooseImage),
                     ),
                   ],
                 ),
               ),
               ListRow(
-                title: Text(tr('Game files', '游戏文件')),
+                title: Text(t.library.gameFiles),
                 trailing: TextButton(
                   key: ValueKey(locked),
                   onPressed: locked ? null : widget.verify,
-                  child: Text(tr('Install or Repair', '安装或修复')),
+                  child: Text(t.library.installOrRepair),
                 ),
               ),
             ]),
@@ -1197,32 +1243,32 @@ class _EditorState extends State<_Editor> {
                       }),
                       child: Text(
                         screenshots
-                            ? tr('Screenshots', '游戏截图')
-                            : tr('Open Folder', '打开文件夹'),
+                            ? t.common.screenshots
+                            : t.common.openFolder,
                       ),
                     ),
                   ),
                 PopupAnchor(
                   targetBuilder: (open) => TextButton(
                     onPressed: locked ? null : open,
-                    child: Text(tr('More', '更多')),
+                    child: Text(t.common.more),
                   ),
                   popupBuilder: (_) => PopupMenu(
                     items: [
                       PopupMenuItem(
-                        label: tr('Copy Settings', '仅复制设置'),
+                        label: t.library.copySettings,
                         onPressed: widget.onCopySettings,
                       ),
                       PopupMenuItem(
-                        label: tr('Duplicate Instance', '完整复制实例'),
+                        label: t.library.duplicateInstance,
                         onPressed: widget.onDuplicate,
                       ),
                       PopupMenuItem(
-                        label: tr('Start Developer Session…', '启动开发会话…'),
+                        label: t.library.startDeveloperSession,
                         onPressed: widget.onDevelop,
                       ),
                       PopupMenuItem(
-                        label: tr('Archive Instance', '归档实例'),
+                        label: t.library.archiveInstance,
                         onPressed: widget.onArchive,
                       ),
                     ],

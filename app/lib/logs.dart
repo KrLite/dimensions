@@ -1,7 +1,7 @@
 part of 'main.dart';
 
-class _LogTail {
-  _LogTail(this.report, {bool live = false})
+class LogTail {
+  LogTail(this.report, {bool live = false})
     : lines = report.text.isEmpty ? const [] : report.text.split('\n') {
     final index = report.culprit;
     culprit = index >= 0 && index < lines.length ? index : null;
@@ -10,7 +10,18 @@ class _LogTail {
 
   final SessionReport report;
   final List<String> lines;
-  String get advice => report.advice;
+  String get advice => switch (report.diagnosticCode) {
+    'disk_full' => t.diagnostics.diskFull,
+    'java_incompatible' => t.diagnostics.javaIncompatible,
+    'memory_reservation' => t.diagnostics.memoryReservation,
+    'out_of_memory' => t.diagnostics.outOfMemory,
+    'shutdown_stall' => t.diagnostics.shutdownStall,
+    'graphics' => t.diagnostics.graphics,
+    'mixin' => t.diagnostics.mixin,
+    'mod_conflict' => t.diagnostics.modConflict,
+    'mod_load' => t.diagnostics.modLoad,
+    _ => report.advice,
+  };
   List<DependencyIssue> get issues => report.issues;
   late final int? culprit;
   late final int digits = lines.length.toString().length;
@@ -25,16 +36,17 @@ class _LogTail {
     origin = error;
   }
 
-  _LogTail advance(SessionReport next, {required bool atBottom}) {
+  LogTail advance(SessionReport next, {required bool atBottom}) {
     // The excerpt can lose lines at the front. Keep the exact snapshot being read.
     if (!atBottom ||
         (report.text == next.text &&
             report.culprit == next.culprit &&
-            advice == next.advice &&
+            report.advice == next.advice &&
+            report.diagnosticCode == next.diagnosticCode &&
             listEquals(issues, next.issues))) {
       return this;
     }
-    final updated = _LogTail(next, live: true);
+    final updated = LogTail(next, live: true);
     if (issueIndex < updated.issues.length) updated.issueIndex = issueIndex;
     return updated;
   }
@@ -42,74 +54,18 @@ class _LogTail {
   String number(int index) => (index + 1).toString().padLeft(digits);
 
   String exportText() {
-    final out = StringBuffer(
-      tr('Dimensions session log (excerpt)', 'Dimensions 运行日志（节选）'),
-    )..writeln();
+    final out = StringBuffer(t.logs.excerptTitle)..writeln();
     if (culprit case final index?) {
       final line = index + 1;
-      out.writeln(tr('Error: line $line of this excerpt', '错误：本节选第 $line 行'));
+      out.writeln(t.logs.excerptError(line: line));
     }
-    if (advice.isNotEmpty) out.writeln(tr('Advice: $advice', '建议：$advice'));
+    if (advice.isNotEmpty) out.writeln(t.logs.advice(advice: advice));
     out.writeln();
     for (var i = 0; i < lines.length; i++) {
       out.writeln('${number(i)}  ${lines[i]}');
     }
     return out.toString();
   }
-}
-
-bool _testLogTail() {
-  final tail = _LogTail(
-    const SessionReport(
-      text: 'start\n\n异常',
-      culprit: 2,
-      advice: 'Check Java',
-      issues: [],
-    ),
-  );
-  final text = tail.exportText();
-  assert(text.contains(tr('line 3 of this excerpt', '本节选第 3 行')));
-  assert(
-    text.contains('Check Java') && text.endsWith('1  start\n2  \n3  异常\n'),
-  );
-  final first = _LogTail(
-    const SessionReport(text: 'failure', culprit: 0, advice: '', issues: []),
-  );
-  assert(
-    first.culprit == 0 &&
-        first.exportText().contains(tr('line 1 of this excerpt', '本节选第 1 行')),
-  );
-  final clean = _LogTail(
-    const SessionReport(text: 'running', culprit: -1, advice: '', issues: []),
-  );
-  assert(
-    clean.culprit == null && !clean.exportText().contains(tr('Error:', '错误：')),
-  );
-  const failure = SessionReport(
-    text: 'running\nfailure',
-    culprit: 1,
-    advice: '',
-    issues: [],
-  );
-  assert(identical(clean.advance(failure, atBottom: false), clean));
-  final live = clean.advance(failure, atBottom: true);
-  assert(
-    live.lines.last == 'failure' && live.error == 1 && live.origin == null,
-  );
-  live.origin = live.error;
-  final unchanged = SessionReport(
-    text: failure.text,
-    culprit: 1,
-    advice: '',
-    issues: [],
-  );
-  assert(identical(live.advance(unchanged, atBottom: true), live));
-  final revised = live.advance(
-    SessionReport(text: failure.text, culprit: 0, advice: '', issues: []),
-    atBottom: true,
-  );
-  assert(revised.error == 0 && revised.origin == null && first.origin == 0);
-  return true;
 }
 
 class _Logs extends StatefulWidget {
@@ -132,7 +88,7 @@ class _Logs extends StatefulWidget {
 
 class _LogsState extends State<_Logs> {
   final scroll = ScrollController(keepScrollOffset: false);
-  _LogTail? log;
+  LogTail? log;
   Timer? timer;
   int revision = 0;
   bool reading = false, readFailed = false;
@@ -144,14 +100,15 @@ class _LogsState extends State<_Logs> {
   @override
   void initState() {
     super.initState();
-    assert(_testLogTail());
     refresh();
   }
 
   @override
   void didUpdateWidget(_Logs oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.row.id != oldWidget.row.id || widget.live != oldWidget.live) {
+    if (widget.row.id != oldWidget.row.id ||
+        widget.live != oldWidget.live ||
+        (!widget.live && oldWidget.locked && !widget.locked)) {
       refresh();
     }
   }
@@ -206,7 +163,7 @@ class _LogsState extends State<_Logs> {
     }
     final next =
         log?.advance(report, atBottom: origin == log?.origin && atBottom) ??
-        _LogTail(report, live: widget.live);
+        LogTail(report, live: widget.live);
     if (next == log && !readFailed) return;
     setState(() {
       log = next;
@@ -214,7 +171,7 @@ class _LogsState extends State<_Logs> {
     });
   }
 
-  Future<void> save(_LogTail tail) async {
+  Future<void> save(LogTail tail) async {
     final current = revision;
     setState(() {
       saving = true;
@@ -224,7 +181,7 @@ class _LogsState extends State<_Logs> {
       final location = await getSaveLocation(
         suggestedName: 'dimensions-log.txt',
         acceptedTypeGroups: [
-          XTypeGroup(label: tr('Text', '文本'), extensions: const ['txt']),
+          XTypeGroup(label: t.logs.text, extensions: const ['txt']),
         ],
       );
       if (location != null) {
@@ -274,12 +231,12 @@ class _LogsState extends State<_Logs> {
     }
   }
 
-  Widget issueSummary(_LogTail tail, DependencyIssue issue) {
+  Widget issueSummary(LogTail tail, DependencyIssue issue) {
     final count = tail.issues.length;
     final label = switch ((issue.enabled, issue.installed)) {
-      (final String version, _) => tr('Enabled: $version', '已启用：$version'),
-      (_, final String version) => tr('Reported: $version', '日志版本：$version'),
-      _ => tr('Missing', '缺失'),
+      (final String version, _) => t.logs.enabledVersion(version: version),
+      (_, final String version) => t.logs.reportedVersion(version: version),
+      _ => t.logs.missing,
     };
     final description =
         '${issue.parent} → ${issue.target} ${issue.constraint}\n$label';
@@ -303,10 +260,7 @@ class _LogsState extends State<_Logs> {
             TextButton(
               onPressed: () => setState(tail.nextIssue),
               child: Text(
-                tr(
-                  'Next ${tail.issueIndex + 1}/$count',
-                  '下一项 ${tail.issueIndex + 1}/$count',
-                ),
+                t.logs.nextIssue(index: tail.issueIndex + 1, count: count),
               ),
             ),
           if (issue.repair != null && widget.row.supportsFabricRepair)
@@ -315,8 +269,8 @@ class _LogsState extends State<_Logs> {
               onPressed: widget.locked ? null : () => repair(issue),
               child: Text(
                 issue.installed == null
-                    ? tr('Find on Modrinth', '查找依赖')
-                    : tr('Find Update', '查找替代版本'),
+                    ? t.logs.findOnModrinth
+                    : t.logs.findUpdate,
               ),
             ),
         ],
@@ -324,7 +278,7 @@ class _LogsState extends State<_Logs> {
     );
   }
 
-  Widget contents(_LogTail tail) {
+  Widget contents(LogTail tail) {
     final colors = context.colorScheme;
     final lines = tail.lines;
     final culprit = tail.error;
@@ -343,9 +297,7 @@ class _LogsState extends State<_Logs> {
             SelectionContainer.disabled(
               child: Text(
                 tail.number(index),
-                semanticsLabel: error
-                    ? tr('Error on line $line', '第 $line 行出错')
-                    : null,
+                semanticsLabel: error ? t.logs.errorOnLine(line: line) : null,
                 style: TextStyle(
                   color: error
                       ? colors.onErrorContainer
@@ -401,15 +353,12 @@ class _LogsState extends State<_Logs> {
     final tail = log;
     if (tail == null && !readFailed) {
       return Center(
-        child: ActivityIndicator(
-          size: 22,
-          semanticLabel: tr('Loading log', '正在读取日志'),
-        ),
+        child: ActivityIndicator(size: 22, semanticLabel: t.logs.loadingLog),
       );
     }
     final hasLines = tail != null && tail.lines.isNotEmpty;
     final issue = tail?.issue;
-    String readError() => tr('Could not read the log.', '无法读取日志。');
+    String readError() => t.common.logReadFailed;
     Widget warning(String message) => Semantics(
       liveRegion: true,
       child: Text(message, style: TextStyle(color: context.colorScheme.error)),
@@ -420,7 +369,7 @@ class _LogsState extends State<_Logs> {
         Wrap(
           alignment: WrapAlignment.end,
           children: [
-            if (tail case _LogTail(error: final index?))
+            if (tail case LogTail(error: final index?))
               TextButton(
                 onPressed: () {
                   if (tail.origin == index) {
@@ -429,24 +378,22 @@ class _LogsState extends State<_Logs> {
                     setState(() => tail.origin = index);
                   }
                 },
-                child: Text(
-                  tr('Go to line ${index + 1}', '跳至第 ${index + 1} 行'),
-                ),
+                child: Text(t.common.goToLine(line: index + 1)),
               ),
             TextButton(
               onPressed: () => setState(refresh),
-              child: Text(tr('Refresh', '刷新')),
+              child: Text(t.common.refresh),
             ),
             if (hasLines)
               TextButton(
                 key: ValueKey(saving),
                 onPressed: saving ? null : () => save(tail),
-                child: Text(tr('Export…', '导出…')),
+                child: Text(t.logs.exportLog),
               ),
           ],
         ),
         if (readFailed && hasLines) warning(readError()),
-        if (saveFailed) warning(tr('Could not save the log.', '无法保存日志。')),
+        if (saveFailed) warning(t.logs.logSaveFailed),
         if (issue != null)
           issueSummary(tail!, issue)
         else if (tail != null && tail.advice.isNotEmpty)
@@ -469,9 +416,7 @@ class _LogsState extends State<_Logs> {
                   child: Semantics(
                     liveRegion: true,
                     child: Text(
-                      readFailed
-                          ? readError()
-                          : tr('No session log yet', '还没有运行日志'),
+                      readFailed ? readError() : t.common.noSessionLogYet,
                     ),
                   ),
                 ),

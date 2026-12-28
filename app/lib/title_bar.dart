@@ -42,9 +42,9 @@ enum _Tool {
   settings;
 
   String get label => switch (this) {
-    accounts => tr('Accounts', '账户'),
-    downloads => tr('Downloads', '下载'),
-    settings => tr('Settings', '设置'),
+    accounts => t.navigation.accounts,
+    downloads => t.navigation.downloads,
+    settings => t.common.settings,
   };
 }
 
@@ -63,7 +63,7 @@ class _ToolDrawer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final current = tool;
-    final dismiss = tr('Close', '关闭');
+    final dismiss = t.common.close;
     final fade = Motion.fadesOnly(context);
     return AnimatedSwitcher(
       layoutBuilder: (current, outgoing) {
@@ -274,7 +274,7 @@ class _DrawerScrollEdgeState extends State<_DrawerScrollEdge> {
 // Both pages share a single position, including when a click reverses a slide.
 class _WorkspaceDeck extends StatelessWidget {
   const _WorkspaceDeck({required this.current, required this.pages});
-  final _Page? current;
+  final LauncherPage? current;
   final List<Widget> pages;
   @override
   Widget build(BuildContext context) => TweenAnimationBuilder<double>(
@@ -316,8 +316,8 @@ class _TitleBar extends StatelessWidget {
   final bool overArtwork;
   static final _frost = ImageFilter.blur(sigmaX: 10, sigmaY: 10);
   final ValueChanged<_Tool> showTool;
-  final _SessionTabs tabs;
-  final ValueChanged<_Destination> go;
+  final SessionTabs tabs;
+  final ValueChanged<SessionDestination> go;
 
   @override
   Widget build(BuildContext context) {
@@ -334,9 +334,9 @@ class _TitleBar extends StatelessWidget {
           )
         : theme;
     final pages = [
-      (_Page.home, tr('Home', '主页')),
-      (_Page.library, tr('Library', '资源库')),
-      if (tabs.page == _Page.projects) (_Page.projects, 'Gradle'),
+      (LauncherPage.home, t.navigation.home),
+      (LauncherPage.library, t.navigation.instanceLibrary),
+      if (tabs.page == LauncherPage.projects) (LauncherPage.projects, 'Gradle'),
     ];
     return SizedBox(
       height: 38,
@@ -381,9 +381,9 @@ class _TitleBar extends StatelessWidget {
                                   children: [
                                     GlyphIcon(
                                       switch (page) {
-                                        _Page.home => _homeIcon,
-                                        _Page.library => _libraryIcon,
-                                        _Page.projects => _terminal,
+                                        LauncherPage.home => _homeIcon,
+                                        LauncherPage.library => _libraryIcon,
+                                        LauncherPage.projects => _terminal,
                                       },
                                       size: 17,
                                       color: color,
@@ -457,8 +457,8 @@ class _TitleBar extends StatelessWidget {
 
 class _LiveSessions extends StatefulWidget {
   const _LiveSessions({required this.tabs, required this.go});
-  final _SessionTabs tabs;
-  final ValueChanged<_Destination> go;
+  final SessionTabs tabs;
+  final ValueChanged<SessionDestination> go;
   @override
   State<_LiveSessions> createState() => _LiveSessionsState();
 }
@@ -482,7 +482,7 @@ class _LiveSessionsState extends State<_LiveSessions> {
 
   @override
   Widget build(BuildContext context) {
-    final label = tr('Live status', '实时状态');
+    final label = t.navigation.liveStatus;
     final count = widget.tabs.sessions.length;
     final colors = context.colorScheme;
     final failed = widget.tabs.sessions.values.any((s) => s.failure != null);
@@ -532,7 +532,7 @@ class _LiveSessionsState extends State<_LiveSessions> {
       return PopupMenu(
         items: [
           if (sessions.isEmpty)
-            PopupMenuItem(label: tr('No active sessions', '暂无活动会话')),
+            PopupMenuItem(label: t.navigation.noActiveSessions),
           for (final s in sessions)
             PopupMenuItem(
               label: s.title,

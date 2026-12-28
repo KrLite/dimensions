@@ -1,0 +1,16 @@
+base_locale: en
+input_directory: i18n
+input_file_pattern: .i18n.json
+output_directory: lib/i18n
+output_file_name: strings.g.dart
+namespaces: true
+flutter_integration: true
+string_interpolation: dart
+lazy: false
+flat_map: false
+timestamp: false
+format:
+  enabled: true
+  width: 80
+pluralization:
+  default_parameter: count

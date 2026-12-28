@@ -23,6 +23,7 @@ import 'mods.dart';
 import 'motion.dart';
 import 'pack.dart' as modpack;
 import 'pack_results.dart' show downloadGlyph;
+import 'pending_writes.dart';
 import 'selection.dart';
 import 'src/resource_library.dart';
 import 'src/rust/api.dart';
@@ -51,59 +52,62 @@ part 'transfers.dart';
 final _preferences = ValueNotifier<AppSettings?>(null);
 
 const _preview = kDebugMode && bool.fromEnvironment('DIMENSIONS_PREVIEW');
+bool _isBridgeError(Object e) => e is String || e is AnyhowException;
 String _message(Object e) => e is AnyhowException ? e.message : e.toString();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  assert(_testSessionTabs());
   await RustLib.init();
+  void syncLanguage() =>
+      applyLanguage(_preferences.value?.language ?? 'system');
+  syncLanguage();
+  _preferences.addListener(syncLanguage);
   runApp(
-    ValueListenableBuilder<AppSettings?>(
-      valueListenable: _preferences,
-      builder: (context, config, _) {
-        final language = config?.language ?? 'system';
-        languageOverride = language == 'system' ? null : Locale(language);
-        return PrismApp(
-          locale: languageOverride,
-          theme: _theme(Brightness.light),
-          darkTheme: _theme(Brightness.dark),
-          themeMode: ThemeMode.values.byName(config?.appearance ?? 'system'),
-          title: _preview
-              ? tr('Dimensions Preview', 'Dimensions 预览版')
-              : 'Dimensions',
-          debugShowCheckedModeBanner: false,
-          supportedLocales: const [Locale('en'), Locale('zh')],
-          localizationsDelegates: const [
-            PrismStrings(),
-            GlobalWidgetsLocalizations.delegate,
-          ],
-          builder: (context, child) {
-            final media = MediaQuery.of(context);
-            final motion = media.disableAnimations
-                ? 'off'
-                : config?.motion ?? 'full';
-            return MediaQuery(
-              data: media.copyWith(disableAnimations: motion != 'full'),
-              child: Motion(
-                reduced: motion == 'reduced',
-                child: ViewScope(
-                  size: media.size,
-                  isMobile: false,
-                  child: child!,
+    TranslationProvider(
+      child: ValueListenableBuilder<AppSettings?>(
+        valueListenable: _preferences,
+        builder: (context, config, _) {
+          final locale = TranslationProvider.of(context).locale;
+          return PrismApp(
+            locale: locale.flutterLocale,
+            theme: _theme(Brightness.light),
+            darkTheme: _theme(Brightness.dark),
+            themeMode: ThemeMode.values.byName(config?.appearance ?? 'system'),
+            title: _preview ? t.app.dimensionsPreview : 'Dimensions',
+            debugShowCheckedModeBanner: false,
+            supportedLocales: AppLocaleUtils.supportedLocales,
+            localizationsDelegates: const [
+              PrismStrings(),
+              GlobalWidgetsLocalizations.delegate,
+            ],
+            builder: (context, child) {
+              final media = MediaQuery.of(context);
+              final motion = media.disableAnimations
+                  ? 'off'
+                  : config?.motion ?? 'full';
+              return MediaQuery(
+                data: media.copyWith(disableAnimations: motion != 'full'),
+                child: Motion(
+                  reduced: motion == 'reduced',
+                  child: ViewScope(
+                    size: media.size,
+                    isMobile: false,
+                    child: child!,
+                  ),
                 ),
-              ),
-            );
-          },
-          home: Workspace(),
-        );
-      },
+              );
+            },
+            home: Workspace(),
+          );
+        },
+      ),
     ),
   );
 }
 
 const _clientGap = 8.0;
 
-int _clientColumns(int count, double width) {
+int clientColumns(int count, double width) {
   final columns = count.clamp(1, 4);
   if (width >= columns * 168 + (columns - 1) * _clientGap) return columns;
   return width >= 248 ? 2 : 1;
@@ -111,16 +115,13 @@ int _clientColumns(int count, double width) {
 
 final _playerName = RegExp(r'^[A-Za-z0-9_]{3,16}$');
 
-String? _offlineNameError(String name, List<Profile> profiles) {
+String? offlineNameError(String name, List<Profile> profiles) {
   if (!_playerName.hasMatch(name)) {
-    return tr(
-      'Use 3–16 letters (A–Z), digits or underscores.',
-      '请输入 3–16 个英文字母、数字或下划线。',
-    );
+    return t.app.invalidPlayerName;
   }
   final key = name.toLowerCase();
   if (profiles.any((p) => p.local && p.name.toLowerCase() == key)) {
-    return tr('This offline player already exists.', '该离线玩家已存在。');
+    return t.app.duplicateOfflinePlayer;
   }
   return null;
 }
@@ -134,7 +135,7 @@ class Workspace extends StatefulWidget {
 class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   List<Instance> rows = [];
   List<Profile> profiles = [];
-  late final tabs = _SessionTabs(start: run, discard: discard);
+  late final tabs = SessionTabs(start: run, discard: discard);
   _Tool? drawer;
 
   void showTool(_Tool? tool) {
@@ -151,7 +152,8 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   void repaired(String id) =>
       setState(() => modRevision[id] = (modRevision[id] ?? 0) + 1);
   String? selected, error, note;
-  bool loading = true, mirror = false, signingIn = false;
+  AsyncSnapshot<void> startup = const AsyncSnapshot.waiting();
+  bool mirror = false, signingIn = false;
   bool creatingDevelopment = false;
   late final AppLifecycleListener lifecycle;
   Timer? gameWatch;
@@ -161,6 +163,10 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
 
   @override
   void didChangePlatformBrightness() => _syncAppIcon();
+
+  @override
+  void didChangeLocales(List<Locale>? locales) =>
+      applyLanguage(_preferences.value?.language ?? 'system');
 
   void _syncAppIcon() {
     final config = _preferences.value;
@@ -194,7 +200,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
           case 'newInstance':
             if (drawer == null) add();
           case 'findInLibrary':
-            if (drawer == null && tabs.page == _Page.library) {
+            if (drawer == null && tabs.page == LauncherPage.library) {
               libraryKey.currentState?.find();
             }
           default:
@@ -204,6 +210,24 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     }
     lifecycle = AppLifecycleListener(
       onExitRequested: () async {
+        if (pendingWrites.busy) {
+          await showFloatingDialog<void>(
+            context: context,
+            child: AlertDialog(
+              title: t.app.savingChanges,
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: Text(t.app.ok),
+                ),
+              ],
+              child: Text(
+                t.app.waitForTheCurrentOperationToFinishBeforeQuitting,
+              ),
+            ),
+          );
+          return AppExitResponse.cancel;
+        }
         final running = tabs.sessions.values.any((s) => s.running);
         final busy = tabs.preparing || creatingDevelopment || signingIn;
         final gradle = projectsKey.currentState;
@@ -212,25 +236,22 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
         final leave = await showFloatingDialog<bool>(
           context: context,
           child: AlertDialog(
-            title: tr('Quit Dimensions?', '退出 Dimensions？'),
+            title: t.app.confirmQuit,
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(context, true),
-                child: Text(tr('Quit', '退出')),
+                child: Text(t.app.quit),
               ),
               TextButton(
                 onPressed: () => Navigator.pop(context, false),
-                child: Text(tr('Cancel', '取消')),
+                child: Text(t.common.cancel),
               ),
             ],
             child: Text(
               [
-                if (busy)
-                  tr('This interrupts the current operation.', '当前操作将中断。'),
-                if (building)
-                  tr('The Gradle task will stop.', '当前 Gradle 任务将停止。'),
-                if (running)
-                  tr('Minecraft will keep running.', 'Minecraft 将继续运行。'),
+                if (busy) t.app.operationInterrupted,
+                if (building) t.app.gradleWillStop,
+                if (running) t.app.gameWillKeepRunning,
               ].join('\n'),
             ),
           ),
@@ -243,7 +264,9 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
             return AppExitResponse.cancel;
           }
         }
-        return leave == true ? AppExitResponse.exit : AppExitResponse.cancel;
+        return leave == true && !pendingWrites.busy
+            ? AppExitResponse.exit
+            : AppExitResponse.cancel;
       },
     );
     load();
@@ -271,28 +294,69 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> load() => guard(() async {
-    _preferences.value = await settingsGet(preview: _preview);
-    final games = await runningGames(preview: _preview);
-    final instances = await listInstances(preview: _preview);
-    final clients =
-        games.any((game) => !instances.any((row) => row.id == game.id))
-        ? await developmentInstances(preview: _preview)
-        : const <Instance>[];
-    final users = await accountsList(preview: _preview);
-    final source = await mirrorEnabled(preview: _preview);
-    if (mounted) {
+  Future<void> load() async {
+    try {
+      final config = await settingsGet(preview: _preview);
+      if (!mounted) return;
+      _preferences.value = config;
+      final games = await runningGames(preview: _preview);
+      final instances = await listInstances(preview: _preview);
+      final clients =
+          games.any((game) => !instances.any((row) => row.id == game.id))
+          ? await developmentInstances(preview: _preview)
+          : const <Instance>[];
+      final users = await accountsList(preview: _preview);
+      final source = await mirrorEnabled(preview: _preview);
+      if (!mounted) return;
       setState(() {
         rows = instances;
         profiles = users;
         mirror = source;
         tabs.restore(rows, games);
         tabs.restore(clients, games, development: true);
-        loading = false;
+        startup = const AsyncSnapshot.withData(ConnectionState.done, null);
       });
       scheduleWatch();
+    } catch (e, stack) {
+      if (!mounted) return;
+      setState(() {
+        startup = AsyncSnapshot.withError(ConnectionState.done, e, stack);
+      });
     }
-  });
+  }
+
+  Widget startupView() {
+    final failure = startup.error;
+    if (failure == null) return const Center(child: ActivityIndicator.page());
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 8,
+          children: [
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                _message(failure),
+                textAlign: TextAlign.center,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            TextButton(
+              onPressed: () {
+                if (!startup.hasError) return;
+                setState(() => startup = const AsyncSnapshot.waiting());
+                load();
+              },
+              child: Text(t.common.retry),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   void scheduleWatch() {
     if (!mounted || !tabs.sessions.values.any((s) => s.recovered != null)) {
@@ -305,7 +369,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
         final detached = tabs.sessions.values
             .where((s) => s.recovered != null && !games.contains(s.recovered))
             .toList();
-        final ended = <_Session>[];
+        final ended = <GameSession>[];
         for (final client in detached) {
           if (client.development &&
               !games.any((game) => game.id == client.row.id) &&
@@ -340,14 +404,14 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     }
   }
 
-  void go(_Destination next, {bool showClient = false}) {
+  void go(SessionDestination next, {bool showClient = false}) {
     if (!mounted || !tabs.select(next)) return;
-    if (next == _Page.projects) openedGradle = true;
+    if (next == LauncherPage.projects) openedGradle = true;
     setState(() {
       drawer = null;
       error = note = null;
     });
-    if (next case _Session(gamePid: final pid?)
+    if (next case GameSession(gamePid: final pid?)
         when !next.development || showClient) {
       windowAction(next, pid);
     }
@@ -358,7 +422,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     if (next != null) go(next, showClient: true);
   }
 
-  void select(Instance row, _Page next) {
+  void select(Instance row, LauncherPage next) {
     selected = row.id;
     go(next);
   }
@@ -374,7 +438,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     };
     if (created != null && mounted) {
       await refresh(created.id);
-      if (mounted) go(_Page.home);
+      if (mounted) go(LauncherPage.home);
     }
   });
   Profile? get user => profiles.where((p) => p.selected).firstOrNull;
@@ -383,8 +447,12 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     setState(() => signingIn = true);
     try {
       profiles = await signIn(preview: _preview);
-    } on AnyhowException catch (failure) {
-      if (failure.message != 'Sign-in cancelled.') rethrow;
+    } catch (failure) {
+      if (!_isBridgeError(failure)) rethrow;
+      final message = _message(failure);
+      if (message != 'Sign-in cancelled' && message != 'Sign-in cancelled.') {
+        rethrow;
+      }
     } finally {
       if (mounted) setState(() => signingIn = false);
     }
@@ -407,7 +475,9 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       if (!mounted) return;
       if (tabs.clients.isEmpty) comparing = false;
       tabs.enqueue(clients, account, mirror);
-      if (tabs.page == _Page.library) go(tabs.sessions[clients.first.id]!);
+      if (tabs.page == LauncherPage.library) {
+        go(tabs.sessions[clients.first.id]!);
+      }
     } finally {
       if (mounted) setState(() => creatingDevelopment = false);
     }
@@ -424,7 +494,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
 
   void play(
     Instance row, {
-    _LaunchMode mode = _LaunchMode.online,
+    LaunchMode mode = LaunchMode.online,
     String? server,
     WorldTarget? world,
     String? worldName,
@@ -435,21 +505,11 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
         (server != null || world != null) &&
         (existing.server != server ||
             existing.world?.worldId != world?.worldId)) {
-      setState(
-        () => error = tr(
-          'Close the active session for ${row.name} first.',
-          '请先关闭「${row.name}」的当前会话。',
-        ),
-      );
+      setState(() => error = t.app.closeActiveSession(instance: row.name));
       return;
     }
     if (existing == null && tabs.preparing) {
-      setState(
-        () => error = tr(
-          'Wait for the current launch to finish preparing.',
-          '请等待当前游戏完成启动准备。',
-        ),
-      );
+      setState(() => error = t.app.waitForLaunch);
       return;
     }
     if (existing != null && existing.running) {
@@ -469,7 +529,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     setState(() => error = note = null);
   }
 
-  Future<void> run(_Session session) async {
+  Future<void> run(GameSession session) async {
     final row = session.row;
     String? failure;
     try {
@@ -494,7 +554,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     if (!mounted || !tabs.isCurrent(session)) return;
     setState(() {
       if (session.verify && failure == null && session.stopping == null) {
-        note = tr('${row.name} verified', '${row.name} 已验证');
+        note = t.app.instanceVerified(instance: row.name);
         completed.insert(0, row.name);
         if (completed.length > 20) completed.removeLast();
       }
@@ -509,9 +569,11 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     }
   }
 
-  void stop(_Session session, _Stop action) {
+  void stop(GameSession session, SessionStop action) {
     if (!tabs.isCurrent(session) || session.stopping != null) return;
-    if (action == _Stop.pause ? !session.canPause : !session.canCancel) return;
+    if (action == SessionStop.pause ? !session.canPause : !session.canCancel) {
+      return;
+    }
     setState(() => session.stopping = action);
     session.stopRequest = guard(() async {
       var accepted = false;
@@ -523,18 +585,12 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     });
   }
 
-  void restart(_Session session) {
+  void restart(GameSession session) {
     if (session.account != null && session.account!.id != user?.id) {
       setState(
         () => error = session.paused
-            ? tr(
-                'Switch back to the original account to resume.',
-                '请切换回原账户再继续。',
-              )
-            : tr(
-                'Switch back to the original account to retry.',
-                '请切换回原账户再重试。',
-              ),
+            ? t.app.switchAccountToResume
+            : t.app.switchAccountToRetry,
       );
       return;
     }
@@ -545,12 +601,12 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     });
   }
 
-  void close(_Session session) {
+  void close(GameSession session) {
     if (!session.removable) return;
     setState(() => tabs.close(session));
   }
 
-  Widget clientOverview(List<_Session> clients, _Session current) {
+  Widget clientOverview(List<GameSession> clients, GameSession current) {
     final colors = context.colorScheme;
     Widget button(int index, double width) {
       final client = clients[index];
@@ -561,7 +617,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
           : selected
           ? (colors.primaryContainer, colors.onPrimaryContainer)
           : (colors.surfaceContainerHigh, colors.onSurface);
-      final target = client.row.server ?? tr('Main menu', '主菜单');
+      final target = client.row.server ?? t.common.mainMenu;
       final status = '$target (${client.clientStatus})';
       return SizedBox(
         key: ObjectKey(client),
@@ -644,7 +700,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     return FocusTraversalGroup(
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final columns = _clientColumns(clients.length, constraints.maxWidth);
+          final columns = clientColumns(clients.length, constraints.maxWidth);
           final width =
               (constraints.maxWidth - (columns - 1) * _clientGap) / columns;
           final overview = Wrap(
@@ -664,7 +720,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     );
   }
 
-  Widget sessionView(_Session session) {
+  Widget sessionView(GameSession session) {
     final row =
         rows.where((r) => r.id == session.row.id).firstOrNull ?? session.row;
     final event = session.progress;
@@ -672,7 +728,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     final busy = tabs.preparing;
     final clients = session.development
         ? tabs.clients.toList(growable: false)
-        : const <_Session>[];
+        : const <GameSession>[];
     return Padding(
       padding: const EdgeInsets.all(24),
       child: Column(
@@ -719,12 +775,12 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                               ?session.server,
                               ?session.worldName,
                               if (session.development)
-                                session.row.server ?? tr('Main menu', '主菜单')
+                                session.row.server ?? t.common.mainMenu
                               else
                                 ?session.account?.name,
                               _description(row),
                               session.stageText,
-                            ].join(tr(', ', '，')),
+                            ].join(t.common.listSeparator),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(color: Color(0xffeeeeff)),
@@ -749,7 +805,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                 alignment: Alignment.centerRight,
                 child: TextButton(
                   onPressed: () => setState(() => comparing = true),
-                  child: Text(tr('Compare Logs', '对照日志')),
+                  child: Text(t.app.compareLogs),
                 ),
               ),
             if (session.preparing || session.paused || session.queued) ...[
@@ -770,20 +826,20 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                       restartButton(session, filled: true)
                     else if (session.canPause)
                       TextButton(
-                        key: ValueKey((_Stop.pause, stopping)),
+                        key: ValueKey((SessionStop.pause, stopping)),
                         onPressed: stopping
                             ? null
-                            : () => stop(session, _Stop.pause),
-                        child: Text(tr('Pause', '暂停')),
+                            : () => stop(session, SessionStop.pause),
+                        child: Text(t.common.pause),
                       ),
                     TextButton(
-                      key: ValueKey((_Stop.cancel, stopping)),
+                      key: ValueKey((SessionStop.cancel, stopping)),
                       onPressed: stopping
                           ? null
                           : session.removable
                           ? () => close(session)
-                          : () => stop(session, _Stop.cancel),
-                      child: Text(tr('Cancel', '取消')),
+                          : () => stop(session, SessionStop.cancel),
+                      child: Text(t.common.cancel),
                     ),
                   ],
                 ),
@@ -796,7 +852,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                   restartButton(session, filled: true),
                   TextButton(
                     onPressed: () => close(session),
-                    child: Text(tr('Close', '关闭')),
+                    child: Text(t.common.close),
                   ),
                 ],
               ),
@@ -824,21 +880,21 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       context: context,
       child: StatefulBuilder(
         builder: (context, update) {
-          final problem = _offlineNameError(name, profiles);
+          final problem = offlineNameError(name, profiles);
           return AlertDialog(
-            title: tr('Add offline account', '添加离线账户'),
+            title: t.common.addOfflineAccount,
             hasFields: true,
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(context),
-                child: Text(tr('Cancel', '取消')),
+                child: Text(t.common.cancel),
               ),
               FilledButton(
                 key: ValueKey(problem == null),
                 onPressed: problem == null
                     ? () => Navigator.pop(context, name)
                     : null,
-                child: Text(tr('Add', '添加')),
+                child: Text(t.app.add),
               ),
             ],
             child: Column(
@@ -847,11 +903,11 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
               spacing: 8,
               children: [
                 Semantics(
-                  label: tr('Player name', '玩家名'),
+                  label: t.app.playerName,
                   child: TextFormField(
                     autofocus: true,
                     onEditingComplete: () {
-                      if (_offlineNameError(name, profiles) == null) {
+                      if (offlineNameError(name, profiles) == null) {
                         Navigator.pop(context, name);
                       }
                     },
@@ -879,7 +935,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       await setMirror(preview: _preview, enabled: value);
       if (mounted) setState(() => mirror = value);
     }),
-    onGradle: () => go(_Page.projects),
+    onGradle: () => go(LauncherPage.projects),
   );
 
   void choose(Profile p, bool remove) => guard(() async {
@@ -917,25 +973,19 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
           close: () => showTool(null),
           background: RepaintBoundary(
             child: LiquidGlassScope(
-              enabled: page == _Page.home,
+              enabled: page == LauncherPage.home,
               quality: LiquidGlassQuality.standard,
               child: LiquidGlassHost(
-                enabled: page == _Page.home,
+                enabled: page == LauncherPage.home,
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
                     _WorkspaceDeck(
-                      current: page is _Page ? page : null,
+                      current: page is LauncherPage ? page : null,
                       pages: [
-                        loading
-                            ? Center(
-                                child: error == null
-                                    ? const ActivityIndicator.page()
-                                    : TextButton(
-                                        onPressed: load,
-                                        child: Text(tr('Retry', '重试')),
-                                      ),
-                              )
+                        startup.connectionState == ConnectionState.waiting ||
+                                startup.hasError
+                            ? startupView()
                             : current == null
                             ? Center(
                                 child: SizedBox(
@@ -953,14 +1003,14 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                                 coverPath: current.coverPath,
                                 onEdit: () {
                                   libraryKey.currentState?.showDetail();
-                                  select(current, _Page.library);
+                                  select(current, LauncherPage.library);
                                 },
-                                onSelect: (r) => select(r, _Page.home),
+                                onSelect: (r) => select(r, LauncherPage.home),
                                 playLabel:
                                     session?.stageText ??
                                     (user == null
-                                        ? tr('Sign in', '登录')
-                                        : tr('Play', '启动')),
+                                        ? t.common.signIn
+                                        : t.app.play),
                                 onPlay: preparing && session == null
                                     ? null
                                     : () => play(current),
@@ -976,14 +1026,14 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                             notify: (message) => setState(() => note = message),
                             current: current,
                             modRevision: modRevision[current?.id] ?? 0,
-                            visible: page == _Page.library,
+                            visible: page == LauncherPage.library,
                             onRepaired: repaired,
                             locked:
                                 preparing ||
                                 session?.running == true ||
                                 session?.paused == true,
-                            onSelect: (r) => select(r, _Page.library),
-                            onHome: (r) => select(r, _Page.home),
+                            onSelect: (r) => select(r, LauncherPage.library),
+                            onHome: (r) => select(r, LauncherPage.home),
                             onChange: refresh,
                             onPlay: play,
                             onDevelop: develop,
@@ -998,7 +1048,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                           ),
                       ],
                     ),
-                    if (page is _Session)
+                    if (page is GameSession)
                       Positioned.fill(top: 64, child: sessionView(page)),
                     if (Platform.isMacOS)
                       Positioned(
@@ -1024,7 +1074,8 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                         tabs: tabs,
                         go: go,
                         showTool: showTool,
-                        overArtwork: page == _Page.home && current != null,
+                        overArtwork:
+                            page == LauncherPage.home && current != null,
                       ),
                     ),
                   ],
@@ -1044,9 +1095,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
               guard: guard,
             ),
             _Tool.settings =>
-              _preferences.value == null
-                  ? const Center(child: ActivityIndicator.page())
-                  : settings(),
+              _preferences.value == null ? startupView() : settings(),
             _Tool.downloads => downloads(),
             null => null,
           },
@@ -1066,7 +1115,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                   overflow: TextOverflow.ellipsis,
                 ),
                 trailing: _DismissButton(
-                  label: tr('Close', '关闭'),
+                  label: t.common.close,
                   color: error != null
                       ? context.colorScheme.onErrorContainer
                       : context.colorScheme.onSurface,
@@ -1086,7 +1135,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
               add(),
           const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
               add(),
-          if (page == _Page.library) ...{
+          if (page == LauncherPage.library) ...{
             const SingleActivator(LogicalKeyboardKey.keyF, meta: true): () =>
                 libraryKey.currentState?.find(),
             const SingleActivator(LogicalKeyboardKey.keyF, control: true): () =>

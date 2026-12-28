@@ -1,0 +1,22 @@
+{
+  "add": "添加",
+  "closeActiveSession": "请先关闭「${instance: String}」的当前会话。",
+  "compareLogs": "对照日志",
+  "confirmQuit": "退出 Dimensions？",
+  "dimensionsPreview": "Dimensions 预览版",
+  "duplicateOfflinePlayer": "该离线玩家已存在。",
+  "gameWillKeepRunning": "Minecraft 将继续运行。",
+  "gradleWillStop": "当前 Gradle 任务将停止。",
+  "instanceVerified": "${instance: String} 已验证",
+  "invalidPlayerName": "请输入 3–16 个英文字母、数字或下划线。",
+  "ok": "好",
+  "operationInterrupted": "当前操作将中断。",
+  "play": "启动",
+  "playerName": "玩家名",
+  "quit": "退出",
+  "savingChanges": "正在保存更改",
+  "switchAccountToResume": "请切换回原账户再继续。",
+  "switchAccountToRetry": "请切换回原账户再重试。",
+  "waitForLaunch": "请等待当前游戏完成启动准备。",
+  "waitForTheCurrentOperationToFinishBeforeQuitting": "请等当前操作完成后再退出。"
+}

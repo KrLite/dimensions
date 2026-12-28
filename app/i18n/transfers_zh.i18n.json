@@ -1,0 +1,13 @@
+{
+  "confirmQuitSession": "退出 ${title: String}？",
+  "gameWindowUnavailable": "暂时无法操作游戏窗口，请通过系统切换窗口。",
+  "noDownloads": "暂无下载任务",
+  "quitGame": "退出游戏",
+  "remainingSize": "${remaining: String} 待下载",
+  "requestQuitGame": "退出游戏…",
+  "resume": "继续",
+  "saveWorldBeforeQuit": "请先在游戏内保存世界。Dimensions 将请求游戏正常退出。",
+  "showGame": "显示游戏",
+  "verified": "已验证",
+  "verifiedSpeed": "已校验 ${speed: String}/秒"
+}

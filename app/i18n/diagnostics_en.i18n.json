@@ -1,0 +1,11 @@
+{
+  "diskFull": "Free up space on the game drive and try again.",
+  "javaIncompatible": "Use a Java version supported by Minecraft and its mods.",
+  "memoryReservation": "Java could not reserve memory. Lower the instance memory limit and close other apps.",
+  "outOfMemory": "Minecraft ran out of memory. Raise the instance memory limit or disable memory-intensive mods.",
+  "shutdownStall": "Minecraft stalled during shutdown. Save and quit to the title screen, then choose Quit Game.",
+  "graphics": "OpenGL could not start. Update your graphics driver or use a compatible GPU.",
+  "mixin": "A mod could not apply a mixin. Check that the named mod supports this Minecraft version and your other mods.",
+  "modConflict": "Install the missing dependencies or remove conflicting mods.",
+  "modLoad": "A mod failed to load. Update or disable the mod named in the error."
+}

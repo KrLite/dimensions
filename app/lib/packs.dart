@@ -1,12 +1,12 @@
 part of 'main.dart';
 
-extension on LocalPack {
+extension LocalPackDetails on LocalPack {
   Switch? visibilitySwitch(VoidCallback? toggle) {
     if (folder) return null;
     final file = name.toLowerCase();
     if (!file.endsWith('.zip') && !file.endsWith('.zip.disabled')) return null;
     return Switch(
-      semanticLabel: tr('Show $name in game', '在游戏内显示 $name'),
+      semanticLabel: t.resourcePacks.showNameInGame(name: name),
       value: enabled,
       // A broken archive can still be hidden, but not made available again.
       onChanged: toggle != null && (valid || enabled) ? (_) => toggle() : null,
@@ -15,53 +15,13 @@ extension on LocalPack {
 
   String get details {
     final status = !valid
-        ? tr('Invalid pack', '格式无效')
+        ? t.resourcePacks.invalidPack
         : enabled
-        ? tr('Available in game', '游戏内可选')
-        : tr('Hidden from game', '游戏内隐藏');
-    final source = folder ? tr('Folder', '文件夹') : _size(bytes);
+        ? t.resourcePacks.availableInGame
+        : t.resourcePacks.hiddenFromGame;
+    final source = folder ? t.resourcePacks.folder : _size(bytes);
     return '$status\n$source';
   }
-}
-
-bool _testPacks() {
-  LocalPack pack(
-    String name, {
-    bool folder = false,
-    bool valid = true,
-    bool enabled = true,
-  }) => LocalPack(
-    name: name,
-    folder: folder,
-    valid: valid,
-    enabled: enabled,
-    bytes: 1536,
-  );
-  var visible = false;
-  void toggle() => visible = !visible;
-  assert(pack('folder.zip', folder: true).visibilitySwitch(toggle) == null);
-  assert(pack('notes.txt').visibilitySwitch(toggle) == null);
-  final hidden = pack('sky.ZIP.disabled', enabled: false);
-  final control = hidden.visibilitySwitch(toggle)!;
-  assert(!control.value);
-  control.onChanged!(true);
-  assert(visible);
-  assert(hidden.visibilitySwitch(null)!.onChanged == null);
-  assert(
-    pack('broken.zip', valid: false).visibilitySwitch(toggle)!.onChanged !=
-        null,
-  );
-  assert(
-    pack(
-          'broken.zip.disabled',
-          valid: false,
-          enabled: false,
-        ).visibilitySwitch(toggle)!.onChanged ==
-        null,
-  );
-  assert(hidden.details.endsWith('1.5 KiB'));
-  assert(pack('sky.zip').details != hidden.details);
-  return true;
 }
 
 class _Packs extends StatefulWidget {
@@ -85,7 +45,6 @@ class _PacksState extends State<_Packs> {
   @override
   void initState() {
     super.initState();
-    assert(_testPacks());
     refresh();
   }
 
@@ -171,14 +130,14 @@ class _PacksState extends State<_Packs> {
       return Center(
         child: ActivityIndicator(
           size: 22,
-          semanticLabel: tr('Loading packs', '正在读取资源包和光影'),
+          semanticLabel: t.resourcePacks.loadingPacks,
         ),
       );
     }
     if (items.isEmpty) {
       return Center(
         child: Text(
-          shaders ? tr('No shaders', '暂无光影') : tr('No resource packs', '暂无资源包'),
+          shaders ? t.resourcePacks.noShaders : t.resourcePacks.noResourcePacks,
         ),
       );
     }
@@ -219,8 +178,8 @@ class _PacksState extends State<_Packs> {
     children: [
       SegmentedControl<bool>(
         segments: [
-          (false, tr('Resource Packs', '资源包')),
-          (true, tr('Shaders', '光影')),
+          (false, t.resourcePacks.resourcePacks),
+          (true, t.resourcePacks.shaders),
         ],
         value: shaders,
         onChanged: (value) {
@@ -238,17 +197,17 @@ class _PacksState extends State<_Packs> {
           TextButton(
             key: ValueKey(('refresh', busy)),
             onPressed: busy ? null : () => setState(refresh),
-            child: Text(tr('Refresh', '刷新')),
+            child: Text(t.common.refresh),
           ),
           TextButton(
             key: ValueKey(('folder', locked)),
             onPressed: locked ? null : () => run(open),
-            child: Text(tr('Open Folder', '打开文件夹')),
+            child: Text(t.common.openFolder),
           ),
           FilledButton(
             key: ValueKey(('import', locked)),
             onPressed: locked ? null : () => run(pick),
-            child: Text(tr('Import ZIP…', '导入 ZIP…')),
+            child: Text(t.resourcePacks.importZip),
           ),
         ],
       ),

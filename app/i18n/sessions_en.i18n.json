@@ -1,0 +1,18 @@
+{
+  "assets": "Assets",
+  "checkingAssets": "Checking assets",
+  "checkingLibraries": "Checking libraries",
+  "demo": "Demo",
+  "failed": "Failed",
+  "libraries": "Libraries",
+  "paused": "Paused",
+  "pausing": "Pausing…",
+  "preparing": "Preparing",
+  "preparingJava": "Preparing Java",
+  "queued": "Queued",
+  "running": "Running",
+  "starting": "Starting",
+  "startingMinecraft": "Starting Minecraft",
+  "verifying": "Verifying",
+  "verifyingAccount": "Verifying account"
+}

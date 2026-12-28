@@ -41,11 +41,8 @@ class _ModRequirement extends StatelessWidget {
         ? issue.id
         : '${issue.id} ${issue.constraint}';
     final description = current == null
-        ? tr('Missing: $required', '缺少：$required')
-        : tr(
-            'Requires $required, but $current is installed.',
-            '需要 $required，当前安装的是 $current。',
-          );
+        ? t.mods.missingRequirement(requirement: required)
+        : t.mods.incompatibleVersion(requirement: required, current: current);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
       child: Row(
@@ -66,14 +63,12 @@ class _ModRequirement extends StatelessWidget {
           ),
           if (current == null)
             Tooltip(
-              message: issue.disabled ?? tr('Search Modrinth', '搜索 Modrinth'),
+              message: issue.disabled ?? t.mods.searchModrinth,
               child: TextButton(
                 key: ValueKey(onFix == null),
                 onPressed: onFix,
                 child: Text(
-                  issue.disabled == null
-                      ? tr('Find', '查找')
-                      : tr('Enable', '启用'),
+                  issue.disabled == null ? t.mods.find : t.mods.enable,
                 ),
               ),
             ),
@@ -141,7 +136,7 @@ class _ModsPanelState extends State<ModsPanel> {
   String _message(Object error) => switch (error) {
     AnyhowException e => e.message,
     String message => message,
-    _ => tr('Could not complete the mod operation.', '无法完成模组操作。'),
+    _ => t.mods.operationFailed,
   };
 
   Future<void> _run<T>(
@@ -177,7 +172,7 @@ class _ModsPanelState extends State<ModsPanel> {
   void _toggle(GameMod mod) {
     if (!_canChange) return;
     _run<void>(
-      '${tr('Updating', '正在更新')} ${mod.name}',
+      '${t.mods.updating} ${mod.name}',
       () => toggleMod(id: _id, preview: widget.preview, filename: mod.filename),
       (_) => _mods = null,
     );
@@ -196,7 +191,7 @@ class _ModsPanelState extends State<ModsPanel> {
       return;
     }
     _run<void>(
-      tr('Enabling ${issue.id}', '正在启用 ${issue.id}'),
+      t.mods.enablingMod(mod: issue.id),
       () => enableDependency(
         id: _id,
         preview: widget.preview,
@@ -210,7 +205,7 @@ class _ModsPanelState extends State<ModsPanel> {
   void _import() {
     if (!_canChange) return;
     _run<bool>(
-      tr('Importing JAR', '正在导入 JAR'),
+      t.mods.importingJar,
       () async {
         final request = _request;
         final file = await openFile(
@@ -244,7 +239,7 @@ class _ModsPanelState extends State<ModsPanel> {
     final query = _query.text.trim();
     if (query.isEmpty) return;
     _run<List<Project>>(
-      tr('Searching Modrinth', '正在搜索 Modrinth'),
+      t.mods.searchingModrinth,
       () => searchMods(id: _id, preview: widget.preview, query: query),
       (projects) => _projects = projects,
     );
@@ -252,7 +247,7 @@ class _ModsPanelState extends State<ModsPanel> {
 
   void _plan(Project project) {
     _run<ModPlan>(
-      tr('Checking files', '正在检查文件'),
+      t.mods.checkingFiles,
       () => planMod(
         id: _id,
         preview: widget.preview,
@@ -266,7 +261,7 @@ class _ModsPanelState extends State<ModsPanel> {
   void _install(_Review review) {
     if (!_canChange) return;
     _run<void>(
-      '${tr('Installing', '正在安装')} ${review.project.title}',
+      '${t.mods.installing} ${review.project.title}',
       () => installMod(
         id: _id,
         preview: widget.preview,
@@ -289,28 +284,23 @@ class _ModsPanelState extends State<ModsPanel> {
     final ok = await showFloatingDialog<bool>(
       context: context,
       child: AlertDialog(
-        title: tr('Undo the last replacement?', '撤销上次替换？'),
+        title: t.mods.confirmUndoReplacement,
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: Text(tr('Cancel', '取消')),
+            child: Text(t.common.cancel),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: Text(tr('Restore', '恢复')),
+            child: Text(t.common.restore),
           ),
         ],
-        child: Text(
-          tr(
-            'Restore the previous JAR and remove dependencies added by that replacement.',
-            '恢复原来的 JAR 文件，并移除那次替换新增的依赖。',
-          ),
-        ),
+        child: Text(t.mods.undoReplacementDescription),
       ),
     );
     if (ok != true || !mounted || id != _id || !_canChange) return;
     _run<void>(
-      tr('Restoring mod', '正在恢复模组'),
+      t.mods.restoringMod,
       () => undoMod(id: id, preview: widget.preview),
       (_) => _showInstalled(),
     );
@@ -349,20 +339,17 @@ class _ModsPanelState extends State<ModsPanel> {
     if (ready && snapshot.hasError) {
       return _problem(
         _message(snapshot.error!),
-        tr('Retry', '重试'),
+        t.common.retry,
         () => setState(() => _mods = null),
       );
     }
     final mods = snapshot.data;
     if (mods == null) {
       return Center(
-        child: ActivityIndicator(
-          size: 24,
-          semanticLabel: tr('Loading mods', '正在加载模组'),
-        ),
+        child: ActivityIndicator(size: 24, semanticLabel: t.mods.loadingMods),
       );
     }
-    if (mods.isEmpty) return _notice(tr('No mods installed', '尚未安装模组'));
+    if (mods.isEmpty) return _notice(t.mods.noModsInstalled);
     final filter = _filter.text.trim().toLowerCase();
     final matches = filter.isEmpty
         ? mods
@@ -375,7 +362,7 @@ class _ModsPanelState extends State<ModsPanel> {
                     mod.issues.any((issue) => issue.id.contains(filter)),
               )
               .toList(growable: false);
-    if (matches.isEmpty) return _notice(tr('No matching mods', '没有匹配的模组'));
+    if (matches.isEmpty) return _notice(t.mods.noMatchingMods);
     return ListView.builder(
       itemCount: matches.length,
       itemBuilder: (context, index) {
@@ -389,7 +376,7 @@ class _ModsPanelState extends State<ModsPanel> {
           ),
           subtitle: mod.version.isEmpty
               ? Text(
-                  tr('Invalid or incompatible JAR', '模组文件无效或不兼容'),
+                  t.mods.invalidOrIncompatibleJar,
                   style: TextStyle(color: context.colorScheme.error),
                 )
               : Text(mod.version, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -421,7 +408,7 @@ class _ModsPanelState extends State<ModsPanel> {
   Widget _results() {
     final projects = _projects;
     if (projects == null) return const SizedBox.shrink();
-    if (projects.isEmpty) return _notice(tr('No matching mods', '没有匹配的模组'));
+    if (projects.isEmpty) return _notice(t.mods.noMatchingMods);
     return ListView.builder(
       itemCount: projects.length,
       itemBuilder: (context, index) {
@@ -440,7 +427,7 @@ class _ModsPanelState extends State<ModsPanel> {
           trailing: TextButton(
             key: ValueKey(_busy),
             onPressed: _busy ? null : () => _plan(project),
-            child: Text(tr('Review', '查看详情')),
+            child: Text(t.mods.review),
           ),
         );
       },
@@ -457,14 +444,12 @@ class _ModsPanelState extends State<ModsPanel> {
             _resetSearch();
             _browsing = false;
           }),
-          child: Text(tr('Back', '返回')),
+          child: Text(t.common.back),
         ),
       Expanded(
         child: SearchField(
           controller: _browsing ? _query : _filter,
-          hintText: _browsing
-              ? tr('Search Modrinth', '搜索 Modrinth')
-              : tr('Filter mods', '筛选模组'),
+          hintText: _browsing ? t.mods.searchModrinth : t.mods.filterMods,
           autofocus: _browsing,
           autocorrect: false,
           fill: context.colorScheme.surfaceContainerHigh,
@@ -479,13 +464,13 @@ class _ModsPanelState extends State<ModsPanel> {
           // Prism 0.2 synchronously dirties the old button when enabled changes.
           key: ValueKey(_busy || _query.text.trim().isEmpty),
           onPressed: _busy || _query.text.trim().isEmpty ? null : _search,
-          child: Text(tr('Search', '搜索')),
+          child: Text(t.common.search),
         )
       else ...[
         TextButton(
           key: ValueKey(('import', _canChange)),
           onPressed: _canChange ? _import : null,
-          child: Text(tr('Import JAR', '导入 JAR')),
+          child: Text(t.mods.importJar),
         ),
         FilledButton(
           key: ValueKey(('browse', _busy)),
@@ -537,7 +522,7 @@ class _ModsPanelState extends State<ModsPanel> {
                 ),
               ),
               if (review == null)
-                TextButton(onPressed: cancel, child: Text(tr('Close', '关闭'))),
+                TextButton(onPressed: cancel, child: Text(t.common.close)),
             ],
           ),
         if (review == null)
@@ -545,14 +530,8 @@ class _ModsPanelState extends State<ModsPanel> {
         else
           Text(
             review.plan.replacing == null
-                ? tr(
-                    'Install ${review.project.title}?',
-                    '要安装 ${review.project.title} 吗？',
-                  )
-                : tr(
-                    'Replace ${review.project.title}?',
-                    '替换 ${review.project.title}？',
-                  ),
+                ? t.mods.confirmInstall(project: review.project.title)
+                : t.mods.confirmReplace(project: review.project.title),
             style: AppTextStyle.headline.of(context),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
@@ -560,11 +539,7 @@ class _ModsPanelState extends State<ModsPanel> {
         if (_activity case final activity?)
           Center(child: ActivityIndicator(size: 20, semanticLabel: activity)),
         if (_error case final error?)
-          _problem(
-            error,
-            tr('Dismiss', '关闭'),
-            () => setState(() => _error = null),
-          ),
+          _problem(error, t.mods.dismiss, () => setState(() => _error = null)),
         if (review != null) ...[
           if (review.plan.replacing case final old?)
             Text(
@@ -581,7 +556,7 @@ class _ModsPanelState extends State<ModsPanel> {
             children: [
               TextButton(
                 onPressed: _busy ? null : cancel,
-                child: Text(tr('Cancel', '取消')),
+                child: Text(t.common.cancel),
               ),
               FilledButton(
                 onPressed: _canChange && review.plan.files.isNotEmpty
@@ -589,8 +564,8 @@ class _ModsPanelState extends State<ModsPanel> {
                     : null,
                 child: Text(
                   review.plan.replacing == null
-                      ? tr('Install', '安装')
-                      : tr('Replace', '替换'),
+                      ? t.common.install
+                      : t.mods.replace,
                 ),
               ),
             ],
@@ -614,7 +589,7 @@ class _ModsPanelState extends State<ModsPanel> {
                     child: TextButton(
                       key: ValueKey(_canChange),
                       onPressed: _canChange ? _restore : null,
-                      child: Text(tr('Undo Replacement…', '撤销替换…')),
+                      child: Text(t.mods.undoReplacement),
                     ),
                   )
                 : const SizedBox.shrink(),

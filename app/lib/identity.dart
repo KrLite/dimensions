@@ -3,8 +3,10 @@ import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import 'motion.dart';
 import 'src/rust/api.dart';
 import 'strings.dart';
+import 'step_indicator.dart';
 
 class CreationKeys extends StatelessWidget {
   const CreationKeys({super.key, required this.child, this.back});
@@ -55,22 +57,31 @@ class InstanceIcon extends StatelessWidget {
   }
 }
 
-class CreationTransition extends StatefulWidget {
-  const CreationTransition({
+class CreationSheet extends StatefulWidget {
+  const CreationSheet({
     super.key,
     required this.step,
+    required this.labels,
+    required this.onBack,
     required this.child,
+    this.busy = false,
+    this.wide = false,
   });
   final int step;
+  final List<String> labels;
+  final ValueChanged<int> onBack;
   final Widget child;
+  final bool busy, wide;
+
   @override
-  State<CreationTransition> createState() => _CreationTransitionState();
+  State<CreationSheet> createState() => _CreationSheetState();
 }
 
-class _CreationTransitionState extends State<CreationTransition> {
+class _CreationSheetState extends State<CreationSheet> {
   double direction = 1;
+
   @override
-  void didUpdateWidget(CreationTransition oldWidget) {
+  void didUpdateWidget(CreationSheet oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.step != widget.step) {
       direction = widget.step > oldWidget.step ? 1 : -1;
@@ -79,51 +90,138 @@ class _CreationTransitionState extends State<CreationTransition> {
 
   @override
   Widget build(BuildContext context) {
-    final duration = context.motionDuration(const Duration(milliseconds: 240));
-    return Center(
-      widthFactor: 1,
-      heightFactor: 1,
-      child: ClipRect(
-        child: AnimatedSize(
-          duration: duration,
-          curve: Curves.easeOutCubic,
-          child: AnimatedSwitcher(
-            duration: duration,
-            switchInCurve: Curves.easeOutCubic,
-            switchOutCurve: Curves.easeInCubic,
-            layoutBuilder: (current, previous) => Stack(
-              alignment: Alignment.center,
-              children: [
-                for (final old in previous)
-                  Positioned.fill(
-                    child: ExcludeFocus(
-                      child: IgnorePointer(
-                        child: ExcludeSemantics(
-                          child: OverflowBox(maxHeight: 560, child: old),
+    final fade = Motion.fadesOnly(context);
+    final duration = fade
+        ? const Duration(milliseconds: 100)
+        : context.motionDuration(const Duration(milliseconds: 280));
+    final back = widget.step == 0 || widget.busy
+        ? null
+        : () => widget.onBack(widget.step - 1);
+    return PopScope<Instance>(
+      canPop: !widget.busy,
+      child: CreationKeys(
+        back: back,
+        child: Center(
+          widthFactor: 1,
+          heightFactor: 1,
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 560),
+              child: Surface(
+                color: SurfaceLevel.card.colorOf(context.colorScheme),
+                shape: AppShape.all(AppCorner.alert),
+                clipBehavior: Clip.antiAlias,
+                child: Stack(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 72, 20, 20),
+                      child: ClipRect(
+                        child: MotionSize(
+                          duration: duration,
+                          curve: Curves.easeInOutCubic,
+                          child: SizedBox(
+                            width: widget.wide ? 840 : 500,
+                            child: AnimatedSwitcher(
+                              duration: duration,
+                              switchInCurve: Curves.easeInOutCubic,
+                              switchOutCurve: Curves.easeInOutCubic,
+                              layoutBuilder: (current, previous) => Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  for (final old in previous)
+                                    Positioned.fill(
+                                      child: ExcludeFocus(
+                                        child: IgnorePointer(
+                                          child: ExcludeSemantics(
+                                            child: OverflowBox(
+                                              alignment: Alignment.topCenter,
+                                              minHeight: 0,
+                                              maxHeight: 468,
+                                              child: old,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ?current,
+                                ],
+                              ),
+                              transitionBuilder: (child, animation) => fade
+                                  ? FadeTransition(
+                                      opacity: animation,
+                                      child: child,
+                                    )
+                                  : AnimatedBuilder(
+                                      animation: animation,
+                                      child: child,
+                                      builder: (context, content) {
+                                        final sign =
+                                            animation.status ==
+                                                AnimationStatus.reverse
+                                            ? -direction
+                                            : direction;
+                                        return FractionalTranslation(
+                                          translation: Offset(
+                                            (1 - animation.value) * sign,
+                                            0,
+                                          ),
+                                          child: content,
+                                        );
+                                      },
+                                    ),
+                              child: KeyedSubtree(
+                                key: ValueKey(widget.step),
+                                child: widget.child,
+                              ),
+                            ),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                ?current,
-              ],
-            ),
-            transitionBuilder: (child, animation) => AnimatedBuilder(
-              animation: animation,
-              child: child,
-              builder: (context, content) {
-                final offset =
-                    (1 - animation.value) *
-                    direction *
-                    (animation.status == AnimationStatus.reverse ? -1 : 1);
-                return FractionalTranslation(
-                  translation: Offset(offset, 0),
-                  child: content,
-                );
-              },
-            ),
-            child: KeyedSubtree(
-              key: ValueKey(widget.step),
-              child: widget.child,
+                    Positioned(
+                      top: 16,
+                      left: 14,
+                      right: 14,
+                      height: 40,
+                      child: Row(
+                        spacing: 8,
+                        children: [
+                          SizedBox(
+                            width: 40,
+                            child: AnimatedOpacity(
+                              opacity: back == null ? 0 : 1,
+                              duration: duration ~/ 2,
+                              child: IconButton(
+                                icon: const GlyphIcon(Glyphs.chevronBack),
+                                tooltip: tr('Back', '返回'),
+                                onPressed: back,
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            child: StepIndicator(
+                              labels: widget.labels,
+                              current: widget.step,
+                              onBack: widget.busy ? null : widget.onBack,
+                            ),
+                          ),
+                          SizedBox(
+                            width: 40,
+                            child: IconButton(
+                              icon: const GlyphIcon(Glyphs.close, size: 18),
+                              tooltip: tr('Close', '关闭'),
+                              onPressed: widget.busy
+                                  ? null
+                                  : () => Navigator.maybePop(context),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
         ),
@@ -132,15 +230,48 @@ class _CreationTransitionState extends State<CreationTransition> {
   }
 }
 
-class CreationProgress extends StatelessWidget {
-  const CreationProgress(this.current, this.total, {super.key});
-  final int current, total;
+// A stronger state layer than Prism's default 4% desktop hover, confined to
+// selectable sheet content so the surrounding surface never lights up.
+class ChoiceSurface extends StatefulWidget {
+  const ChoiceSurface({
+    super.key,
+    required this.shape,
+    required this.fill,
+    required this.onPressed,
+    required this.child,
+    this.selected = false,
+    this.padding = EdgeInsets.zero,
+  });
+  final OutlinedBorder shape;
+  final Color fill;
+  final VoidCallback? onPressed;
+  final Widget child;
+  final bool selected;
+  final EdgeInsets padding;
   @override
-  Widget build(BuildContext context) => Semantics(
-    liveRegion: true,
-    label: tr('Step $current of $total', '第 $current 步，共 $total 步'),
-    excludeSemantics: true,
-    child: Text('$current / $total', style: context.listSubtitleStyle),
+  State<ChoiceSurface> createState() => _ChoiceSurfaceState();
+}
+
+class _ChoiceSurfaceState extends State<ChoiceSurface> {
+  bool hovered = false;
+  @override
+  Widget build(BuildContext context) => MouseRegion(
+    onEnter: (_) => setState(() => hovered = true),
+    onExit: (_) => setState(() => hovered = false),
+    child: PressSurface(
+      shape: widget.shape,
+      showsHover: false,
+      selected: widget.selected,
+      fill: hovered && widget.onPressed != null
+          ? Color.alphaBlend(
+              context.colorScheme.onSurface.withValues(alpha: .10),
+              widget.fill,
+            )
+          : widget.fill,
+      padding: widget.padding,
+      onPressed: widget.onPressed,
+      child: widget.child,
+    ),
   );
 }
 
@@ -259,7 +390,7 @@ class _InstanceIdentityState extends State<InstanceIdentity> {
                       message: icon.value,
                       child: Semantics(
                         label: icon.value,
-                        child: PressSurface(
+                        child: ChoiceSurface(
                           selected: draft.icon == icon.key,
                           shape: AppShape.all(12),
                           fill: draft.icon == icon.key

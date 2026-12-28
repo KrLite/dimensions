@@ -5,7 +5,6 @@ import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart'
     show AnyhowException;
-import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import 'identity.dart';
@@ -38,25 +37,21 @@ Future<Instance?> importPack(BuildContext context, bool preview) async {
   );
 }
 
-Widget _packPanel(BuildContext context, Widget child, {bool wide = false}) =>
-    Center(
-      widthFactor: 1,
-      heightFactor: 1,
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: wide ? 880 : 540,
-            maxHeight: 560,
-          ),
-          child: Surface(
-            color: context.surfaceLevel.colorOf(context.colorScheme),
-            shape: AppShape.all(AppCorner.alert),
-            child: Padding(padding: const EdgeInsets.all(20), child: child),
-          ),
-        ),
+Widget _packPanel(BuildContext context, Widget child) => Center(
+  widthFactor: 1,
+  heightFactor: 1,
+  child: Padding(
+    padding: const EdgeInsets.all(24),
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 540, maxHeight: 560),
+      child: Surface(
+        color: context.surfaceLevel.colorOf(context.colorScheme),
+        shape: AppShape.all(AppCorner.alert),
+        child: Padding(padding: const EdgeInsets.all(20), child: child),
       ),
-    );
+    ),
+  ),
+);
 
 class PackBrowser extends StatefulWidget {
   const PackBrowser({
@@ -64,7 +59,10 @@ class PackBrowser extends StatefulWidget {
     required this.preview,
     required this.curseforge,
     required this.onBack,
+    required this.custom,
   });
+  // Keep a single CreationSheet mounted across both creation paths.
+  final CreationSheet? custom;
   final bool preview, curseforge;
   final VoidCallback onBack;
   @override
@@ -85,10 +83,15 @@ class _PackBrowserState extends State<PackBrowser> {
   String? activity;
   String? error;
 
+  bool installing = false;
+
   @override
-  void initState() {
-    super.initState();
-    search();
+  void didUpdateWidget(PackBrowser oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.custom != null && widget.custom == null) {
+      query.clear();
+      search();
+    }
   }
 
   @override
@@ -196,12 +199,19 @@ class _PackBrowserState extends State<PackBrowser> {
     );
   }
 
-  void back() => setState(() {
-    request++;
-    project = null;
-    releases = const [];
-    activity = error = null;
-  });
+  void revisit(int index) {
+    debounce?.cancel();
+    setState(() {
+      request++;
+      path = null;
+      if (index < 2) {
+        project = null;
+        releases = const [];
+      }
+      activity = error = null;
+    });
+    if (index == 0) widget.onBack();
+  }
 
   void review(PackRelease release) {
     if (activity != null) return;
@@ -224,63 +234,49 @@ class _PackBrowserState extends State<PackBrowser> {
   }
 
   @override
-  Widget build(BuildContext context) => CreationTransition(
-    step: path != null
-        ? 4
-        : project != null
-        ? 3
-        : 2,
-    child: page(context),
-  );
-
-  Widget page(BuildContext context) {
-    if (path case final file?) {
-      return _PackDialog(
-        path: file,
-        preview: widget.preview,
-        onBack: () => setState(() => path = null),
-      );
-    }
+  Widget build(BuildContext context) {
+    if (widget.custom case final custom?) return custom;
     final item = project;
-    return CreationKeys(
-      key: ValueKey(item),
-      back: item == null ? widget.onBack : back,
-      child: _packPanel(
-        context,
-        Column(
-          spacing: 12,
-          children: [
-            Row(
-              spacing: 8,
+    return CreationSheet(
+      step: path != null
+          ? 3
+          : item != null
+          ? 2
+          : 1,
+      labels: [
+        tr('New Instance', '新建实例'),
+        provider,
+        tr('Pack version', '整合包版本'),
+        tr('Instance details', '实例信息'),
+      ],
+      wide: item == null,
+      busy: installing,
+      onBack: revisit,
+      child: path != null
+          ? _PackDialog(
+              path: path!,
+              preview: widget.preview,
+              onInstalling: (value) => setState(() => installing = value),
+            )
+          : Column(
+              spacing: 12,
               children: [
                 if (item == null)
-                  IconButton(
-                    onPressed: widget.onBack,
-                    tooltip: tr('Back', '返回'),
-                    icon: const GlyphIcon(Glyphs.chevronBack),
-                  ),
-                if (item == null)
-                  Expanded(
-                    child: SearchField(
-                      controller: query,
-                      autofocus: true,
-                      autocorrect: false,
-                      hintText: tr(
-                        'Search $provider modpacks',
-                        '搜索 $provider 整合包',
-                      ),
-                      fill: context.colorScheme.surfaceContainerHigh,
-                      onChanged: changeQuery,
-                      onSubmitted: search,
+                  SearchField(
+                    controller: query,
+                    autofocus: true,
+                    autocorrect: false,
+                    hintText: tr(
+                      'Search $provider modpacks',
+                      '搜索 $provider 整合包',
                     ),
+                    fill: context.colorScheme.surfaceContainerHigh,
+                    onChanged: changeQuery,
+                    onSubmitted: search,
                   )
-                else ...[
-                  IconButton(
-                    tooltip: tr('Back', '返回'),
-                    onPressed: back,
-                    icon: const GlyphIcon(Glyphs.chevronBack, size: 18),
-                  ),
-                  Expanded(
+                else
+                  Align(
+                    alignment: Alignment.centerLeft,
                     child: Text(
                       item.title,
                       style: AppTextStyle.headline.of(context),
@@ -288,38 +284,29 @@ class _PackBrowserState extends State<PackBrowser> {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                ],
-                CreationProgress(item == null ? 2 : 3, 4),
-                IconButton(
-                  tooltip: tr('Close', '关闭'),
-                  onPressed: () => Navigator.pop(context),
-                  icon: const GlyphIcon(Glyphs.close, size: 18),
-                ),
+                if (error case final message?)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxHeight: 80),
+                          child: SingleChildScrollView(
+                            child: _problem(context, message),
+                          ),
+                        ),
+                      ),
+                      if (releases.isEmpty)
+                        TextButton(
+                          onPressed: item == null
+                              ? loadPage
+                              : () => versions(item),
+                          child: Text(tr('Retry', '重试')),
+                        ),
+                    ],
+                  ),
+                Expanded(child: item == null ? results() : versionList()),
               ],
             ),
-            if (error case final message?)
-              Row(
-                children: [
-                  Expanded(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxHeight: 80),
-                      child: SingleChildScrollView(
-                        child: _problem(context, message),
-                      ),
-                    ),
-                  ),
-                  if (releases.isEmpty)
-                    TextButton(
-                      onPressed: item == null ? loadPage : () => versions(item),
-                      child: Text(tr('Retry', '重试')),
-                    ),
-                ],
-              ),
-            Expanded(child: item == null ? results() : versionList()),
-          ],
-        ),
-        wide: item == null,
-      ),
     );
   }
 
@@ -389,9 +376,12 @@ class _PackBrowserState extends State<PackBrowser> {
                 );
         }
         final item = projects[index];
-        return Card(
-          isSelected: selected == item,
-          fill: selected == item ? context.colorScheme.primaryContainer : null,
+        return ChoiceSurface(
+          shape: AppShape.all(12),
+          selected: selected == item,
+          fill: selected == item
+              ? context.colorScheme.primaryContainer
+              : context.colorScheme.surfaceContainerLow,
           onPressed: () => setState(() => preview = item),
           child: ListRow(
             leading: projectIcon(item, 40),
@@ -538,8 +528,12 @@ class _ImportError extends StatelessWidget {
 }
 
 class _PackDialog extends StatefulWidget {
-  const _PackDialog({required this.path, required this.preview, this.onBack});
-  final VoidCallback? onBack;
+  const _PackDialog({
+    required this.path,
+    required this.preview,
+    this.onInstalling,
+  });
+  final ValueChanged<bool>? onInstalling;
   final String path;
   final bool preview;
 
@@ -590,6 +584,7 @@ class _PackDialogState extends State<_PackDialog> {
       error = null;
       progress = null;
     });
+    widget.onInstalling?.call(true);
     try {
       final events = installPack(
         preview: widget.preview,
@@ -617,6 +612,7 @@ class _PackDialogState extends State<_PackDialog> {
         installing = cancelling = false;
         error = e is AnyhowException ? e.message : e.toString();
       });
+      widget.onInstalling?.call(false);
     }
   }
 
@@ -640,57 +636,67 @@ class _PackDialogState extends State<_PackDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return CreationKeys(
-      back: installing ? null : widget.onBack,
-      child: panel(context),
-    );
+    final content = panel(context);
+    return widget.onInstalling == null ? CreationKeys(child: content) : content;
   }
 
   Widget panel(BuildContext context) {
     final pack = review;
-    if (pack == null && error != null) return _ImportError(error!);
+    final embedded = widget.onInstalling != null;
+    if (pack == null && error != null) {
+      return embedded ? _problem(context, error!) : _ImportError(error!);
+    }
     if (pack == null || installing) return progressDialog();
 
-    return _packPanel(
-      context,
-      Column(
-        mainAxisSize: MainAxisSize.min,
-        spacing: 16,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (widget.onBack != null)
-            const Align(
-              alignment: Alignment.centerRight,
-              child: CreationProgress(4, 4),
-            ),
-          Flexible(child: contents(pack)),
-          ListenableBuilder(
-            listenable: name,
-            builder: (context, _) => AlertActions(
-              actions: [
+    final content = Column(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 16,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Flexible(child: contents(pack)),
+        ListenableBuilder(
+          listenable: name,
+          builder: (context, _) => AlertActions(
+            actions: [
+              if (!embedded)
                 TextButton(
-                  onPressed: widget.onBack ?? () => Navigator.pop(context),
-                  child: Text(
-                    widget.onBack == null
-                        ? tr('Cancel', '取消')
-                        : tr('Back', '返回'),
-                  ),
+                  onPressed: () => Navigator.pop(context),
+                  child: Text(tr('Cancel', '取消')),
                 ),
-                TextButton(
-                  key: ValueKey(name.text.trim().isEmpty),
-                  onPressed: name.text.trim().isEmpty ? null : install,
-                  child: Text(tr('Install', '安装')),
-                ),
-              ],
-            ),
+              TextButton(
+                key: ValueKey(name.text.trim().isEmpty),
+                onPressed: name.text.trim().isEmpty ? null : install,
+                child: Text(tr('Install', '安装')),
+              ),
+            ],
           ),
-        ],
-      ),
+        ),
+      ],
     );
+    return embedded ? content : _packPanel(context, content);
   }
 
   Widget progressDialog() {
     final event = progress;
+    if (widget.onInstalling != null) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 12,
+        children: [
+          LinearProgressIndicator(
+            value: event != null && event.total > 0
+                ? event.done / event.total
+                : null,
+          ),
+          if (error != null) _problem(context, error!),
+          if (installing)
+            TextButton(
+              onPressed: cancelling ? null : cancel,
+              child: Text(tr('Cancel', '取消')),
+            ),
+        ],
+      );
+    }
     return PopScope<Instance>(
       canPop: !installing,
       child: AlertDialog(
@@ -734,12 +740,11 @@ class _PackDialogState extends State<_PackDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 12,
           children: [
-            Text(
-              widget.onBack == null
-                  ? tr('Import Modpack', '导入整合包')
-                  : tr('Instance details', '实例信息'),
-              style: AppTextStyle.headline.of(context),
-            ),
+            if (widget.onInstalling == null)
+              Text(
+                tr('Import Modpack', '导入整合包'),
+                style: AppTextStyle.headline.of(context),
+              ),
             if (error != null) _problem(context, error!),
             InstanceIdentity(draft: draft, preview: widget.preview),
             Text('Minecraft ${pack.version} (${pack.loader})'),

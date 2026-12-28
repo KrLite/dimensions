@@ -42,15 +42,10 @@ class _NewInstanceState extends State<_NewInstance> {
     if (next == _CreationStep.game && games.isEmpty) loadGames();
   }
 
-  void back() {
+  void revisit(int index) {
     request++;
-    go(switch (step) {
-      _CreationStep.identity =>
-        loader == 'Vanilla' ? _CreationStep.loader : _CreationStep.build,
-      _CreationStep.build => _CreationStep.loader,
-      _CreationStep.loader => _CreationStep.game,
-      _ => _CreationStep.source,
-    });
+    loadError = null;
+    go(_CreationStep.values[index]);
   }
 
   @override
@@ -201,7 +196,7 @@ class _NewInstanceState extends State<_NewInstance> {
             runSpacing: 10,
             children: [
               for (final (key, label, tap) in tiles)
-                PressSurface(
+                ChoiceSurface(
                   onPressed: tap,
                   shape: AppShape.all(18),
                   fill: context.colorScheme.surfaceContainerLow,
@@ -279,30 +274,21 @@ class _NewInstanceState extends State<_NewInstance> {
   ]);
 
   @override
-  Widget build(BuildContext context) => CreationTransition(
-    step: step == _CreationStep.packs ? 1 : step.index,
-    child: page(context),
+  Widget build(BuildContext context) => modpack.PackBrowser(
+    preview: _preview,
+    curseforge: curseforge,
+    onBack: () => revisit(0),
+    custom: step == _CreationStep.packs ? null : page(context),
   );
 
-  Widget page(BuildContext context) {
-    if (step == _CreationStep.packs) {
-      return modpack.PackBrowser(
-        preview: _preview,
-        curseforge: curseforge,
-        onBack: back,
-      );
-    }
-    final title = switch (step) {
-      _CreationStep.source => tr('New Instance', '新建实例'),
-      _CreationStep.game => tr('Minecraft version', 'Minecraft 版本'),
-      _CreationStep.loader => tr(
-        'Loader for ${game!.id}',
-        '为 ${game!.id} 选择加载器',
-      ),
-      _CreationStep.build => tr('$loader version', '$loader 版本'),
-      _CreationStep.identity => tr('Instance details', '实例信息'),
-      _CreationStep.packs => throw StateError('Pack browser handles this step'),
-    };
+  CreationSheet page(BuildContext context) {
+    final labels = [
+      tr('New Instance', '新建实例'),
+      tr('Minecraft version', 'Minecraft 版本'),
+      tr('Mod loader', '模组加载器'),
+      if (loader != 'Vanilla') tr('$loader version', '$loader 版本'),
+      tr('Instance details', '实例信息'),
+    ];
     final next = switch (step) {
       _CreationStep.game when game != null && gameVisible => () => go(
         _CreationStep.loader,
@@ -342,7 +328,7 @@ class _NewInstanceState extends State<_NewInstance> {
                             refresh();
                           }
 
-                          return PressSurface(
+                          return ChoiceSurface(
                             onPressed: toggle,
                             fill: const Color(0x00000000),
                             selected: kinds.contains(kind),
@@ -430,105 +416,47 @@ class _NewInstanceState extends State<_NewInstance> {
       ),
       _CreationStep.packs => throw StateError('Pack browser handles this step'),
     };
-    return PopScope<Instance>(
-      canPop: !busy,
-      child: CreationKeys(
-        key: ValueKey(step),
-        back: busy || step == _CreationStep.source ? null : back,
-        child: Center(
-          widthFactor: 1,
-          heightFactor: 1,
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 540, maxHeight: 532),
-              child: Surface(
-                color: SurfaceLevel.card.colorOf(context.colorScheme),
-                shape: AppShape.all(AppCorner.alert),
-                clipBehavior: Clip.antiAlias,
-                child: Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    spacing: 16,
-                    children: [
-                      Row(
-                        spacing: 8,
-                        children: [
-                          if (step != _CreationStep.source)
-                            IconButton(
-                              icon: const GlyphIcon(Glyphs.chevronBack),
-                              tooltip: tr('Back', '返回'),
-                              onPressed: busy ? null : back,
-                            ),
-                          Expanded(
-                            child: Text(
-                              title,
-                              style: AppTextStyle.title2.of(
-                                context,
-                                emphasized: true,
-                              ),
-                            ),
-                          ),
-                          CreationProgress(
-                            step == _CreationStep.identity &&
-                                    loader == 'Vanilla'
-                                ? 4
-                                : step.index + 1,
-                            step == _CreationStep.build ||
-                                    step == _CreationStep.identity &&
-                                        loader != 'Vanilla'
-                                ? 5
-                                : 4,
-                          ),
-                          if (!busy)
-                            _DismissButton(
-                              label: tr('Cancel', '取消'),
-                              onPressed: () => Navigator.pop(context),
-                            ),
-                        ],
-                      ),
-                      Flexible(child: body),
-                      if (error != null)
-                        Text(
-                          error!,
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: context.colorScheme.error),
-                        ),
-                      if (step == _CreationStep.game ||
-                          step == _CreationStep.build)
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: FilledButton(
-                            onPressed: next,
-                            child: Text(tr('Next', '下一步')),
-                          ),
-                        ),
-                      if (step == _CreationStep.identity)
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: ListenableBuilder(
-                            listenable: draft.name,
-                            builder: (context, _) => FilledButton(
-                              key: ValueKey(canCreate),
-                              onPressed: canCreate ? submit : null,
-                              child: Text(
-                                busy
-                                    ? tr('Creating…', '正在创建…')
-                                    : tr('Create', '创建'),
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
+    return CreationSheet(
+      step: step == _CreationStep.identity ? labels.length - 1 : step.index,
+      labels: labels,
+      onBack: revisit,
+      busy: busy,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 16,
+        children: [
+          Flexible(child: body),
+          if (error != null)
+            Text(
+              error!,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: context.colorScheme.error),
+            ),
+          if (step == _CreationStep.game || step == _CreationStep.build)
+            Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton(
+                onPressed: next,
+                child: Text(tr('Next', '下一步')),
+              ),
+            ),
+          if (step == _CreationStep.identity)
+            Align(
+              alignment: Alignment.centerRight,
+              child: ListenableBuilder(
+                listenable: draft.name,
+                builder: (context, _) => FilledButton(
+                  key: ValueKey(canCreate),
+                  onPressed: canCreate ? submit : null,
+                  child: Text(
+                    busy ? tr('Creating…', '正在创建…') : tr('Create', '创建'),
                   ),
                 ),
               ),
             ),
-          ),
-        ),
+        ],
       ),
     );
   }
@@ -566,12 +494,32 @@ class _VersionList<T extends Object> extends StatefulWidget {
   State<_VersionList<T>> createState() => _VersionListState<T>();
 }
 
-class _VersionListState<T extends Object> extends State<_VersionList<T>> {
+class _VersionListState<T extends Object> extends State<_VersionList<T>>
+    with SingleTickerProviderStateMixin {
+  late final change = AnimationController(vsync: this, value: 1)
+    ..addStatusListener((status) {
+      if (status == AnimationStatus.completed && previous.isNotEmpty) {
+        setState(() => previous = const []);
+      }
+    });
+  List<T> previous = const [];
+  static const rowHeight = 50.0;
+  late final exit = change.drive(
+    CurveTween(curve: const Interval(0, .45, curve: Curves.easeOut)),
+  );
+  late final enter = change.drive(
+    CurveTween(curve: const Interval(.45, 1, curve: Curves.easeOut)),
+  );
+  late final slide = Tween(
+    begin: const Offset(0, .18),
+    end: Offset.zero,
+  ).animate(enter);
   final scroll = ScrollController();
   late List<T> matches = filtered(widget.controller.text);
 
   @override
   void dispose() {
+    change.dispose();
     scroll.dispose();
     super.dispose();
   }
@@ -591,10 +539,22 @@ class _VersionListState<T extends Object> extends State<_VersionList<T>> {
         .toList(growable: false);
   }
 
-  void search(String value) {
-    if (scroll.hasClients) scroll.jumpTo(0);
+  void search(String value, {bool animate = false}) {
+    final results = filtered(value);
     final visible = matches.contains(widget.selected);
-    setState(() => matches = filtered(value));
+    final duration = Motion.fadesOnly(context)
+        ? const Duration(milliseconds: 100)
+        : context.motionDuration(const Duration(milliseconds: 200));
+    previous = animate && duration != Duration.zero ? matches : const [];
+    if (scroll.hasClients) scroll.jumpTo(0);
+    change.stop();
+    if (animate && duration != Duration.zero) {
+      change.duration = duration;
+      change.forward(from: 0);
+    } else {
+      change.value = 1;
+    }
+    setState(() => matches = results);
     final next = matches.contains(widget.selected);
     if (next != visible) widget.onVisibility(next);
   }
@@ -611,8 +571,9 @@ class _VersionListState<T extends Object> extends State<_VersionList<T>> {
       final item = matches[index];
       if (!(widget.canSelect?.call(item) ?? true)) continue;
       widget.onSelect(item);
+      if (!scroll.hasClients) return;
       final pos = scroll.position;
-      final top = index * 50.0;
+      final top = index * rowHeight;
       final bottom = top + 66 - pos.viewportDimension;
       if (top < pos.pixels || bottom > pos.pixels) {
         scroll.jumpTo(
@@ -657,100 +618,126 @@ class _VersionListState<T extends Object> extends State<_VersionList<T>> {
         if (widget.filters case final filters?)
           Align(
             alignment: Alignment.centerLeft,
-            child: filters(() => search(widget.controller.text)),
+            child: filters(() => search(widget.controller.text, animate: true)),
           ),
         Expanded(
-          child: matches.isEmpty
-              ? Center(child: Text(tr('No matches', '没有匹配的版本')))
-              : Stack(
+          child: ShaderMask(
+            blendMode: BlendMode.dstIn,
+            shaderCallback: (bounds) {
+              final edge = (10 / bounds.height).clamp(0.0, .5);
+              const clear = Color(0x00000000), solid = Color(0xff000000);
+              return LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: const [clear, solid, solid, clear],
+                stops: [0, edge, 1 - edge, 1],
+              ).createShader(bounds);
+            },
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                // A filter can add hundreds of snapshots. Animate just the rows
+                // intersecting the viewport, not a controller per version.
+                final count = (constraints.maxHeight / rowHeight).ceil();
+                final fade = Motion.fadesOnly(context);
+                bool unchanged(int i) =>
+                    i < matches.length &&
+                    i < previous.length &&
+                    matches[i] == previous[i];
+                return Stack(
                   fit: StackFit.expand,
                   children: [
-                    ListView.builder(
-                      controller: scroll,
-                      itemExtent: 50,
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      itemCount: matches.length,
-                      itemBuilder: (context, index) {
-                        final item = matches[index];
-                        final enabled = widget.canSelect?.call(item) ?? true;
-                        final selected = item == widget.selected;
-                        final detail = enabled
-                            ? widget.detail?.call(item)
-                            : tr('Unsupported', '不支持');
-                        final ink = selected
-                            ? colors.onPrimaryContainer
-                            : colors.onSurface;
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 2),
-                          child: PressSurface(
-                            shape: AppShape.all(12),
-                            fill: selected
-                                ? colors.primaryContainer
-                                : colors.surfaceContainerLow,
-                            selected: selected,
-                            onPressed: enabled
-                                ? () => widget.onSelect(item)
-                                : null,
-                            padding: const EdgeInsets.symmetric(horizontal: 14),
-                            child: Row(
-                              spacing: 8,
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    widget.label(item),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: context.listTitleStyle.copyWith(
-                                      color: ink,
-                                    ),
-                                  ),
+                    if (matches.isEmpty)
+                      FadeTransition(
+                        opacity: enter,
+                        child: Center(child: Text(tr('No matches', '没有匹配的版本'))),
+                      )
+                    else
+                      ListView.builder(
+                        controller: scroll,
+                        itemExtent: rowHeight,
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        itemCount: matches.length,
+                        itemBuilder: (context, index) {
+                          final item = matches[index];
+                          final row = _row(item, colors);
+                          if (index >= count ||
+                              change.isCompleted ||
+                              unchanged(index)) {
+                            return row;
+                          }
+                          return FadeTransition(
+                            opacity: enter,
+                            child: fade
+                                ? row
+                                : SlideTransition(position: slide, child: row),
+                          );
+                        },
+                      ),
+                    for (final (index, item) in previous.take(count).indexed)
+                      if (!unchanged(index))
+                        Positioned(
+                          top: 8 + rowHeight * index,
+                          left: 0,
+                          right: 0,
+                          height: rowHeight,
+                          child: ExcludeSemantics(
+                            child: ExcludeFocus(
+                              child: IgnorePointer(
+                                child: FadeTransition(
+                                  opacity: ReverseAnimation(exit),
+                                  child: _row(item, colors),
                                 ),
-                                if (detail != null)
-                                  Text(
-                                    detail,
-                                    style: context.listSubtitleStyle.copyWith(
-                                      color: selected
-                                          ? ink
-                                          : colors.onSurfaceVariant,
-                                    ),
-                                  ),
-                                if (selected) const SelectionCheck(),
-                              ],
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                    for (final bottom in [false, true])
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        top: bottom ? null : 0,
-                        bottom: bottom ? 0 : null,
-                        height: 10,
-                        child: IgnorePointer(
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: bottom
-                                    ? Alignment.bottomCenter
-                                    : Alignment.topCenter,
-                                end: bottom
-                                    ? Alignment.topCenter
-                                    : Alignment.bottomCenter,
-                                colors: [
-                                  colors.surface,
-                                  colors.surface.withValues(alpha: 0),
-                                ],
                               ),
                             ),
                           ),
                         ),
-                      ),
                   ],
-                ),
+                );
+              },
+            ),
+          ),
         ),
       ],
+    );
+  }
+
+  Widget _row(T item, ColorScheme colors) {
+    final enabled = widget.canSelect?.call(item) ?? true;
+    final selected = item == widget.selected;
+    final detail = enabled
+        ? widget.detail?.call(item)
+        : tr('Unsupported', '不支持');
+    final ink = selected ? colors.onPrimaryContainer : colors.onSurface;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: ChoiceSurface(
+        shape: AppShape.all(12),
+        fill: selected ? colors.primaryContainer : colors.surfaceContainerLow,
+        selected: selected,
+        onPressed: enabled ? () => widget.onSelect(item) : null,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        child: Row(
+          spacing: 8,
+          children: [
+            Expanded(
+              child: Text(
+                widget.label(item),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: context.listTitleStyle.copyWith(color: ink),
+              ),
+            ),
+            if (detail != null)
+              Text(
+                detail,
+                style: context.listSubtitleStyle.copyWith(
+                  color: selected ? ink : colors.onSurfaceVariant,
+                ),
+              ),
+            if (selected) const SelectionCheck(),
+          ],
+        ),
+      ),
     );
   }
 }

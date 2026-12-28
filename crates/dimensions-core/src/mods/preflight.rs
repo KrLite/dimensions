@@ -1,6 +1,6 @@
 use super::{Fabric, Mod, ModIssue, read_entry, read_fabric};
 use crate::{
-    library, manifest,
+    manifest,
     requirements::{fabric_matches, valid_id},
 };
 use serde_json::{Map, Value};
@@ -198,13 +198,11 @@ impl Preflight {
         Some(filename.clone())
     }
 
-    pub(super) fn check(mut self, mods: &mut [Mod], minecraft: &str) {
+    pub(super) fn check(mut self, mods: &mut [Mod], minecraft: &str, loader_version: &str) {
         if self.dependencies.is_empty() {
             return;
         }
-        let java = manifest::release(minecraft)
-            .ok()
-            .map(|release| release.major.to_string());
+        let java = manifest::java_major(minecraft).map(|major| major.to_string());
         let mut candidates = HashMap::new();
         for (row, depends) in std::mem::take(&mut self.dependencies) {
             for (id, spec) in depends {
@@ -213,7 +211,7 @@ impl Preflight {
                 }
                 let installed = match id.as_str() {
                     "minecraft" => Some(minecraft),
-                    "fabricloader" | "fabric-loader" => Some(library::FABRIC_VERSION),
+                    "fabricloader" | "fabric-loader" => Some(loader_version),
                     "java" => match java.as_deref() {
                         Some(major) => Some(major),
                         None => continue,

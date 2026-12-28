@@ -1,24 +1,32 @@
-use crate::{download::Artifact, fabric, manifest};
+use crate::{
+    download::Artifact,
+    fabric,
+    manifest::{
+        self,
+        cache::{self, checked_path, directory, open},
+    },
+};
 use sha1::{Digest, Sha1};
 use std::{
-    fs::{self, File},
+    fs::File,
     io::{self, ErrorKind, Read, Write},
-    path::{Path, PathBuf, is_separator},
+    path::{Path, PathBuf},
 };
 use tempfile::NamedTempFile;
 
-pub fn reuse(root: &Path, launcher: &Path, version: &str, fabric: bool) -> Result<u32, String> {
-    let pin = manifest::version(version)?;
-    import(root, launcher, version, fabric, &pin).map_err(|e| e.to_string())
-}
-
-fn import(
+pub fn reuse(
     root: &Path,
     launcher: &Path,
     version: &str,
-    fabric: bool,
-    pin: &Artifact,
-) -> io::Result<u32> {
+    fabric: Option<&str>,
+) -> Result<u32, String> {
+    if !manifest::supported_id(version) {
+        return Err(format!("Unsupported Minecraft version: {version}"));
+    }
+    import(root, launcher, version, fabric).map_err(|e| e.to_string())
+}
+
+fn import(root: &Path, launcher: &Path, version: &str, fabric: Option<&str>) -> io::Result<u32> {
     let launcher = directory(launcher, false)?.canonicalize()?;
     let overlap = || io::Error::other("Launcher and runtime directories overlap");
     let root = match directory(root, false) {
@@ -40,13 +48,14 @@ fn import(
     if launcher.starts_with(&runtime) {
         return Err(overlap());
     }
+    let release = manifest::resolve_from(&runtime, version, &launcher).map_err(io::Error::other)?;
     let mut cache = Cache {
         launcher: &launcher,
         runtime: &runtime,
         copied: 0,
         buffer: [0; 64 * 1024],
     };
-    let index = if let Some(bytes) = cache.json(pin)? {
+    let index = if let Some(bytes) = cache.json(&release.artifact)? {
         let (index, classpath) = manifest::parse(version, &bytes).map_err(io::Error::other)?;
         for file in classpath {
             // Prism stores the client as a Maven artifact rather than in versions/.
@@ -61,7 +70,6 @@ fn import(
     } else {
         // Without a version pin the index is only a list of content-addressed hints.
         // Never publish it or use launcher metadata to select executable code.
-        let release = manifest::release(version).map_err(io::Error::other)?;
         let path = PathBuf::from(format!("assets/indexes/{}.json", release.index));
         match read_json(&launcher, &path, None)? {
             Some(bytes) => Some(bytes),
@@ -73,8 +81,8 @@ fn import(
             cache.copy(&file, None)?;
         }
     }
-    if fabric {
-        for file in fabric::libraries(version).map_err(io::Error::other)? {
+    if let Some(loader) = fabric {
+        for file in fabric::resolve(&runtime, version, loader).map_err(io::Error::other)? {
             // Unobfuscated releases can share Fabric's 0.0.0 intermediary artifact.
             let alternate = file
                 .url
@@ -101,10 +109,7 @@ impl Cache<'_> {
         }
         let bytes = read_json(self.launcher, &pin.path, Some(pin))?;
         if let Some(bytes) = &bytes {
-            let target = checked_path(self.runtime, &pin.path, true)?;
-            let mut temp = NamedTempFile::new_in(target.parent().unwrap())?;
-            temp.write_all(bytes)?;
-            temp.persist(target).map_err(|e| e.error)?;
+            cache::write(self.runtime, &pin.path, bytes)?;
             self.copied += 1;
         }
         Ok(bytes)
@@ -175,82 +180,11 @@ fn read_json(base: &Path, path: &Path, pin: Option<&Artifact>) -> io::Result<Opt
     Ok(Some(bytes))
 }
 
-fn metadata(path: &Path) -> io::Result<fs::Metadata> {
-    let meta = path.symlink_metadata()?;
-    #[cfg(windows)]
-    let linked = std::os::windows::fs::MetadataExt::file_attributes(&meta) & 0x400 != 0;
-    #[cfg(not(windows))]
-    let linked = meta.is_symlink();
-    #[cfg(unix)]
-    let linked = linked || (meta.is_file() && std::os::unix::fs::MetadataExt::nlink(&meta) != 1);
-    if linked {
-        return Err(io::Error::other(format!(
-            "Unexpected link: {}",
-            path.display()
-        )));
-    }
-    Ok(meta)
-}
-
-fn directory(path: &Path, create: bool) -> io::Result<&Path> {
-    match metadata(path) {
-        Ok(meta) if meta.is_dir() => (),
-        Ok(_) => return Err(io::Error::other("Not a resource directory")),
-        Err(e) if create && e.kind() == ErrorKind::NotFound => fs::create_dir(path)?,
-        Err(e) => return Err(e),
-    }
-    Ok(path)
-}
-
-fn checked_path(base: &Path, relative: &Path, create: bool) -> io::Result<PathBuf> {
-    let shared = relative.starts_with("libraries")
-        || relative.starts_with("versions")
-        || relative.starts_with("assets/indexes")
-        || relative.starts_with("assets/objects");
-    if !shared
-        || !relative.to_str().is_some_and(|name| {
-            name.split(is_separator).all(|part| {
-                !part.is_empty()
-                    && !part.ends_with('.')
-                    && part
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b".-_+".contains(&b))
-            })
-        })
-    {
-        return Err(io::Error::other("Invalid resource path"));
-    }
-    let mut path = PathBuf::with_capacity(base.as_os_str().len() + 1 + relative.as_os_str().len());
-    path.push(base);
-    for part in relative {
-        directory(&path, create)?;
-        path.push(part);
-    }
-    Ok(path)
-}
-
-fn open(base: &Path, relative: &Path, size: Option<u64>) -> io::Result<Option<File>> {
-    let lookup = || {
-        let path = checked_path(base, relative, false)?;
-        let meta = metadata(&path)?;
-        if !meta.is_file() {
-            return Err(io::Error::other("Not a regular resource file"));
-        }
-        if size.is_some_and(|size| size != meta.len()) {
-            return Ok(None);
-        }
-        File::open(path).map(Some)
-    };
-    match lookup() {
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-        result => result,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::fs;
 
     const VERSION: &str = "26.3";
     const INDEX: &str = "assets/indexes/34.json";
@@ -278,7 +212,9 @@ mod tests {
         let (root, launcher) = (root.path(), launcher.path());
         let runtime = root.join("runtime");
         let target = runtime.join(OBJECT);
-        let pin = manifest::version(VERSION).unwrap();
+        let pin = crate::download::cache_only(true, || manifest::resolve(&runtime, VERSION))
+            .unwrap()
+            .artifact;
         put(launcher, INDEX, index());
         put(launcher, OBJECT, b"abc");
         put(
@@ -286,24 +222,33 @@ mod tests {
             pin.path.to_str().unwrap(),
             vec![0; pin.size as usize],
         );
-        assert_eq!(reuse(root, launcher, "26.4.1", false).unwrap(), 0);
-        assert_eq!(reuse(root, launcher, VERSION, true).unwrap(), 1);
+        assert_eq!(reuse(root, launcher, "26.4.1", None).unwrap(), 0);
+        assert_eq!(
+            reuse(
+                root,
+                launcher,
+                VERSION,
+                Some(crate::library::FABRIC_VERSION)
+            )
+            .unwrap(),
+            1
+        );
         assert_eq!(fs::read(&target).unwrap(), b"abc");
         assert!(!runtime.join(INDEX).exists());
         assert!(!runtime.join(pin.path).exists());
         assert!(!root.join("escape").exists());
-        assert_eq!(reuse(root, launcher, VERSION, false).unwrap(), 0);
+        assert_eq!(reuse(root, launcher, VERSION, None).unwrap(), 0);
 
         for corrupt in [b"bad".as_slice(), b"too long"] {
             fs::write(&target, corrupt).unwrap();
             assert_eq!(fs::read(launcher.join(OBJECT)).unwrap(), b"abc");
-            assert_eq!(reuse(root, launcher, VERSION, false).unwrap(), 1);
+            assert_eq!(reuse(root, launcher, VERSION, None).unwrap(), 1);
             assert_eq!(fs::read(&target).unwrap(), b"abc");
         }
         fs::write(&target, b"old").unwrap();
         for corrupt in [b"bad".as_slice(), b"ab"] {
             put(launcher, OBJECT, corrupt);
-            assert_eq!(reuse(root, launcher, VERSION, false).unwrap(), 0);
+            assert_eq!(reuse(root, launcher, VERSION, None).unwrap(), 0);
             assert_eq!(fs::read(&target).unwrap(), b"old");
         }
     }
@@ -329,10 +274,9 @@ mod tests {
             }}}]
         })
         .to_string();
-        let mut pin = manifest::version(VERSION).unwrap();
-        pin.size = json.len() as u64;
-        pin.sha1 = format!("{:x}", Sha1::digest(json.as_bytes()));
-        put(launcher, pin.path.to_str().unwrap(), &json);
+        let path = "versions/26.3/26.3.json";
+        manifest::test_catalog(&runtime, VERSION, json.as_bytes());
+        put(launcher, path, &json);
         put(launcher, INDEX, index.replace("alias", "other"));
         put(launcher, OBJECT, b"abc");
         put(launcher, "libraries/g/m/1/m-1.jar", b"abc");
@@ -341,14 +285,15 @@ mod tests {
             "libraries/com/mojang/minecraft/26.3/minecraft-26.3-client.jar",
             b"abc",
         );
-        let run = || import(root, launcher, VERSION, false, &pin).unwrap();
+        let run =
+            || crate::download::cache_only(true, || reuse(root, launcher, VERSION, None)).unwrap();
         assert_eq!(run(), 3);
         for path in ["libraries/g/m/1/m-1.jar", "versions/26.3/26.3.jar"] {
             assert_eq!(fs::read(runtime.join(path)).unwrap(), b"abc");
         }
         assert!(!runtime.join(INDEX).exists());
         assert!(!runtime.join(OBJECT).exists());
-        fs::remove_file(launcher.join(&pin.path)).unwrap();
+        fs::remove_file(launcher.join(path)).unwrap();
         put(launcher, INDEX, &index);
         assert_eq!(run(), 2);
         assert_eq!(fs::read_to_string(runtime.join(INDEX)).unwrap(), index);
@@ -362,8 +307,8 @@ mod tests {
         let launcher = tempfile::tempdir().unwrap();
         let (root, launcher) = (root.path(), launcher.path());
         put(launcher, INDEX, index().replace(HASH, "../escape"));
-        assert!(reuse(root, launcher, VERSION, false).is_err());
-        assert!(reuse(root, launcher, "../26.3", false).is_err());
+        assert!(reuse(root, launcher, VERSION, None).is_err());
+        assert!(reuse(root, launcher, "../26.3", None).is_err());
         for path in [
             "../outside",
             "libraries/../outside",
@@ -374,9 +319,9 @@ mod tests {
             assert!(checked_path(root, Path::new(path), true).is_err());
         }
         let nested = launcher.join("nested");
-        assert!(reuse(&nested, launcher, VERSION, false).is_err());
+        assert!(reuse(&nested, launcher, VERSION, None).is_err());
         assert!(!nested.exists());
-        assert!(reuse(root, &root.join("runtime"), VERSION, false).is_err());
+        assert!(reuse(root, &root.join("runtime"), VERSION, None).is_err());
     }
 
     #[cfg(unix)]
@@ -388,7 +333,7 @@ mod tests {
         let launcher = tempfile::tempdir().unwrap();
         let (root, launcher) = (root.path(), launcher.path());
         let runtime = root.join("runtime");
-        let run = || reuse(root, launcher, VERSION, false);
+        let run = || reuse(root, launcher, VERSION, None);
         put(launcher, INDEX, index());
         put(launcher, OBJECT, b"abc");
         let alias = launcher.join("alias");

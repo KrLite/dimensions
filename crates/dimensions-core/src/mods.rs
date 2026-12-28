@@ -256,7 +256,12 @@ pub fn enabled_versions(
     Ok(versions)
 }
 
-pub fn list(game: &Path, target: Target, minecraft: &str) -> Result<Vec<Mod>, String> {
+pub fn list(
+    game: &Path,
+    target: Target,
+    minecraft: &str,
+    loader_version: &str,
+) -> Result<Vec<Mod>, String> {
     let dir = match directory(game, false) {
         Ok(dir) => dir,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
@@ -283,7 +288,7 @@ pub fn list(game: &Path, target: Target, minecraft: &str) -> Result<Vec<Mod>, St
     })
     .map_err(|e| e.to_string())?;
     if target == Target::Fabric {
-        preflight.check(&mut mods, minecraft);
+        preflight.check(&mut mods, minecraft, loader_version);
     }
     mods.sort_unstable_by(|a, b| {
         a.name
@@ -386,12 +391,13 @@ pub fn enable_dependency(
     minecraft: &str,
     dependency: &str,
     filename: &str,
+    loader_version: &str,
 ) -> Result<(), String> {
     switch(
         game,
         filename,
         Target::Fabric,
-        Some((minecraft, dependency)),
+        Some((minecraft, dependency, loader_version)),
     )
     .map_err(|e| e.to_string())
 }
@@ -400,13 +406,13 @@ fn switch(
     game: &Path,
     filename: &str,
     loader: Target,
-    repair: Option<(&str, &str)>,
+    repair: Option<(&str, &str, &str)>,
 ) -> io::Result<()> {
     let jar = jar_name(filename)?;
     let dir = directory(game, false)?;
     let _lock = lock(game)?;
-    if let Some((minecraft, dependency)) = repair {
-        let current = list(game, loader, minecraft).map_err(io::Error::other)?;
+    if let Some((minecraft, dependency, loader_version)) = repair {
+        let current = list(game, loader, minecraft, loader_version).map_err(io::Error::other)?;
         if !current
             .iter()
             .flat_map(|m| &m.issues)
@@ -483,7 +489,7 @@ mod tests {
         import(&game, &leaf, neo).unwrap();
         assert!(toggle(&game, "lib.jar", neo).is_err());
         assert!(
-            list(&game, neo, "26.3")
+            list(&game, neo, "26.3", "26.3.1")
                 .unwrap()
                 .iter()
                 .all(|m| m.enabled && m.issues.is_empty())
@@ -504,7 +510,11 @@ mod tests {
     fn imports_and_switches_only_the_selected_jar() {
         let root = tempfile::tempdir().unwrap();
         let game = root.path().join("games/instance");
-        assert!(list(&game, Target::Fabric, "1.21.11").unwrap().is_empty());
+        assert!(
+            list(&game, Target::Fabric, "1.21.11", "0.16.14")
+                .unwrap()
+                .is_empty()
+        );
         assert!(!game.exists());
         let source = root.path().join("one.jar");
         jar(&source, &[("fabric.mod.json", LEAF)]);
@@ -519,7 +529,7 @@ mod tests {
         fs::write(dir.join("notes.txt"), "ignore").unwrap();
         toggle(&game, "one.jar", Target::Fabric).unwrap();
         assert_eq!(
-            list(&game, Target::Fabric, "1.21.11").unwrap(),
+            list(&game, Target::Fabric, "1.21.11", "0.16.14").unwrap(),
             [
                 Mod {
                     filename: "one.jar.disabled".into(),
@@ -540,7 +550,7 @@ mod tests {
         assert!(!dir.join("one.jar").exists());
         toggle(&game, "one.jar.disabled", Target::Fabric).unwrap();
         assert!(
-            list(&game, Target::Fabric, "1.21.11")
+            list(&game, Target::Fabric, "1.21.11", "0.16.14")
                 .unwrap()
                 .iter()
                 .all(|m| m.enabled)
@@ -567,7 +577,7 @@ mod tests {
                 meta,
                 r#"{
             "schemaVersion":1,"id":"client","version":"1","environment":"client",
-            "depends":{"minecraft":["26.3","26.4.x"],"java":">=25","fabricloader":">=1",
+            "depends":{"minecraft":["26.3","26.4.x"],"java":">=25","fabricloader":">=0.17","fabric-loader":">=0.17",
                        "other":"~2.1","opaque":">2","unknown":"bad range","invalid/id":"*"},
             "recommends":{"optional":"*"},"suggests":{"another":"*"},"breaks":{"other":"*"}
         }"#,
@@ -595,7 +605,7 @@ mod tests {
                 r#"{"id":"off","version":"1","depends":{"absent":"*"}}"#,
             )],
         );
-        let rows = list(game, Target::Fabric, "1.21.11").unwrap();
+        let rows = list(game, Target::Fabric, "1.21.11", "0.16.14").unwrap();
         assert_eq!(rows[0].filename, "client.jar");
         assert!(rows[1..].iter().all(|m| m.issues.is_empty()));
         let found: Vec<_> = rows[0]
@@ -612,20 +622,21 @@ mod tests {
         assert_eq!(
             found,
             [
-                ("fabricloader", ">=1", Some(crate::library::FABRIC_VERSION)),
+                ("fabric-loader", ">=0.17", Some("0.16.14")),
+                ("fabricloader", ">=0.17", Some("0.16.14")),
                 ("java", ">=25", Some("21")),
                 ("minecraft", "26.3 || 26.4.x", Some("1.21.11")),
                 ("other", "~2.1", Some("2.2")),
             ]
         );
-        let rows = list(game, Target::Fabric, "26.4.1").unwrap();
+        let rows = list(game, Target::Fabric, "26.4.1", "0.17.0").unwrap();
         assert_eq!(
             rows[0]
                 .issues
                 .iter()
                 .map(|i| i.id.as_str())
                 .collect::<Vec<_>>(),
-            ["fabricloader", "other"]
+            ["other"]
         );
     }
 
@@ -654,7 +665,7 @@ mod tests {
             )],
         );
         let issues = || {
-            list(game, Target::Fabric, "1.21.11")
+            list(game, Target::Fabric, "1.21.11", "0.16.14")
                 .unwrap()
                 .into_iter()
                 .find(|m| m.filename == "seed.jar")
@@ -682,10 +693,10 @@ mod tests {
             )],
         );
         assert_eq!(issues()[0].disabled, None);
-        assert!(enable_dependency(game, "1.21.11", "leaf", candidate).is_err());
+        assert!(enable_dependency(game, "1.21.11", "leaf", candidate, "0.16.14").is_err());
         assert!(dir.join(candidate).is_file());
         fs::remove_file(other).unwrap();
-        enable_dependency(game, "1.21.11", "leaf", candidate).unwrap();
+        enable_dependency(game, "1.21.11", "leaf", candidate, "0.16.14").unwrap();
         assert!(issues().is_empty());
         toggle(game, "Actual File.jar", Target::Fabric).unwrap();
         let alias = "replacement.jar.disabled";
@@ -740,7 +751,7 @@ mod tests {
             )],
         );
         let issues = || {
-            list(game, Target::Fabric, "1.21.11")
+            list(game, Target::Fabric, "1.21.11", "0.16.14")
                 .unwrap()
                 .into_iter()
                 .find(|m| m.filename == "seed.jar")
@@ -849,7 +860,7 @@ mod tests {
         let game = root.path();
         let dir = directory(game, true).unwrap();
         fs::write(dir.join("bad.jar"), b"broken").unwrap();
-        let rows = list(game, Target::Fabric, "1.21.11").unwrap();
+        let rows = list(game, Target::Fabric, "1.21.11", "0.16.14").unwrap();
         assert!(rows[0].enabled && rows[0].version.is_empty());
         toggle(game, "bad.jar", Target::Fabric).unwrap();
         assert!(toggle(game, "bad.jar.disabled", Target::Fabric).is_err());
@@ -857,7 +868,7 @@ mod tests {
         jar(&good, &[("fabric.mod.json", LEAF)]);
         import(game, &good, Target::Fabric).unwrap();
         assert!(
-            list(game, Target::Fabric, "1.21.11")
+            list(game, Target::Fabric, "1.21.11", "0.16.14")
                 .unwrap()
                 .iter()
                 .any(|item| item.enabled && item.name == "Leaf")
@@ -906,13 +917,13 @@ mod tests {
         fs::remove_file(&game).unwrap();
         fs::create_dir(&game).unwrap();
         symlink(root.path(), &dir).unwrap();
-        assert!(list(&game, Target::Fabric, "1.21.11").is_err());
+        assert!(list(&game, Target::Fabric, "1.21.11", "0.16.14").is_err());
         assert!(import(&game, &outside, Target::Fabric).is_err());
         assert!(toggle(&game, "outside.jar", Target::Fabric).is_err());
         fs::remove_file(&dir).unwrap();
         import(&game, &outside, Target::Fabric).unwrap();
         symlink(&outside, dir.join("linked.jar")).unwrap();
-        assert!(list(&game, Target::Fabric, "1.21.11").is_err());
+        assert!(list(&game, Target::Fabric, "1.21.11", "0.16.14").is_err());
         assert!(toggle(&game, "linked.jar", Target::Fabric).is_err());
         let target = dir.join("outside.jar.disabled");
         symlink(root.path().join("missing"), &target).unwrap();

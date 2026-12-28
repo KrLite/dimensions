@@ -1,144 +1,243 @@
 use crate::{
     download::{self, Artifact, Progress},
     library::{Instance, Loader},
-    neo_patch,
+    loader_catalog::{self, neo_prefix},
+    manifest, neo_patch,
 };
-use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use std::{
-    fs,
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
 };
 
+mod cache;
+mod profile;
+
 pub const VERSION: &str = "26.3.0.119";
 const INSTALLER_SHA256: &str = "59c2e0cc29382afba2935f8314e42d5f4ce8b22b361a7ed27a15cedcd21a7309";
+const MAVEN: &str = "https://maven.neoforged.net/releases/";
+const CATALOG: &str = "libraries/net/neoforged/neoforge/maven-metadata.xml";
 
-pub(crate) fn supported(row: &Instance) -> Result<bool, String> {
-    match &row.loader {
-        Loader::NeoForge(v) if v == VERSION && row.version == "26.3" => Ok(true),
-        Loader::NeoForge(v) => Err(format!(
-            "Unsupported NeoForge {v} for Minecraft {}",
-            row.version
-        )),
-        _ => Ok(false),
+// 26.4.1 currently ships only beta builds, with the same client profile as 26.3.
+fn build(prefix: &str, version: &str) -> Option<[u32; 3]> {
+    let suffix = version.strip_prefix(prefix)?;
+    let number = suffix.strip_suffix("-beta").unwrap_or(suffix);
+    if number.len() > 1 && number.starts_with('0') {
+        return None;
     }
+    let stable = number == suffix;
+    let build = loader_catalog::number(number)?;
+    // 26.2 switched to NeoForm 2 at 26.2.0.28-beta, before any stable builds.
+    if prefix == "26.2.0." && (stable || build >= 28) {
+        return None;
+    }
+    Some([u32::from(stable), 0, build])
 }
 
-#[derive(Deserialize)]
-struct Profile {
-    libraries: Vec<Library>,
+fn releases(prefix: &str, xml: &str) -> Result<Vec<String>, String> {
+    let mut list = loader_catalog::maven(xml, |v| build(prefix, v))?;
+    if let Some(key) = build(prefix, VERSION) {
+        list.insert(key, VERSION);
+    }
+    Ok(list.into_values().rev().map(str::to_owned).collect())
 }
-#[derive(Deserialize)]
-struct Library {
-    name: String,
-    downloads: Downloads,
-}
-#[derive(Deserialize)]
-struct Downloads {
-    artifact: Maven,
-}
-#[derive(Deserialize)]
-struct Maven {
-    path: String,
-    url: String,
-    size: u64,
-    sha1: String,
-}
-impl Maven {
-    fn file(self) -> Artifact {
-        Artifact {
-            path: Path::new("libraries").join(self.path),
-            url: self.url,
-            size: self.size,
-            sha1: self.sha1,
+
+pub fn versions(cache: &Path, game: &str) -> Result<Vec<String>, String> {
+    if !manifest::supported_id(game) {
+        return Err(format!("Unsupported Minecraft version: {game}"));
+    }
+    let Some(prefix) = neo_prefix(game) else {
+        return Ok(Vec::new());
+    };
+    let path = Path::new(CATALOG);
+    let error = if download::offline() {
+        format!("NeoForge versions for Minecraft {game} are not cached")
+    } else {
+        match loader_catalog::metadata(loader_catalog::NEOFORGE, "NeoForge") {
+            Ok(xml) => {
+                let versions = releases(prefix, &xml)?;
+                manifest::cache::write(cache, path, xml.as_bytes()).map_err(|e| e.to_string())?;
+                return Ok(versions);
+            }
+            Err(error) => error,
         }
+    };
+    if let Some(bytes) =
+        manifest::cache::read(cache, path, loader_catalog::LIMIT).map_err(|e| e.to_string())?
+        && let Ok(xml) = std::str::from_utf8(&bytes)
+        && let Ok(versions) = releases(prefix, xml)
+    {
+        return Ok(versions);
     }
+    if build(prefix, VERSION).is_some() {
+        return Ok(vec![VERSION.into()]);
+    }
+    Err(error)
 }
 
-// Pin the entire installer before trusting Maven paths, executable tools or patches.
-fn plan(bytes: Vec<u8>) -> Result<(Vec<Artifact>, Artifact), String> {
-    if format!("{:x}", Sha256::digest(&bytes)) != INSTALLER_SHA256 {
-        return Err("NeoForge installer checksum mismatch".into());
+fn selected(row: &Instance) -> Result<Option<&str>, String> {
+    let Loader::NeoForge(version) = &row.loader else {
+        return Ok(None);
+    };
+    if neo_prefix(&row.version)
+        .and_then(|prefix| build(prefix, version))
+        .is_none()
+    {
+        return Err(format!(
+            "Unsupported NeoForge {version} for Minecraft {}",
+            row.version
+        ));
     }
-    let mut jar = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
-    let mut profile = |name: &str| -> Result<Profile, String> {
-        serde_json::from_reader(jar.by_name(name).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())
-    };
-    let mut files: Vec<_> = profile("version.json")?
-        .libraries
-        .into_iter()
-        .map(|l| l.downloads.artifact.file())
-        .collect();
-    let mut extra = profile("install_profile.json")?.libraries;
-    let mut take = |name: &str| {
-        extra
-            .iter()
-            .position(|l| l.name == name)
-            .map(|i| extra.swap_remove(i).downloads.artifact.file())
-            .ok_or_else(|| format!("Missing NeoForge library: {name}"))
-    };
-    files.push(take(&format!(
-        "net.neoforged:neoforge:{VERSION}:universal"
-    ))?);
-    Ok((
-        files,
-        take("net.neoforged.installertools:installertools:4.0.17:fatjar")?,
-    ))
+    Ok(Some(version))
+}
+
+pub fn supported(row: &Instance) -> Result<bool, String> {
+    Ok(selected(row)?.is_some())
+}
+
+// Ignore the version when resolving overrides, but keep native and API classifiers distinct.
+fn module(file: &Artifact) -> Option<(&Path, &str)> {
+    let version = file.path.parent()?;
+    let module = version.parent()?;
+    let classifier = file
+        .path
+        .file_stem()?
+        .to_str()?
+        .strip_prefix(module.file_name()?.to_str()?)?
+        .strip_prefix('-')?
+        .strip_prefix(version.file_name()?.to_str()?)?;
+    Some((module, classifier))
+}
+
+fn classpath(cache: &Path, overlay: &[Artifact], vanilla: &[Artifact]) -> Vec<PathBuf> {
+    let overrides: HashSet<_> = overlay.iter().filter_map(module).collect();
+    overlay
+        .iter()
+        .chain(
+            vanilla
+                .iter()
+                .filter(|f| module(f).is_none_or(|key| !overrides.contains(&key))),
+        )
+        .map(|f| cache.join(&f.path))
+        .collect()
 }
 
 pub(crate) fn install(
+    row: &Instance,
     cache: &Path,
     java: &Path,
     vanilla: &[Artifact],
     cancel: &AtomicBool,
     progress: &Progress<'_>,
 ) -> Result<Vec<PathBuf>, String> {
-    let path = format!("net/neoforged/neoforge/{VERSION}/neoforge-{VERSION}-installer.jar");
-    let installer = Artifact {
-        path: Path::new("libraries").join(&path),
-        url: format!("https://maven.neoforged.net/releases/{path}"),
-        size: 3693624,
-        sha1: "088eb0a44f7644ad86fd65a35f30e1c9ad27723d".into(),
-    };
-    download::fetch_game(
-        cache,
-        std::slice::from_ref(&installer),
-        cancel,
-        progress,
-        false,
-    )?;
-    let installer = cache.join(installer.path);
-    let (mut files, tool) = plan(fs::read(&installer).map_err(|e| e.to_string())?)?;
+    let version = selected(row)?.ok_or("Expected a NeoForge instance")?;
+    let client = vanilla.last().ok_or("Missing Minecraft client")?;
+    let mut installer = cache::installer(cache, version, cancel, progress)?;
+    let (mut files, universal, tool) = profile::plan(&mut installer, &row.version, version)?;
+    // FML locates universal and the patched client under libraryDirectory, not on the classpath.
+    let runtime = files.len();
     let tool_path = cache.join(&tool.path);
-    files.push(tool);
+    files.extend([universal, tool]);
     download::fetch_game(cache, &files, cancel, progress, false)?;
-    files.pop();
-    let (client, libs) = vanilla.split_last().ok_or("Missing Minecraft client")?;
     neo_patch::patch(
+        version,
         cache,
         java,
-        &installer,
+        &mut installer,
         &tool_path,
         &cache.join(&client.path),
         cancel,
     )?;
-    // FML locates the patched client and universal jar under libraryDirectory.
-    files.pop();
-    // The only version override in this pinned pair is jspecify 1.0.1 over 1.0.0.
-    let inherited = libs
-        .iter()
-        .filter(|f| !f.path.starts_with("libraries/org/jspecify/jspecify/1.0.0"));
-    Ok(files
-        .iter()
-        .chain(inherited)
-        .chain([client])
-        .map(|f| cache.join(&f.path))
-        .collect())
+    Ok(classpath(cache, &files[..runtime], vanilla))
 }
 
-#[test]
-fn rejects_unpinned_installer_before_parsing() {
-    assert!(plan(vec![]).unwrap_err().contains("checksum"));
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn offline_catalog_keeps_pin_and_selects_exact_game_builds() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = root.path();
+        download::cache_only(true, || {
+            assert_eq!(versions(cache, "26.3").unwrap(), [VERSION]);
+            assert!(versions(cache, "26.4.1").is_err());
+            assert!(versions(cache, "1.21.11").unwrap().is_empty());
+            manifest::cache::write(cache, Path::new(CATALOG), b"<versions>
+                <version>26.1.2.130</version><version>26.1.0.1-beta</version>
+                <version>26.2.0.27-beta</version><version>26.2.0.28-beta</version><version>26.2.0.95</version>
+                <version>26.3.0.118</version><version>26.3.1.120</version>
+                <version>26.3.0.76</version><version>26.3.0.118</version>
+                <version>26.4.1.2-beta</version><version>26.4.1.10-beta</version>
+                <version>26.4.1.07-beta</version><version>26.4.1.7-beta/other</version>
+                <version>26.4.1.8-rc</version><version>26.4.0.34-beta</version>
+            </versions>").unwrap();
+            assert_eq!(versions(cache, "26.1").unwrap(), ["26.1.0.1-beta"]);
+            assert_eq!(versions(cache, "26.1.2").unwrap(), ["26.1.2.130"]);
+            assert_eq!(versions(cache, "26.2").unwrap(), ["26.2.0.27-beta"]);
+            assert_eq!(versions(cache, "26.4").unwrap(), ["26.4.0.34-beta"]);
+            assert_eq!(
+                versions(cache, "26.3").unwrap(),
+                [VERSION, "26.3.0.118", "26.3.0.76"]
+            );
+            assert_eq!(
+                versions(cache, "26.4.1").unwrap(),
+                ["26.4.1.10-beta", "26.4.1.2-beta"]
+            );
+        });
+    }
+
+    #[test]
+    fn rejects_mismatched_or_unsafe_loader_coordinates() {
+        let mut row: Instance = serde_json::from_str(
+            r#"{"id":"test","name":"Test","version":"26.3","loader":{"type":"Vanilla"}}"#,
+        )
+        .unwrap();
+        assert!(!supported(&row).unwrap());
+        for v in ["26.3.0.118", VERSION] {
+            row.loader = Loader::NeoForge(v.into());
+            assert!(supported(&row).unwrap());
+        }
+        for v in [
+            "26.4.1.7-beta",
+            "26.3.0.1/..",
+            "26.3.0.+1",
+            "26.3.0.001",
+            "26.3.0.1-beta-beta",
+        ] {
+            row.loader = Loader::NeoForge(v.into());
+            assert!(supported(&row).is_err());
+        }
+        row.version = "26.4.1".into();
+        row.loader = Loader::NeoForge("26.4.1.7-beta".into());
+        assert!(supported(&row).unwrap());
+        row.version = "1.21.11".into();
+        row.loader = Loader::NeoForge("21.11.42".into());
+        assert!(supported(&row).is_err());
+    }
+
+    #[test]
+    fn overlays_replace_only_matching_modules_and_classifiers() {
+        let file = |path: &str| Artifact {
+            path: path.into(),
+            url: String::new(),
+            size: 1,
+            sha1: String::new(),
+        };
+        let vanilla = [
+            file("libraries/g/m/1/m-1.jar"),
+            file("libraries/g/m/1/m-1-natives.jar"),
+            file("versions/26.3/26.3.jar"),
+        ];
+        let overlay = [file("libraries/g/m/2/m-2.jar")];
+        let root = Path::new("cache");
+        assert_eq!(
+            classpath(root, &overlay, &vanilla),
+            [
+                root.join(&overlay[0].path),
+                root.join(&vanilla[1].path),
+                root.join(&vanilla[2].path)
+            ]
+        );
+    }
 }

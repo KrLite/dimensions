@@ -1,5 +1,5 @@
 use crate::{
-    library::{self, FABRIC_VERSION, Instance},
+    library::{self, Instance, Loader},
     manifest, runtime,
 };
 use serde::{Deserialize, Serialize};
@@ -39,28 +39,33 @@ struct Component {
     version: String,
 }
 
-fn components(json: &str) -> io::Result<(String, bool)> {
+fn components(json: &str) -> io::Result<(String, Option<String>)> {
     let pack: Pack = serde_json::from_str(json)?;
     if pack.format_version.is_some_and(|v| v != 1) {
         return Err(io::Error::other("Unsupported mmc-pack.json format"));
     }
     let mut minecraft = None;
-    let mut fabric = false;
+    let mut fabric = None;
     let mut intermediary = false;
     for component in pack.components {
         match component.uid.as_str() {
             "net.minecraft" if minecraft.is_none() => {
-                manifest::release(&component.version).map_err(io::Error::other)?;
-                minecraft = Some(component.version);
-            }
-            "net.fabricmc.fabric-loader" if !fabric => {
-                if component.version != FABRIC_VERSION {
+                if !manifest::supported_id(&component.version) {
                     return Err(io::Error::other(format!(
-                        "Unsupported Fabric Loader version: {}. Dimensions uses {FABRIC_VERSION}.",
+                        "Unsupported Minecraft version: {}",
                         component.version
                     )));
                 }
-                fabric = true;
+                minecraft = Some(component.version);
+            }
+            "net.fabricmc.fabric-loader" if fabric.is_none() => {
+                if !crate::fabric::valid_loader(&component.version) {
+                    return Err(io::Error::other(format!(
+                        "Invalid Fabric Loader version: {}",
+                        component.version
+                    )));
+                }
+                fabric = Some(component.version);
             }
             "org.lwjgl3" => (),
             "net.fabricmc.intermediary" => intermediary = true,
@@ -71,7 +76,7 @@ fn components(json: &str) -> io::Result<(String, bool)> {
             }
         }
     }
-    if intermediary && !fabric {
+    if intermediary && fabric.is_none() {
         return Err(io::Error::other("Missing Fabric Loader version"));
     }
     Ok((
@@ -421,7 +426,7 @@ struct Prism {
     tree: Tree,
     name: String,
     version: String,
-    fabric: bool,
+    fabric: Option<String>,
     memory: Option<u32>,
 }
 
@@ -493,14 +498,10 @@ pub fn inspect(source: &Path) -> Result<Review, String> {
         fingerprint: prism.fingerprint().to_string(),
         name: prism.name,
         version: prism.version,
-        fabric: prism.fabric,
+        fabric: prism.fabric.is_some(),
         files: prism.tree.files,
         bytes: prism.tree.bytes,
-        loader: if prism.fabric {
-            FABRIC_VERSION.into()
-        } else {
-            String::new()
-        },
+        loader: prism.fabric.unwrap_or_default(),
     })
 }
 
@@ -538,15 +539,27 @@ fn directory(path: &Path) -> io::Result<()> {
 }
 
 pub fn import(root: &Path, source: &Path, name: String, review: &str) -> Result<Instance, String> {
+    import_with(root, source, name, review, crate::prepare_instance)
+}
+
+fn import_with(
+    root: &Path,
+    source: &Path,
+    name: String,
+    review: &str,
+    prepare: impl FnOnce(&Path, &str, &Loader) -> Result<(), String>,
+) -> Result<Instance, String> {
     let source = source_path(source).map_err(message)?;
     separate(&source, root).map_err(message)?;
-    let prism = Prism::read(&source).map_err(message)?;
+    let mut prism = Prism::read(&source).map_err(message)?;
     if prism.fingerprint().to_string() != review {
         return Err(CHANGED.into());
     }
     directory(root).map_err(message)?;
     let games = runtime::games_root(root)?;
     separate(&source, &games).map_err(message)?;
+    let loader = prism.fabric.take().map_or(Loader::Vanilla, Loader::Fabric);
+    let version = std::mem::take(&mut prism.version);
     let memory = prism
         .memory
         .unwrap_or(crate::preferences::load(root)?.memory_mb);
@@ -557,17 +570,9 @@ pub fn import(root: &Path, source: &Path, name: String, review: &str) -> Result<
         &prism.tree,
         None,
         |stage| {
-            library::create_with_memory(
-                stage,
-                name,
-                prism.version.clone(),
-                if prism.fabric {
-                    crate::library::Loader::Fabric("0.20.1".into())
-                } else {
-                    crate::library::Loader::Vanilla
-                },
-                memory,
-            )
+            let row = library::create_with_memory(stage, name, version, loader, memory)?;
+            prepare(&root.join("runtime"), &row.version, &row.loader)?;
+            Ok(row)
         },
         || prism.verify(&source),
     )
@@ -1247,6 +1252,76 @@ mod tests {
     }
 
     #[test]
+    fn rejects_invalid_or_ambiguous_components() {
+        for extra in [
+            r#"{"uid":"net.fabricmc.intermediary"}"#,
+            r#"{"uid":"net.fabricmc.fabric-loader"}"#,
+            r#"{"uid":"net.fabricmc.fabric-loader","version":"../0.16.14"}"#,
+            r#"{"uid":"net.fabricmc.fabric-loader","version":"0.16.14"},{"uid":"net.fabricmc.fabric-loader","version":"0.16.15"}"#,
+        ] {
+            let json = format!(
+                r#"{{"components":[{{"uid":"net.minecraft","version":"1.21.11"}},{extra}]}}"#
+            );
+            assert!(components(&json).is_err(), "{extra}");
+        }
+        assert!(
+            components(r#"{"components":[{"uid":"net.minecraft","version":"../1.21.11"}]}"#)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn fabric_review_preparation_and_duplicate_use_the_pack_version() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().canonicalize().unwrap();
+        let root = base.join("Dimensions");
+        let src = base.join("Fjord/instances/Opal");
+        fs::create_dir_all(src.join("minecraft")).unwrap();
+        fs::write(src.join("instance.cfg"), "name=Opal").unwrap();
+        fs::write(
+            src.join("mmc-pack.json"),
+            r#"{"components":[
+            {"uid":"net.fabricmc.fabric-loader","version":"0.16.14"},
+            {"uid":"net.fabricmc.intermediary"},
+            {"uid":"net.minecraft","version":"1.21.11"}
+        ]}"#,
+        )
+        .unwrap();
+        let review = inspect(&src).unwrap();
+        assert!(review.fabric);
+        assert_eq!(review.loader, "0.16.14");
+        let expected = Loader::Fabric(review.loader);
+        let result = import_with(
+            &root,
+            &src,
+            review.name.clone(),
+            &review.fingerprint,
+            |runtime, game, loader| {
+                assert_eq!(runtime, root.join("runtime"));
+                assert_eq!(game, "1.21.11");
+                assert_eq!(loader, &expected);
+                Err("preparation failed".into())
+            },
+        );
+        assert_eq!(result.unwrap_err(), "preparation failed");
+        assert!(library::list(&root.join("instances")).unwrap().is_empty());
+        let row = import_with(
+            &root,
+            &src,
+            review.name,
+            &review.fingerprint,
+            |_, _, loader| {
+                assert_eq!(loader, &expected);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(row.loader, expected);
+        let copy = duplicate(&root, &row.id, "Copy".into()).unwrap();
+        assert_eq!(copy.loader, expected);
+    }
+
+    #[test]
     fn reviewed_instance_and_copy_have_independent_worlds() {
         let tmp = tempfile::tempdir().unwrap();
         let base = tmp.path().canonicalize().unwrap();
@@ -1272,6 +1347,8 @@ mod tests {
         assert!(import(&root, &src, "stale".into(), &stale.fingerprint).is_err());
         let review = inspect(&src).unwrap();
         assert_eq!(review.files, 1);
+        assert!(!review.fabric);
+        assert!(review.loader.is_empty());
         #[cfg(unix)]
         fs::set_permissions(&src, fs::metadata(&src).unwrap().permissions()).unwrap();
         let row = import(&root, &src, review.name, &review.fingerprint).unwrap();

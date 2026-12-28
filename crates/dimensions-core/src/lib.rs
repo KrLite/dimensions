@@ -11,7 +11,7 @@ mod java;
 mod jre;
 pub mod library;
 pub mod loader_catalog;
-mod manifest;
+pub mod manifest;
 mod microsoft;
 pub mod migration;
 pub mod modrinth;
@@ -31,6 +31,68 @@ pub mod reuse;
 pub mod runtime;
 mod swap;
 pub mod worlds;
+
+pub fn loader_versions(
+    cache: &std::path::Path,
+    game: &str,
+    loader: &str,
+) -> Result<Vec<String>, String> {
+    if !manifest::supported_id(game) {
+        return Err("Unsupported Minecraft version".into());
+    }
+    match loader {
+        "fabric" => fabric::versions(cache, game).or_else(|error| {
+            let cached = download::cache_only(true, || fabric::versions(cache, game))?;
+            if cached.is_empty() {
+                Err(error)
+            } else {
+                Ok(cached)
+            }
+        }),
+        "quilt" => quilt::versions(cache, game),
+        "neoforge" => neo::versions(cache, game),
+        _ => Err("Unsupported loader".into()),
+    }
+}
+
+// Resolve the selected profile before publishing an instance from any source.
+pub fn prepare_instance(
+    cache: &std::path::Path,
+    game: &str,
+    loader: &library::Loader,
+) -> Result<(), String> {
+    use library::Loader;
+    if !manifest::supported_id(game) {
+        return Err("Unsupported Minecraft version".into());
+    }
+    // Bundled pins already identify the exact metadata even on a fresh offline install.
+    if download::cache_only(true, || manifest::resolve(cache, game)).is_err() {
+        manifest::resolve(cache, game)?;
+    }
+    match loader {
+        Loader::Vanilla => (),
+        Loader::Fabric(v) => {
+            fabric::resolve(cache, game, v)?;
+        }
+        Loader::Quilt(v) => {
+            quilt::resolve(cache, game, v)?;
+        }
+        Loader::NeoForge(v)
+            if download::cache_only(true, || neo::versions(cache, game))
+                .is_ok_and(|versions| versions.contains(v))
+                || neo::versions(cache, game)?.contains(v) =>
+        {
+            ()
+        }
+        _ => {
+            return Err(format!(
+                "Unsupported {} version for Minecraft {game}",
+                loader.name()
+            ));
+        }
+    }
+    Ok(())
+}
 
 pub fn runtime_memory_mb() -> u32 {
     #[cfg(unix)]

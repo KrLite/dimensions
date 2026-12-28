@@ -27,7 +27,7 @@ impl Loader {
         let Some(version) = self.version() else {
             return Ok(false);
         };
-        if matches!(self, Self::Fabric(_)) && version == FABRIC_VERSION {
+        if matches!(self, Self::Fabric(_)) && crate::fabric::valid_loader(version) {
             return Ok(true);
         }
         Err(format!(
@@ -277,7 +277,7 @@ pub fn create_with_memory(
 ) -> Result<Instance, String> {
     let name = settings(name, memory_mb)?;
     loader.validate()?;
-    if !matches!(version.as_str(), "26.4.1" | "26.3" | "1.21.11") {
+    if !crate::manifest::supported_id(&version) {
         return Err(format!("Unsupported version: {version}"));
     }
     let instance = Instance {
@@ -446,7 +446,7 @@ mod tests {
         assert_eq!(Loader::Vanilla.supported_fabric(), Ok(false));
         assert_eq!(Loader::Fabric("0.20.1".into()).supported_fabric(), Ok(true));
         for (loader, name, version) in [
-            (Loader::Fabric("0.19.0".into()), "Fabric", "0.19.0"),
+            (Loader::Fabric("0.15.9".into()), "Fabric", "0.15.9"),
             (Loader::NeoForge("21.1.1".into()), "NeoForge", "21.1.1"),
             (Loader::Forge("52.0.1".into()), "Forge", "52.0.1"),
             (Loader::Quilt("0.20.1".into()), "Quilt", "0.20.1"),
@@ -537,13 +537,28 @@ mod tests {
     }
 
     #[test]
+    fn releases_and_snapshots_keep_the_selected_fabric_version() {
+        let dir = tempfile::tempdir().unwrap();
+        for version in ["1.20.5", "25w02a", "26.1-snapshot-1", "26.4"] {
+            let loader = Loader::Fabric("0.19.0".into());
+            let row = create(dir.path(), "Game".into(), version.into(), loader.clone()).unwrap();
+            let copy = duplicate(dir.path(), &row.id, "Copy".into()).unwrap();
+            assert_eq!(copy.version, version);
+            assert_eq!(copy.loader, loader);
+            assert_eq!(copy.loader.supported_fabric(), Ok(true));
+        }
+    }
+
+    #[test]
     fn validates_before_writing_and_counts_trimmed_characters() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("library");
         for name in [String::new(), " \t\n".into(), "界".repeat(81)] {
             assert!(create(&root, name, "26.3".into(), Loader::Vanilla).is_err());
         }
-        assert!(create(&root, "Valley".into(), "26.4".into(), Loader::Vanilla).is_err());
+        for version in ["1.20.4", "26.1-snapshot-0", "../26.3"] {
+            assert!(create(&root, "Valley".into(), version.into(), Loader::Vanilla).is_err());
+        }
         let invalid = Loader::Fabric(String::new());
         assert!(create(&root, "Valley".into(), "26.3".into(), invalid).is_err());
         assert!(!root.exists());

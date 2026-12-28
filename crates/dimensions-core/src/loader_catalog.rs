@@ -1,9 +1,9 @@
-use std::{collections::BTreeMap, time::Duration};
+use std::{collections::BTreeMap, sync::LazyLock, time::Duration};
 
 use serde::Deserialize;
 use ureq::Agent;
 
-const NEOFORGE: &str =
+pub(crate) const NEOFORGE: &str =
     "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml";
 const FORGE: &str = "https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml";
 const INVALID: &str = "Invalid loader metadata";
@@ -19,30 +19,41 @@ pub fn versions(game: &str, loader: &str) -> Result<Vec<String>, String> {
             &quilt_url
         }
     };
-    let agent = Agent::new_with_config(
-        Agent::config_builder()
-            .https_only(true)
-            .max_redirects(0)
-            .timeout_global(Some(Duration::from_secs(20)))
-            .build(),
-    );
-    let mut response = agent
-        .get(url)
-        .call()
-        .map_err(|e| format!("Could not fetch {loader} versions: {e}"))?;
+    catalog.parse(&metadata(url, loader)?)
+}
+
+pub(crate) const LIMIT: u64 = 4 * 1024 * 1024;
+
+pub(crate) fn metadata(url: &str, loader: &str) -> Result<String, String> {
+    fetch(url)
+        .map_err(|e| format!("Could not fetch {loader} versions: {e}"))?
+        .with_config()
+        .limit(LIMIT)
+        .read_to_string()
+        .map_err(|_| INVALID.to_owned())
+}
+
+pub(crate) fn fetch(url: &str) -> Result<ureq::Body, String> {
+    static AGENT: LazyLock<Agent> = LazyLock::new(|| {
+        Agent::new_with_config(
+            Agent::config_builder()
+                .https_only(true)
+                .max_redirects(0)
+                .timeout_global(Some(Duration::from_secs(20)))
+                .build(),
+        )
+    });
+    if crate::download::offline() {
+        return Err("Loader metadata is unavailable offline".into());
+    }
+    let response = AGENT.get(url).call().map_err(|e| e.to_string())?;
     if response.status() != 200 {
         return Err(format!(
             "Loader request failed (HTTP {})",
             response.status()
         ));
     }
-    let body = response
-        .body_mut()
-        .with_config()
-        .limit(4 * 1024 * 1024)
-        .read_to_string()
-        .map_err(|_| INVALID.to_owned())?;
-    catalog.parse(&body)
+    Ok(response.into_body())
 }
 
 enum Catalog<'a> {
@@ -53,15 +64,14 @@ enum Catalog<'a> {
 
 impl<'a> Catalog<'a> {
     fn new(game: &'a str, loader: &str) -> Result<Self, String> {
-        // NeoForge drops the legacy leading 1 and spells an omitted 26.x patch as 0.
-        let prefix = match game {
-            "1.21.11" => "21.11.",
-            "26.3" => "26.3.0.",
-            "26.4.1" => "26.4.1.",
-            _ => return Err("Unsupported Minecraft version".into()),
-        };
+        if !crate::manifest::supported_id(game) {
+            return Err("Unsupported Minecraft version".into());
+        }
         match loader {
-            "neoforge" => Ok(Self::NeoForge(prefix)),
+            "neoforge" if game == "1.21.11" => Ok(Self::NeoForge("21.11.")),
+            "neoforge" => Ok(Self::NeoForge(
+                neo_prefix(game).ok_or("Unsupported Minecraft version")?,
+            )),
             "forge" => Ok(Self::Forge(game)),
             "quilt" => Ok(Self::Quilt),
             _ => Err("Unsupported mod loader".into()),
@@ -83,9 +93,26 @@ impl<'a> Catalog<'a> {
     }
 }
 
+// Unobfuscated clients with the NeoForm 1 launch profile. Omitted game patches become 0.
+pub(crate) fn neo_prefix(game: &str) -> Option<&'static str> {
+    match game {
+        "26.1" => Some("26.1.0."),
+        "26.1.1" => Some("26.1.1."),
+        "26.1.2" => Some("26.1.2."),
+        "26.2" => Some("26.2.0."),
+        "26.3" => Some("26.3.0."),
+        "26.4" => Some("26.4.0."),
+        "26.4.1" => Some("26.4.1."),
+        _ => None,
+    }
+}
+
 type Releases<'a> = BTreeMap<[u32; 3], &'a str>;
 
-fn maven(xml: &str, key: impl Fn(&str) -> Option<[u32; 3]>) -> Result<Releases<'_>, String> {
+pub(crate) fn maven(
+    xml: &str,
+    key: impl Fn(&str) -> Option<[u32; 3]>,
+) -> Result<Releases<'_>, String> {
     let (_, rest) = xml.split_once("<versions>").ok_or(INVALID)?;
     let (list, _) = rest.split_once("</versions>").ok_or(INVALID)?;
     let mut list = list.trim_start();
@@ -127,7 +154,7 @@ fn quilt(json: &str) -> Result<Releases<'_>, String> {
     Ok(releases)
 }
 
-fn number(s: &str) -> Option<u32> {
+pub(crate) fn number(s: &str) -> Option<u32> {
     if s.len() > 10 || !s.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }

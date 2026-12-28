@@ -1,7 +1,7 @@
 use crate::{
     accounts, download, fabric, java, jre,
-    library::{self, Instance},
-    manifest, microsoft, migration, preferences,
+    library::{self, Instance, Loader},
+    manifest, microsoft, migration, neo, preferences, quilt,
 };
 use std::{
     env,
@@ -94,7 +94,29 @@ pub fn lock(root: &Path) -> Result<File, String> {
 struct Installation {
     java: PathBuf,
     libraries: Vec<PathBuf>,
-    index: &'static str,
+    major: u32,
+    index: String,
+    kind: String,
+}
+
+fn libraries(
+    cache: &Path,
+    row: &Instance,
+    vanilla: Vec<download::Artifact>,
+) -> Result<Vec<download::Artifact>, String> {
+    let mut overlay = match &row.loader {
+        Loader::Vanilla | Loader::NeoForge(_) => return Ok(vanilla),
+        Loader::Fabric(version) => fabric::resolve(cache, &row.version, version)?,
+        Loader::Quilt(version) => quilt::resolve(cache, &row.version, version)?,
+        Loader::Forge(version) => {
+            return Err(format!(
+                "Unsupported Forge {version} for Minecraft {}",
+                row.version
+            ));
+        }
+    };
+    overlay.extend(vanilla);
+    Ok(overlay)
 }
 
 fn install(
@@ -115,22 +137,11 @@ fn install(
         )?;
         fs::read(cache.join(file.path)).map_err(message)
     };
-    let neo = crate::neo::supported(row)?;
-    let release = manifest::release(&row.version)?;
-    let (index, vanilla) = manifest::parse(&row.version, &read(manifest::version(&row.version)?)?)?;
+    let neo = neo::supported(row)?;
+    let release = manifest::resolve(cache, &row.version)?;
+    let (index, vanilla) = manifest::parse(&row.version, &read(release.artifact)?)?;
     let assets = manifest::assets(&read(index)?)?;
-    let libraries = if neo || row.loader == library::Loader::Vanilla {
-        vanilla
-    } else {
-        let mut overlay = if quilt_client(row)? {
-            crate::quilt::libraries()
-        } else {
-            row.loader.supported_fabric()?;
-            fabric::libraries(&row.version)?
-        };
-        overlay.extend(vanilla);
-        overlay
-    };
+    let libraries = libraries(cache, row, vanilla)?;
     report(Phase::Java, 0, 0, 0, 0);
     let config = preferences::load(cache.parent().ok_or("Invalid runtime directory")?)?;
     let path = if release.major == 21 {
@@ -159,9 +170,14 @@ fn install(
     };
     fetch(Phase::Libraries, &libraries)?;
     let libraries = if neo {
-        crate::neo::install(cache, &java, &libraries, cancel, &|n, t, bytes, left| {
-            report(Phase::Libraries, n, t, bytes, left)
-        })?
+        neo::install(
+            row,
+            cache,
+            &java,
+            &libraries,
+            cancel,
+            &|n, t, bytes, left| report(Phase::Libraries, n, t, bytes, left),
+        )?
     } else {
         libraries.into_iter().map(|f| cache.join(f.path)).collect()
     };
@@ -169,21 +185,10 @@ fn install(
     Ok(Installation {
         java,
         libraries,
+        major: release.major,
         index: release.index,
+        kind: release.kind,
     })
-}
-
-fn quilt_client(row: &Instance) -> Result<bool, String> {
-    match &row.loader {
-        library::Loader::Quilt(v) if v == crate::quilt::VERSION && row.version == "26.3" => {
-            Ok(true)
-        }
-        library::Loader::Quilt(v) => Err(format!(
-            "Unsupported Quilt {v} for Minecraft {}",
-            row.version
-        )),
-        _ => Ok(false),
-    }
 }
 
 fn virtual_mac() -> bool {
@@ -235,7 +240,7 @@ fn command(
         cmd.arg("-XstartOnFirstThread");
     }
     cmd.arg("-Xms256m").arg(format!("-Xmx{}M", row.memory_mb));
-    if row.version != "1.21.11" {
+    if install.major == 25 {
         cmd.args([
             "--enable-native-access=ALL-UNNAMED",
             "-XX:StackShadowPages=32",
@@ -243,8 +248,7 @@ fn command(
             "java.base/jdk.internal.misc=ALL-UNNAMED",
         ]);
     }
-    let neo = crate::neo::supported(row)?;
-    let main = if neo {
+    let main = if neo::supported(row)? {
         let mut library_directory = std::ffi::OsString::from("-DlibraryDirectory=");
         library_directory.push(cache.join("libraries"));
         cmd.arg("-Djava.net.preferIPv6Addresses=system")
@@ -256,8 +260,8 @@ fn command(
                 "jdk.naming.dns/com.sun.jndi.dns=java.naming",
             ]);
         "net.neoforged.fml.startup.Client"
-    } else if quilt_client(row)? {
-        crate::quilt::MAIN
+    } else if matches!(row.loader, Loader::Quilt(_)) {
+        quilt::MAIN
     } else if row.loader.supported_fabric()? {
         cmd.args([
             "-XX:+UnlockDiagnosticVMOptions",
@@ -309,7 +313,7 @@ fn command(
         "--version",
         &row.version,
         "--versionType",
-        "release",
+        &install.kind,
         "--gameDir",
     ])
     .arg(game)
@@ -317,16 +321,16 @@ fn command(
     .arg(cache.join("assets"))
     .args([
         "--assetIndex",
-        install.index,
+        &install.index,
         "--width",
         "960",
         "--height",
         "540",
     ]);
-    if neo {
+    if let Loader::NeoForge(version) = &row.loader {
         cmd.args([
             "--fml.neoForgeVersion",
-            crate::neo::VERSION,
+            version,
             "--fml.mcVersion",
             &row.version,
             "--fml.neoFormVersion",
@@ -751,6 +755,70 @@ mod tests {
         graphics(game.path(), true).unwrap();
         assert_eq!(fs::read_to_string(options).unwrap(), "custom");
     }
+
+    fn installation(major: u32, kind: &str, index: &str) -> Installation {
+        Installation {
+            java: "java".into(),
+            libraries: vec![],
+            major,
+            kind: kind.into(),
+            index: index.into(),
+        }
+    }
+
+    #[test]
+    fn offline_pins_require_verified_metadata_and_keep_loader_overlays_first() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = root.path().join("runtime");
+        let mut row = instance(root.path(), &create_instance(root.path())).unwrap();
+        download::cache_only(true, || {
+            for game in ["1.21.11", "26.3", "26.4.1"] {
+                row.version = game.into();
+                row.loader = Loader::Fabric(library::FABRIC_VERSION.into());
+                let error = install(
+                    &cache,
+                    &row,
+                    false,
+                    &AtomicBool::new(false),
+                    &|_, _, _, _, _| {},
+                )
+                .err()
+                .unwrap();
+                assert!(
+                    error.contains(&format!("{game}.json")) && error.contains("verify"),
+                    "{error}"
+                );
+                let file = manifest::resolve(&cache, game).unwrap().artifact;
+                let files = libraries(&cache, &row, vec![file]).unwrap();
+                assert!(files.last().unwrap().path.ends_with(format!("{game}.json")));
+                assert!(
+                    files
+                        .iter()
+                        .any(|f| f.path.ends_with("fabric-loader-0.20.1.jar"))
+                );
+                row.loader = Loader::Fabric("0.19.0".into());
+                assert!(
+                    libraries(&cache, &row, vec![])
+                        .unwrap_err()
+                        .contains("0.19.0")
+                );
+            }
+            row.loader = Loader::Quilt(quilt::VERSION.into());
+            let files = libraries(&cache, &row, vec![]).unwrap();
+            assert!(
+                files
+                    .iter()
+                    .any(|f| f.path.ends_with("quilt-loader-0.30.2.jar"))
+            );
+            row.loader = Loader::Quilt("0.30.1".into());
+            assert!(
+                libraries(&cache, &row, vec![])
+                    .unwrap_err()
+                    .contains("0.30.1")
+            );
+        });
+    }
+
     #[test]
     fn real_profiles_use_private_input_and_versioned_entry_points() {
         let root = tempfile::tempdir().unwrap();
@@ -760,7 +828,13 @@ mod tests {
             name: "Player".into(),
             token: "must-not-leak".into(),
         };
-        for (version, index) in [("1.21.11", "29"), ("26.3", "34"), ("26.4.1", "36")] {
+        for (version, major, kind, index) in [
+            ("1.21.11", 21, "release", "29"),
+            ("26.3", 25, "release", "34"),
+            ("26.4.1", 25, "release", "36"),
+            ("24w14a", 21, "snapshot", "16"),
+            ("26.1-snapshot-1", 25, "snapshot", "30"),
+        ] {
             for fabric in [false, true] {
                 let row = library::create(
                     root.path(),
@@ -773,12 +847,12 @@ mod tests {
                     },
                 )
                 .unwrap();
+                let installed = || Installation {
+                    libraries: vec!["a b.jar".into()],
+                    ..installation(major, kind, index)
+                };
                 let cmd = command(
-                    Installation {
-                        java: "java".into(),
-                        libraries: vec!["a b.jar".into()],
-                        index,
-                    },
+                    installed(),
                     &row,
                     game,
                     Path::new("cache"),
@@ -793,13 +867,19 @@ mod tests {
                 assert!(!args.contains(&"--accessToken"));
                 assert!(args.windows(2).any(|a| a == ["--gameDir", "test game"]));
                 assert!(args.windows(2).any(|a| a == ["--assetIndex", index]));
+                assert!(args.windows(2).any(|a| a == ["--versionType", kind]));
+                let cp = args.iter().position(|&arg| arg == "-cp").unwrap();
+                for flag in [
+                    "--enable-native-access=ALL-UNNAMED",
+                    "-XX:StackShadowPages=32",
+                    "java.base/jdk.internal.misc=ALL-UNNAMED",
+                ] {
+                    assert_eq!(args[..cp].contains(&flag), major == 25, "{version}: {flag}");
+                }
+                assert_eq!(args[..cp].contains(&"-XX:-UseBASE64Intrinsics"), fabric);
                 assert!(args.contains(&"AuthenticatedLaunch"));
                 let demo = command(
-                    Installation {
-                        java: "java".into(),
-                        libraries: vec!["a b.jar".into()],
-                        index,
-                    },
+                    installed(),
                     &row,
                     game,
                     Path::new("cache"),
@@ -831,7 +911,7 @@ mod tests {
     }
 
     #[test]
-    fn pinned_loaders_select_their_own_entry_points() {
+    fn selected_loaders_use_their_own_entry_points_and_exact_versions() {
         let root = tempfile::tempdir().unwrap();
         let mut row = instance(root.path(), &create_instance(root.path())).unwrap();
         row.loader = library::Loader::NeoForge("26.3.0.119".into());
@@ -841,9 +921,8 @@ mod tests {
         let launch = |row: &Instance, profile: Option<&microsoft::Identity>| {
             command(
                 Installation {
-                    java: "java".into(),
                     libraries: vec![client.clone()],
-                    index: "34",
+                    ..installation(25, "release", "34")
                 },
                 row,
                 root.path(),
@@ -903,14 +982,26 @@ mod tests {
         }
         row.version = "26.4.1".into();
         assert!(launch(&row, None).is_err());
-        row.version = "26.3".into();
-        row.loader = library::Loader::NeoForge("26.3.0.118".into());
-        assert!(launch(&row, None).is_err());
-        row.loader = library::Loader::Quilt(crate::quilt::VERSION.into());
-        let command = launch(&row, None).unwrap();
-        assert!(command.get_args().any(|arg| arg == crate::quilt::MAIN));
-        row.version = "26.4.1".into();
-        assert!(launch(&row, None).is_err());
+        for (game, loader) in [("26.3", "26.3.0.118"), ("26.4.1", "26.4.1.2-beta")] {
+            row.version = game.into();
+            row.loader = Loader::NeoForge(loader.into());
+            let cmd = launch(&row, None).unwrap();
+            let args: Vec<_> = cmd.get_args().map(|s| s.to_str().unwrap()).collect();
+            assert!(args.ends_with(&[
+                "--fml.neoForgeVersion",
+                loader,
+                "--fml.mcVersion",
+                game,
+                "--fml.neoFormVersion",
+                "1"
+            ]));
+        }
+        for loader in [quilt::VERSION, "0.30.1"] {
+            row.loader = Loader::Quilt(loader.into());
+            let cmd = launch(&row, None).unwrap();
+            assert!(cmd.get_args().any(|arg| arg == quilt::MAIN));
+            assert!(!cmd.get_args().any(|arg| arg == "--fml.neoForgeVersion"));
+        }
     }
     #[test]
     fn offline_preserves_world_owner_and_isolates_development_players() {
@@ -932,11 +1023,7 @@ mod tests {
             assert!(ids.insert(player.id.clone()));
             assert_eq!(player.id, local_player(owner.clone(), Some(&dev)).id);
             let cmd = command(
-                Installation {
-                    java: "java".into(),
-                    libraries: vec![],
-                    index: "34",
-                },
+                installation(25, "release", "34"),
                 &row,
                 Path::new("game"),
                 Path::new("cache"),
@@ -988,11 +1075,7 @@ mod tests {
         let id = create_instance(root.path());
         let row = instance(root.path(), &id).unwrap();
         let cmd = command(
-            Installation {
-                java: "java".into(),
-                libraries: vec![],
-                index: "34",
-            },
+            installation(25, "release", "34"),
             &row,
             Path::new("game"),
             Path::new("cache"),

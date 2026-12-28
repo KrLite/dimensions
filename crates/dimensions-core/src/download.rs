@@ -24,6 +24,10 @@ thread_local! {
     static CACHE_ONLY: Cell<bool> = const { Cell::new(false) };
 }
 
+pub(crate) fn offline() -> bool {
+    CACHE_ONLY.get()
+}
+
 pub(crate) fn cache_only<T>(offline: bool, f: impl FnOnce() -> T) -> T {
     struct Restore(bool);
 
@@ -202,7 +206,7 @@ fn fetch_with(
     })?;
     let (pending, cached, needed) = misses.into_inner().unwrap();
     // All jobs borrow the same input slice, so address order is caller order.
-    if CACHE_ONLY.get()
+    if offline()
         && let Some(first) = pending
             .iter()
             .min_by_key(|job| std::ptr::from_ref(job.file))
@@ -304,6 +308,18 @@ fn validate(file: &Artifact, policy: Policy) -> Result<([u8; 20], Option<Mirror<
         }
         _ => return Err(untrusted()),
     };
+    // Loader resolvers emit plain Maven paths. Reject escapes from the release repository.
+    if prefix.is_none()
+        && remote_path.split('/').any(|part| {
+            part.is_empty()
+                || part.ends_with('.')
+                || !part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b".-_+".contains(&b))
+        })
+    {
+        return Err(untrusted());
+    }
     let mirror = prefix
         .filter(|_| matches!(policy, Policy::Game { mirror: true }))
         .map(|prefix| Mirror {
@@ -505,7 +521,7 @@ mod tests {
         }
     }
 
-    fn offline(root: &Path, files: &[Artifact], request: &Request<'_>) -> Result<(), String> {
+    fn fetch_java(root: &Path, files: &[Artifact], request: &Request<'_>) -> Result<(), String> {
         fetch_with(
             root,
             files,
@@ -554,18 +570,50 @@ mod tests {
     fn cache_only_is_thread_local_and_restores_nested_scopes_on_unwind() {
         let dir = tempfile::tempdir().unwrap();
         let fetch = |name| {
-            offline(dir.path(), &[artifact(name)], &|_| {
+            fetch_java(dir.path(), &[artifact(name)], &|_| {
                 Ok(Response::new(Body::builder().data("abc")))
             })
         };
         cache_only(true, || {
+            assert!(offline());
             thread::scope(|s| s.spawn(|| fetch("other")).join().unwrap()).unwrap();
-            cache_only(false, || fetch("nested")).unwrap();
+            cache_only(false, || {
+                assert!(!offline());
+                fetch("nested")
+            })
+            .unwrap();
             assert!(fetch("blocked").is_err());
             assert!(std::panic::catch_unwind(|| cache_only(false, || panic!())).is_err());
+            assert!(offline());
             assert!(fetch("still-blocked").is_err());
         });
+        assert!(!offline());
         fetch("restored").unwrap();
+    }
+
+    #[test]
+    fn loader_repositories_are_game_only_and_never_mirrored() {
+        let mut file = artifact("library.jar");
+        for base in [
+            "maven.fabricmc.net",
+            "maven.quiltmc.org/repository/release",
+            "maven.neoforged.net/releases",
+        ] {
+            file.url = format!("https://{base}/org/example/1.0+build/library.jar");
+            assert!(validate(&file, MIRRORED).unwrap().1.is_none());
+            assert!(validate(&file, Policy::Java).is_err());
+        }
+        for path in [
+            "maven.fabricmc.net.example.org/lib.jar",
+            "maven.quiltmc.org/repository/snapshot/lib.jar",
+            "maven.quiltmc.org/repository/release/../snapshot/lib.jar",
+            "maven.neoforged.net/releases/%2e%2e/other/lib.jar",
+            "maven.neoforged.net/releases-other/lib.jar",
+            "repo.maven.apache.org/maven2/lib.jar",
+        ] {
+            file.url = format!("https://{path}");
+            assert!(validate(&file, MIRRORED).is_err(), "{path}");
+        }
     }
 
     #[test]
@@ -753,7 +801,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("cache");
         let reject = |bad| {
-            assert!(offline(&root, &[artifact("good"), bad], &|_| unreachable!()).is_err());
+            assert!(fetch_java(&root, &[artifact("good"), bad], &|_| unreachable!()).is_err());
         };
         for path in [
             "", "/abs", "../out", "a/../b", "a/./b", "..\\out", "C:\\out",
@@ -799,9 +847,9 @@ mod tests {
         symlink(&target, root.join("file")).unwrap();
         symlink(root.join("missing"), root.join("dangling")).unwrap();
         for path in ["link/new/file", "file", "dangling"] {
-            assert!(offline(root, &[artifact(path)], &|_| unreachable!()).is_err());
+            assert!(fetch_java(root, &[artifact(path)], &|_| unreachable!()).is_err());
         }
-        assert!(offline(&root.join("link"), &[artifact("file")], &|_| unreachable!()).is_err());
+        assert!(fetch_java(&root.join("link"), &[artifact("file")], &|_| unreachable!()).is_err());
         assert!(!outside.path().join("new").exists());
         assert_eq!(fs::read(target).unwrap(), b"abc");
     }
@@ -840,7 +888,7 @@ mod tests {
         fs::write(&path, b"old").unwrap();
         let calls = AtomicUsize::new(0);
         let files = [artifact("file"), artifact("file")];
-        offline(dir.path(), &files, &|_| {
+        fetch_java(dir.path(), &files, &|_| {
             if calls.fetch_add(1, Ordering::Relaxed) == 0 {
                 return Err(Error::StatusCode(503));
             }
@@ -849,7 +897,7 @@ mod tests {
         .unwrap();
         assert_eq!(calls.load(Ordering::Relaxed), 2);
         assert_eq!(fs::read(path).unwrap(), b"abc");
-        offline(dir.path(), &files, &|_| unreachable!()).unwrap();
+        fetch_java(dir.path(), &files, &|_| unreachable!()).unwrap();
     }
 
     #[test]
@@ -891,7 +939,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut large = artifact("large");
         large.size = u64::MAX;
-        let result = offline(dir.path(), &[large, artifact("small")], &|_| unreachable!());
+        let result = fetch_java(dir.path(), &[large, artifact("small")], &|_| unreachable!());
         assert!(result.unwrap_err().contains("overflow"));
     }
 

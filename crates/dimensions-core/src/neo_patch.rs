@@ -4,7 +4,7 @@ use std::{
     env,
     ffi::OsString,
     fs::{self, File, TryLockError},
-    io::{self, BufReader, ErrorKind, Read, Write},
+    io::{self, BufReader, ErrorKind, Read, Seek, Write},
     path::{self, Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
@@ -13,17 +13,18 @@ use std::{
 };
 use zip::ZipArchive;
 
-const PATCHED: &str = concat!(
-    "libraries/net/neoforged/minecraft-client-patched/26.3.0.119/",
-    "minecraft-client-patched-26.3.0.119.jar"
-);
 const MAX_JAR: u64 = 256 * 1024 * 1024;
 const POLL: Duration = Duration::from_millis(50);
 
+fn patched(version: &str) -> PathBuf {
+    format!("libraries/net/neoforged/minecraft-client-patched/{version}/minecraft-client-patched-{version}.jar").into()
+}
+
 pub(crate) fn patch(
+    version: &str,
     cache: &Path,
     java: &Path,
-    installer: &Path,
+    installer: &mut ZipArchive<impl Read + Seek>,
     tool: &Path,
     client: &Path,
     cancel: &AtomicBool,
@@ -32,7 +33,7 @@ pub(crate) fn patch(
         cancel,
         deadline: Instant::now() + Duration::from_secs(300),
     }
-    .install(cache, java, installer, tool, client)
+    .install(&cache.join(patched(version)), java, installer, tool, client)
     .map_err(|e| e.to_string())
 }
 
@@ -129,8 +130,7 @@ impl Job<'_> {
         Ok(format!("{:x}", hash.finalize()))
     }
 
-    fn extract(&self, installer: &Path, dest: &Path) -> io::Result<()> {
-        let mut archive = ZipArchive::new(BufReader::new(File::open(installer)?))?;
+    fn extract(&self, archive: &mut ZipArchive<impl Read + Seek>, dest: &Path) -> io::Result<()> {
         let entry = archive.by_name("data/client.lzma")?;
         let size = entry.size();
         if !entry.is_file()
@@ -165,14 +165,14 @@ impl Job<'_> {
 
     fn install(
         &self,
-        cache: &Path,
+        target: &Path,
         java: &Path,
-        installer: &Path,
+        installer: &mut ZipArchive<impl Read + Seek>,
         tool: &Path,
         client: &Path,
     ) -> io::Result<PathBuf> {
         self.check()?;
-        let target = path::absolute(cache)?.join(PATCHED);
+        let target = path::absolute(target)?;
         let _lock = self.lock(&target.with_extension("jar.lock"))?;
         let stamp = target.with_extension("jar.sha256");
         let size = file_size(&target)?;
@@ -226,6 +226,10 @@ mod tests {
     use super::*;
     use zip::{ZipWriter, write::SimpleFileOptions};
 
+    fn archive(path: &Path) -> ZipArchive<File> {
+        ZipArchive::new(File::open(path).unwrap()).unwrap()
+    }
+
     fn jar(path: &Path, entry: &str, data: &[u8]) {
         let mut zip = ZipWriter::new(File::create(path).unwrap());
         zip.start_file(entry, SimpleFileOptions::default()).unwrap();
@@ -238,7 +242,18 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let cache = tmp.path().join("cache");
         let p = tmp.path();
-        let error = patch(&cache, p, p, p, p, &AtomicBool::new(true)).unwrap_err();
+        let installer = p.join("installer.jar");
+        jar(&installer, "data/client.lzma", b"patch");
+        let error = patch(
+            crate::neo::VERSION,
+            &cache,
+            p,
+            &mut archive(&installer),
+            p,
+            p,
+            &AtomicBool::new(true),
+        )
+        .unwrap_err();
         assert_eq!(error, "Cancelled");
         assert!(!cache.exists());
     }
@@ -253,7 +268,7 @@ mod tests {
             cancel: &AtomicBool::new(false),
             deadline: Instant::now() + Duration::from_secs(30),
         };
-        assert!(job.extract(&installer, &dest).is_err());
+        assert!(job.extract(&mut archive(&installer), &dest).is_err());
         assert!(!dest.exists());
     }
 
@@ -261,19 +276,30 @@ mod tests {
     fn cached_jar_requires_its_matching_digest() {
         let tmp = tempfile::tempdir().unwrap();
         let cache = tmp.path();
-        let target = cache.join(PATCHED);
+        let target = cache.join(patched(crate::neo::VERSION));
         let stamp = target.with_extension("jar.sha256");
         fs::create_dir_all(target.parent().unwrap()).unwrap();
         jar(&target, "net/minecraft/client/main/Main.class", b"client");
         let bytes = fs::read(&target).unwrap();
         let missing = cache.join("missing");
         let cancel = AtomicBool::new(false);
-        let run = || patch(cache, &missing, &missing, &missing, &missing, &cancel);
-        assert!(run().is_err());
+        let run = |version| {
+            patch(
+                version,
+                cache,
+                &missing,
+                &mut archive(&target),
+                &missing,
+                &missing,
+                &cancel,
+            )
+        };
+        assert!(run(crate::neo::VERSION).is_err());
         fs::write(&stamp, [b'0'; 64]).unwrap();
-        assert!(run().is_err());
+        assert!(run(crate::neo::VERSION).is_err());
         fs::write(stamp, format!("{:x}", Sha256::digest(&bytes))).unwrap();
-        assert_eq!(run().unwrap(), target);
+        assert_eq!(run(crate::neo::VERSION).unwrap(), target);
+        assert!(run("26.3.0.118").is_err());
         assert_eq!(fs::read(target).unwrap(), bytes);
     }
 
@@ -315,7 +341,18 @@ mkdir "$5.ran"
         .unwrap();
         fs::set_permissions(&java, fs::Permissions::from_mode(0o700)).unwrap();
         let cancel = AtomicBool::new(false);
-        let run = || patch(&cache, &java, &installer, &tool, &client, &cancel).unwrap();
+        let run = || {
+            patch(
+                "26.4.1.7-beta",
+                &cache,
+                &java,
+                &mut archive(&installer),
+                &tool,
+                &client,
+                &cancel,
+            )
+            .unwrap()
+        };
         let start = Barrier::new(2);
         let target = thread::scope(|scope| {
             let other = scope.spawn(|| {
@@ -327,7 +364,7 @@ mkdir "$5.ran"
             assert_eq!(other.join().unwrap(), target);
             target
         });
-        assert_eq!(target, cache.join(PATCHED));
+        assert_eq!(target, cache.join("libraries/net/neoforged/minecraft-client-patched/26.4.1.7-beta/minecraft-client-patched-26.4.1.7-beta.jar"));
         let expected = fs::read(&client).unwrap();
         assert_eq!(fs::read(&target).unwrap(), expected);
         let old = root.join("old.jar");
@@ -336,7 +373,18 @@ mkdir "$5.ran"
         damaged[0] ^= 1;
         fs::write(&old, &damaged).unwrap();
         // The second invocation writes an output but fails before exiting successfully.
-        assert!(patch(&cache, &java, &installer, &tool, &client, &cancel).is_err());
+        assert!(
+            patch(
+                "26.4.1.7-beta",
+                &cache,
+                &java,
+                &mut archive(&installer),
+                &tool,
+                &client,
+                &cancel
+            )
+            .is_err()
+        );
         assert_eq!(fs::read(&target).unwrap(), damaged);
         fs::remove_dir(client.with_extension("jar.ran")).unwrap();
         assert_eq!(run(), target);

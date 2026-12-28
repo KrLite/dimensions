@@ -1,14 +1,14 @@
 use crate::frb_generated::StreamSink;
 use dimensions_core::{
-    accounts, library, migration, modrinth, mods, pack, preferences, reuse,
+    accounts, curseforge, library, migration, modrinth, mods, pack, preferences, reuse,
     runtime::{self, Phase},
 };
 use std::{
     fs,
     path::{Path, PathBuf},
     sync::{
-        Mutex,
         atomic::{AtomicBool, Ordering},
+        Mutex,
     },
 };
 
@@ -384,6 +384,89 @@ pub fn game_versions(preview: bool, refresh: bool) -> Result<Vec<GameVersion>, S
 pub fn loader_versions(preview: bool, game: String, loader: String) -> Result<Vec<String>, String> {
     dimensions_core::loader_versions(&data(preview)?.join("runtime"), &game, &loader)
 }
+fn selected_loader(loader: &str, version: Option<String>) -> Result<library::Loader, String> {
+    use library::Loader;
+    match (loader, version) {
+        ("Vanilla", None) => Ok(Loader::Vanilla),
+        ("Fabric", Some(v)) => Ok(Loader::Fabric(v)),
+        ("NeoForge", Some(v)) => Ok(Loader::NeoForge(v)),
+        ("Quilt", Some(v)) => Ok(Loader::Quilt(v)),
+        ("Forge", Some(v)) => Ok(Loader::Forge(v)),
+        _ => Err("Select a compatible loader version".into()),
+    }
+}
+
+pub fn change_instance_version(
+    id: String,
+    version: String,
+    loader: String,
+    loader_version: Option<String>,
+    preview: bool,
+) -> Result<Instance, String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    let loader = selected_loader(&loader, loader_version)?;
+    library::change_version(&root, &id, version, loader).map(|v| instance(&root, v))
+}
+
+pub fn copy_instance_with_version(
+    id: String,
+    name: String,
+    version: String,
+    loader: String,
+    loader_version: Option<String>,
+    preview: bool,
+) -> Result<Instance, String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    let loader = selected_loader(&loader, loader_version)?;
+    migration::duplicate_as(&root, &id, name, Some((version, loader))).map(|v| instance(&root, v))
+}
+
+pub fn can_undo_instance_version(id: String, preview: bool) -> Result<bool, String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    library::can_undo_version(&root, &id)
+}
+
+pub fn undo_instance_version(id: String, preview: bool) -> Result<Instance, String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    library::undo_version(&root, &id).map(|v| instance(&root, v))
+}
+
+pub struct InstanceJava {
+    pub major: u32,
+    pub java_path: String,
+    pub jvm_args: Vec<String>,
+}
+
+pub fn instance_java(id: String, preview: bool) -> Result<InstanceJava, String> {
+    let row = runtime::instance(&data(preview)?, &id)?;
+    Ok(InstanceJava {
+        major: dimensions_core::manifest::java_major(&row.version)
+            .ok_or("Unsupported Minecraft version")?,
+        java_path: row.java.path,
+        jvm_args: row.java.args,
+    })
+}
+
+pub fn save_instance_java(
+    id: String,
+    preview: bool,
+    java_path: String,
+    jvm_args: Vec<String>,
+) -> Result<(), String> {
+    library::save_java(
+        &data(preview)?,
+        &id,
+        library::JavaSettings {
+            path: java_path,
+            args: jvm_args,
+        },
+    )
+}
+
 pub fn create_instance(
     name: String,
     version: String,
@@ -392,13 +475,7 @@ pub fn create_instance(
     preview: bool,
 ) -> Result<Instance, String> {
     let root = data(preview)?;
-    let loader = match (loader.as_str(), loader_version) {
-        ("Vanilla", None) => library::Loader::Vanilla,
-        ("Fabric", Some(v)) => library::Loader::Fabric(v),
-        ("NeoForge", Some(v)) => library::Loader::NeoForge(v),
-        ("Quilt", Some(v)) => library::Loader::Quilt(v),
-        _ => return Err("Select a compatible loader version".into()),
-    };
+    let loader = selected_loader(&loader, loader_version)?;
     dimensions_core::prepare_instance(&root.join("runtime"), &version, &loader)?;
     library::create_with_memory(
         &root.join("instances"),
@@ -1111,9 +1188,8 @@ pub struct PackRelease {
     pub games: Vec<String>,
     pub loaders: Vec<String>,
 }
-pub fn search_packs(query: String, offset: u32) -> Result<Vec<PackProject>, String> {
-    Ok(pack::search(&query, offset)?
-        .into_iter()
+fn projects(rows: Vec<pack::PackProject>) -> Vec<PackProject> {
+    rows.into_iter()
         .map(|v| PackProject {
             id: v.id,
             title: v.title,
@@ -1121,11 +1197,10 @@ pub fn search_packs(query: String, offset: u32) -> Result<Vec<PackProject>, Stri
             author: v.author,
             downloads: v.downloads,
         })
-        .collect())
+        .collect()
 }
-pub fn pack_releases(project: String) -> Result<Vec<PackRelease>, String> {
-    Ok(pack::releases(&project)?
-        .into_iter()
+fn releases(rows: Vec<pack::PackRelease>) -> Vec<PackRelease> {
+    rows.into_iter()
         .map(|v| PackRelease {
             id: v.id,
             name: v.name,
@@ -1133,7 +1208,37 @@ pub fn pack_releases(project: String) -> Result<Vec<PackRelease>, String> {
             games: v.games,
             loaders: v.loaders,
         })
-        .collect())
+        .collect()
+}
+pub fn search_packs(query: String, offset: u32) -> Result<Vec<PackProject>, String> {
+    pack::search(&query, offset).map(projects)
+}
+pub fn pack_releases(project: String) -> Result<Vec<PackRelease>, String> {
+    pack::releases(&project).map(releases)
+}
+pub fn curseforge_configured() -> bool {
+    curseforge::configured()
+}
+pub fn search_curseforge(
+    kind: String,
+    query: String,
+    offset: u32,
+) -> Result<Vec<PackProject>, String> {
+    curseforge::search(&kind, &query, offset).map(projects)
+}
+pub fn curseforge_releases(kind: String, project: String) -> Result<Vec<PackRelease>, String> {
+    curseforge::releases(&kind, &project).map(releases)
+}
+pub fn fetch_curseforge(
+    preview: bool,
+    kind: String,
+    project: String,
+    version: String,
+) -> Result<String, String> {
+    curseforge::fetch(&data(preview)?.join("runtime"), &kind, &project, &version)?
+        .into_os_string()
+        .into_string()
+        .map_err(|_| "Invalid content path".into())
 }
 pub fn fetch_pack(preview: bool, project: String, version: String) -> Result<String, String> {
     pack::fetch(&data(preview)?.join("runtime"), &project, &version)?

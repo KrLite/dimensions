@@ -76,6 +76,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Instance dco_decode_instance(dynamic raw);
 
   @protected
+  InstanceJava dco_decode_instance_java(dynamic raw);
+
+  @protected
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
@@ -261,6 +264,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Instance sse_decode_instance(SseDeserializer deserializer);
+
+  @protected
+  InstanceJava sse_decode_instance_java(SseDeserializer deserializer);
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
@@ -466,6 +472,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_instance(Instance self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_instance_java(InstanceJava self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);

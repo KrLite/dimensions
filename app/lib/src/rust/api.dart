@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `data`, `game`, `instance`, `instances_by_kind`, `launch_mode`, `mod_game`, `profiles`, `run`, `sample`, `storage`, `world_game`
+// These functions are ignored because they are not marked as `pub`: `data`, `game`, `instance`, `instances_by_kind`, `launch_mode`, `mod_game`, `profiles`, `projects`, `releases`, `run`, `sample`, `selected_loader`, `storage`, `world_game`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Meter`
 
 Future<List<RecentProject>> recentProjects({required bool preview}) =>
@@ -142,6 +142,67 @@ Future<List<String>> loaderVersions({
   preview: preview,
   game: game,
   loader: loader,
+);
+
+Future<Instance> changeInstanceVersion({
+  required String id,
+  required String version,
+  required String loader,
+  String? loaderVersion,
+  required bool preview,
+}) => RustLib.instance.api.crateApiChangeInstanceVersion(
+  id: id,
+  version: version,
+  loader: loader,
+  loaderVersion: loaderVersion,
+  preview: preview,
+);
+
+Future<Instance> copyInstanceWithVersion({
+  required String id,
+  required String name,
+  required String version,
+  required String loader,
+  String? loaderVersion,
+  required bool preview,
+}) => RustLib.instance.api.crateApiCopyInstanceWithVersion(
+  id: id,
+  name: name,
+  version: version,
+  loader: loader,
+  loaderVersion: loaderVersion,
+  preview: preview,
+);
+
+Future<bool> canUndoInstanceVersion({
+  required String id,
+  required bool preview,
+}) => RustLib.instance.api.crateApiCanUndoInstanceVersion(
+  id: id,
+  preview: preview,
+);
+
+Future<Instance> undoInstanceVersion({
+  required String id,
+  required bool preview,
+}) =>
+    RustLib.instance.api.crateApiUndoInstanceVersion(id: id, preview: preview);
+
+Future<InstanceJava> instanceJava({
+  required String id,
+  required bool preview,
+}) => RustLib.instance.api.crateApiInstanceJava(id: id, preview: preview);
+
+Future<void> saveInstanceJava({
+  required String id,
+  required bool preview,
+  required String javaPath,
+  required List<String> jvmArgs,
+}) => RustLib.instance.api.crateApiSaveInstanceJava(
+  id: id,
+  preview: preview,
+  javaPath: javaPath,
+  jvmArgs: jvmArgs,
 );
 
 Future<Instance> createInstance({
@@ -412,6 +473,39 @@ Future<List<PackProject>> searchPacks({
 
 Future<List<PackRelease>> packReleases({required String project}) =>
     RustLib.instance.api.crateApiPackReleases(project: project);
+
+Future<bool> curseforgeConfigured() =>
+    RustLib.instance.api.crateApiCurseforgeConfigured();
+
+Future<List<PackProject>> searchCurseforge({
+  required String kind,
+  required String query,
+  required int offset,
+}) => RustLib.instance.api.crateApiSearchCurseforge(
+  kind: kind,
+  query: query,
+  offset: offset,
+);
+
+Future<List<PackRelease>> curseforgeReleases({
+  required String kind,
+  required String project,
+}) => RustLib.instance.api.crateApiCurseforgeReleases(
+  kind: kind,
+  project: project,
+);
+
+Future<String> fetchCurseforge({
+  required bool preview,
+  required String kind,
+  required String project,
+  required String version,
+}) => RustLib.instance.api.crateApiFetchCurseforge(
+  preview: preview,
+  kind: kind,
+  project: project,
+  version: version,
+);
 
 Future<String> fetchPack({
   required bool preview,
@@ -715,6 +809,30 @@ class Instance {
           lastPlayed == other.lastPlayed &&
           coverPath == other.coverPath &&
           server == other.server;
+}
+
+class InstanceJava {
+  final int major;
+  final String javaPath;
+  final List<String> jvmArgs;
+
+  const InstanceJava({
+    required this.major,
+    required this.javaPath,
+    required this.jvmArgs,
+  });
+
+  @override
+  int get hashCode => major.hashCode ^ javaPath.hashCode ^ jvmArgs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is InstanceJava &&
+          runtimeType == other.runtimeType &&
+          major == other.major &&
+          javaPath == other.javaPath &&
+          jvmArgs == other.jvmArgs;
 }
 
 class LocalPack {

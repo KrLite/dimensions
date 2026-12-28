@@ -676,6 +676,23 @@ fn profiles(list: accounts::Accounts) -> Vec<Profile> {
         })
         .collect()
 }
+fn skin_path(path: PathBuf) -> Result<String, String> {
+    path.into_os_string()
+        .into_string()
+        .map_err(|_| "Invalid skin path".into())
+}
+
+pub fn account_skin(preview: bool, id: String) -> Result<Option<String>, String> {
+    let root = data(preview)?;
+    network::with_settings(&root, || accounts::skin(&root, &id))?
+        .map(skin_path)
+        .transpose()
+}
+
+pub fn import_account_skin(preview: bool, id: String, path: String) -> Result<String, String> {
+    accounts::import_skin(&data(preview)?, &id, Path::new(&path)).and_then(skin_path)
+}
+
 pub fn accounts_list(preview: bool) -> Result<Vec<Profile>, String> {
     accounts::list(&data(preview)?).map(profiles)
 }

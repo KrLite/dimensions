@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `data`, `game`, `instance`, `instances_by_kind`, `launch_mode`, `local_packs`, `mod_game`, `mod_plan`, `profiles`, `projects`, `releases`, `run`, `sample`, `selected_loader`, `storage`, `world_game`
+// These functions are ignored because they are not marked as `pub`: `data`, `game`, `instance`, `instances_by_kind`, `launch_mode`, `local_packs`, `mod_game`, `mod_plan`, `profiles`, `projects`, `releases`, `run`, `sample`, `selected_loader`, `skin_path`, `storage`, `world_game`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Meter`
 
 Future<List<RecentProject>> recentProjects({required bool preview}) =>
@@ -316,6 +316,19 @@ Future<void> setCover({
   String? path,
 }) =>
     RustLib.instance.api.crateApiSetCover(preview: preview, id: id, path: path);
+
+Future<String?> accountSkin({required bool preview, required String id}) =>
+    RustLib.instance.api.crateApiAccountSkin(preview: preview, id: id);
+
+Future<String> importAccountSkin({
+  required bool preview,
+  required String id,
+  required String path,
+}) => RustLib.instance.api.crateApiImportAccountSkin(
+  preview: preview,
+  id: id,
+  path: path,
+);
 
 Future<List<Profile>> accountsList({required bool preview}) =>
     RustLib.instance.api.crateApiAccountsList(preview: preview);

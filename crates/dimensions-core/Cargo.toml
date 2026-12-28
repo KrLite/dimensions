@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 flate2 = "1"
+png = "0.18"
 libc = "0.2"
 dirs = "6"
 sha1 = "0.10"

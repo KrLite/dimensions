@@ -9,6 +9,9 @@ use std::{
     },
 };
 
+mod skins;
+pub use skins::{import_skin, skin};
+
 // Never serialize an OAuth grant or a Minecraft access token into the profile index.
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Profile {

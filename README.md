@@ -1,3 +1,5 @@
+<img src="docs/obsidian.png" width="112" alt="">
+
 # Dimensions
 
 **Work in Progress (WIP)** — Features and platform support are still evolving.

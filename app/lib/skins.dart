@@ -290,14 +290,18 @@ class _SkinPickerState extends State<_SkinPicker> {
                       tr('Skin', '皮肤'),
                       style: AppTextStyle.title2.of(context, emphasized: true),
                     ),
-                    _SettingMenu<bool>(
-                      title: tr('Player Model', '玩家模型'),
-                      selected: slim,
-                      choices: {
-                        false: tr('Steve (Standard Arms)', 'Steve（标准手臂）'),
-                        true: tr('Alex (Thin Arms)', 'Alex（细手臂）'),
-                      },
-                      onChanged: model,
+                    _SettingsGroup(
+                      children: [
+                        _SettingMenu<bool>(
+                          title: tr('Player Model', '玩家模型'),
+                          selected: slim,
+                          choices: {
+                            false: tr('Steve (Standard Arms)', 'Steve（标准手臂）'),
+                            true: tr('Alex (Thin Arms)', 'Alex（细手臂）'),
+                          },
+                          onChanged: model,
+                        ),
+                      ],
                     ),
                     Flexible(
                       child: SingleChildScrollView(

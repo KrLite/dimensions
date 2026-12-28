@@ -503,31 +503,38 @@ const _terminal = Glyph([
 ]);
 
 class _SettingsGroup extends StatelessWidget {
-  const _SettingsGroup({required this.title, required this.children});
-  final String title;
+  const _SettingsGroup({this.title, required this.children});
+  final String? title;
   final List<Widget> children;
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 16),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        InfoHeader(
-          info: Info(label: title),
-          padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-        ),
-        Surface(
-          color: SurfaceLevel.card.colorOf(context.colorScheme),
-          shape: AppShape.lg,
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: children,
+  Widget build(BuildContext context) {
+    final heading = title;
+    final card = Surface(
+      color: heading == null
+          ? context.colorScheme.surfaceContainerLow
+          : SurfaceLevel.card.colorOf(context.colorScheme),
+      shape: AppShape.lg,
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: children,
+      ),
+    );
+    if (heading == null) return card;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InfoHeader(
+            info: Info(label: heading),
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
           ),
-        ),
-      ],
-    ),
-  );
+          card,
+        ],
+      ),
+    );
+  }
 }
 
 // No source snapshot: keep the control live, and dispatch selections before
@@ -585,8 +592,7 @@ class _SettingMenu<T> extends StatelessWidget {
     final value = subtitle ?? choices[selected]!;
     return ListRow(
       leading: glyph == null ? null : GlyphIcon(glyph!, size: 20),
-      padding: EdgeInsets.symmetric(horizontal: glyph == null ? 0 : 16),
-      minHeight: glyph == null ? 38 : 52,
+      minHeight: 52,
       title: Text(title),
       trailing: Builder(
         builder: (anchor) => Semantics(

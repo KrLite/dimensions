@@ -127,7 +127,15 @@ struct Project {
     name: String,
     summary: String,
     authors: Vec<Author>,
+    logo: Option<Logo>,
     download_count: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Logo {
+    thumbnail_url: Option<String>,
+    url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -183,6 +191,11 @@ fn search_with(
         })
         .take(size as usize)
         .map(|p| PackProject {
+            icon_url: p.logo.and_then(|logo| {
+                logo.thumbnail_url
+                    .filter(|u| allowed(u))
+                    .or_else(|| logo.url.filter(|u| allowed(u)))
+            }),
             id: p.id.to_string(),
             title: p.name,
             description: p.summary,

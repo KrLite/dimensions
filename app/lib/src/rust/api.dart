@@ -1641,6 +1641,7 @@ class PackEvent {
 }
 
 class PackProject {
+  final String? iconUrl;
   final String id;
   final String title;
   final String description;
@@ -1648,6 +1649,7 @@ class PackProject {
   final BigInt downloads;
 
   const PackProject({
+    this.iconUrl,
     required this.id,
     required this.title,
     required this.description,
@@ -1657,6 +1659,7 @@ class PackProject {
 
   @override
   int get hashCode =>
+      iconUrl.hashCode ^
       id.hashCode ^
       title.hashCode ^
       description.hashCode ^
@@ -1668,6 +1671,7 @@ class PackProject {
       identical(this, other) ||
       other is PackProject &&
           runtimeType == other.runtimeType &&
+          iconUrl == other.iconUrl &&
           id == other.id &&
           title == other.title &&
           description == other.description &&

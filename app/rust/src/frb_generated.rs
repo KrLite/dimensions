@@ -4800,12 +4800,14 @@ impl SseDecode for crate::api::PackEvent {
 impl SseDecode for crate::api::PackProject {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_iconUrl = <Option<String>>::sse_decode(deserializer);
         let mut var_id = <String>::sse_decode(deserializer);
         let mut var_title = <String>::sse_decode(deserializer);
         let mut var_description = <String>::sse_decode(deserializer);
         let mut var_author = <String>::sse_decode(deserializer);
         let mut var_downloads = <u64>::sse_decode(deserializer);
         return crate::api::PackProject {
+            icon_url: var_iconUrl,
             id: var_id,
             title: var_title,
             description: var_description,
@@ -5709,6 +5711,7 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::PackEvent> for crate::api::Pa
 impl flutter_rust_bridge::IntoDart for crate::api::PackProject {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.icon_url.into_into_dart().into_dart(),
             self.id.into_into_dart().into_dart(),
             self.title.into_into_dart().into_dart(),
             self.description.into_into_dart().into_dart(),
@@ -6656,6 +6659,7 @@ impl SseEncode for crate::api::PackEvent {
 impl SseEncode for crate::api::PackProject {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<String>>::sse_encode(self.icon_url, serializer);
         <String>::sse_encode(self.id, serializer);
         <String>::sse_encode(self.title, serializer);
         <String>::sse_encode(self.description, serializer);

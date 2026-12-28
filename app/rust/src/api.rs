@@ -1786,6 +1786,7 @@ pub fn open_packs(id: String, preview: bool, shaders: bool) -> Result<(), String
 }
 
 pub struct PackProject {
+    pub icon_url: Option<String>,
     pub id: String,
     pub title: String,
     pub description: String,
@@ -1802,6 +1803,7 @@ pub struct PackRelease {
 fn projects(rows: Vec<pack::PackProject>) -> Vec<PackProject> {
     rows.into_iter()
         .map(|v| PackProject {
+            icon_url: v.icon_url,
             id: v.id,
             title: v.title,
             description: v.description,

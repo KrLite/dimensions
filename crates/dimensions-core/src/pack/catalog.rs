@@ -20,6 +20,7 @@ const INVALID: &str = "Modrinth returned invalid pack information";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PackProject {
+    pub icon_url: Option<String>,
     pub id: String,
     pub title: String,
     pub description: String,
@@ -84,6 +85,7 @@ fn search_with(
     }
     #[derive(Deserialize)]
     struct Hit {
+        icon_url: Option<String>,
         project_type: String,
         project_id: String,
         #[serde(default)]
@@ -123,6 +125,7 @@ fn search_with(
                 .any(|p: &PackProject| p.id == hit.project_id)
         {
             projects.push(PackProject {
+                icon_url: hit.icon_url.filter(|url| allowed(url)),
                 id: hit.project_id,
                 title: hit.title,
                 description: hit.description,
@@ -375,6 +378,7 @@ mod tests {
             let hit = |kind, id| {
                 json!({
                     "project_type": kind, "project_id": id, "title": "Winter",
+                    "icon_url": "https://cdn.modrinth.com/data/P1/icon.png",
                     "description": "Snow", "author": "Ice", "downloads": 5_000_000_000_u64
                 })
             };
@@ -386,6 +390,7 @@ mod tests {
         assert_eq!(
             search_with(&request, None, "A+B &offset=0 #雪", 60).unwrap(),
             [PackProject {
+                icon_url: Some("https://cdn.modrinth.com/data/P1/icon.png".into()),
                 id: "P1".into(),
                 title: "Winter".into(),
                 description: "Snow".into(),
@@ -393,6 +398,18 @@ mod tests {
                 downloads: 5_000_000_000,
             }]
         );
+    }
+
+    #[test]
+    fn untrusted_icons_do_not_hide_modpacks() {
+        for icon in [
+            None,
+            Some("https://cdn.modrinth.com.evil.test/x"),
+            Some("http://cdn.modrinth.com/x"),
+        ] {
+            let rows = search_with(&|_| Ok(body(&json!({"hits":[{"project_type":"modpack","project_id":"P1","title":"Winter","author":"A","description":"","downloads":1,"icon_url":icon}]}))),None,"",0).unwrap();
+            assert_eq!(rows[0].icon_url, None);
+        }
     }
 
     #[test]

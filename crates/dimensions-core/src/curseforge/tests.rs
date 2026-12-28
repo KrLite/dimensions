@@ -45,6 +45,23 @@ fn missing_or_invalid_authorization_does_not_expose_input() {
 }
 
 #[test]
+fn search_prefers_trusted_thumbnails_and_falls_back_to_the_logo() {
+    let thumb = "https://media.forgecdn.net/avatars/thumbnails/1/2/icon.png";
+    let full = "https://mediafilez.forgecdn.net/avatars/1/2/icon.png";
+    let bad = "https://media.forgecdn.net@evil.test/icon.png";
+    for (thumbnail, url, expected) in [
+        (thumb, full, Some(thumb)),
+        (bad, full, Some(full)),
+        (bad, bad, None),
+    ] {
+        let mut p = project(MODPACK);
+        p["logo"] = json!({"thumbnailUrl":thumbnail,"url":url});
+        let rows = search_with(&|_, _| Ok(body(json!([p]))), MODPACK, "", 0).unwrap();
+        assert_eq!(rows[0].icon_url.as_deref(), expected);
+    }
+}
+
+#[test]
 fn search_scopes_minecraft_and_releases_retain_loader_and_game() {
     let query = "a&gameId=1 +雪";
     let rows = search_with(
@@ -73,6 +90,7 @@ fn search_scopes_minecraft_and_releases_retain_loader_and_game() {
     assert_eq!(
         rows,
         [PackProject {
+            icon_url: None,
             id: "7".into(),
             title: "Snow".into(),
             description: "Winter".into(),

@@ -5097,14 +5097,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PackProject dco_decode_pack_project(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return PackProject(
-      id: dco_decode_String(arr[0]),
-      title: dco_decode_String(arr[1]),
-      description: dco_decode_String(arr[2]),
-      author: dco_decode_String(arr[3]),
-      downloads: dco_decode_u_64(arr[4]),
+      iconUrl: dco_decode_opt_String(arr[0]),
+      id: dco_decode_String(arr[1]),
+      title: dco_decode_String(arr[2]),
+      description: dco_decode_String(arr[3]),
+      author: dco_decode_String(arr[4]),
+      downloads: dco_decode_u_64(arr[5]),
     );
   }
 
@@ -6218,12 +6219,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   PackProject sse_decode_pack_project(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_iconUrl = sse_decode_opt_String(deserializer);
     var var_id = sse_decode_String(deserializer);
     var var_title = sse_decode_String(deserializer);
     var var_description = sse_decode_String(deserializer);
     var var_author = sse_decode_String(deserializer);
     var var_downloads = sse_decode_u_64(deserializer);
     return PackProject(
+      iconUrl: var_iconUrl,
       id: var_id,
       title: var_title,
       description: var_description,
@@ -7233,6 +7236,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_pack_project(PackProject self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_String(self.iconUrl, serializer);
     sse_encode_String(self.id, serializer);
     sse_encode_String(self.title, serializer);
     sse_encode_String(self.description, serializer);

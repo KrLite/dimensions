@@ -8,11 +8,15 @@ enum Failure {
     ShutdownWatchdog,
     ShutdownDescription,
     Graphics,
+    Mixin,
     Mods,
+    ModLoad,
+    ModSummary,
+    Other,
 }
 
-fn failure(log: &str) -> Option<Failure> {
-    let has = |patterns: &[&str]| patterns.iter().any(|pattern| log.contains(pattern));
+fn failure(line: &str) -> Option<Failure> {
+    let has = |patterns: &[&str]| patterns.iter().any(|pattern| line.contains(pattern));
     if has(&[
         "No space left on device",
         "There is not enough space on the disk",
@@ -28,14 +32,15 @@ fn failure(log: &str) -> Option<Failure> {
         "(java), but only the wrong version is present",
     ]) {
         Some(Failure::Java)
-    } else if log.contains("Could not reserve enough space for object heap") {
+    } else if line.contains("Could not reserve enough space for object heap") {
         Some(Failure::Reservation)
     } else if has(&["OutOfMemoryError", "Out of memory!", "Java heap space"]) {
         Some(Failure::Memory)
-    } else if log.contains("java.lang.Error: Watchdog (Client shutdown from window close callback)")
+    } else if line
+        .contains("java.lang.Error: Watchdog (Client shutdown from window close callback)")
     {
         Some(Failure::ShutdownWatchdog)
-    } else if log.contains("Description: Client shutdown from window close callback") {
+    } else if line.contains("Description: Client shutdown from window close callback") {
         Some(Failure::ShutdownDescription)
     } else if has(&[
         "GLFW error",
@@ -44,6 +49,12 @@ fn failure(log: &str) -> Option<Failure> {
         "does not appear to support OpenGL",
     ]) {
         Some(Failure::Graphics)
+    } else if has(&["MixinApplyError:", "Critical injection failure:"])
+        || (line.contains("Mixin [") && line.contains("FAILED during APPLY"))
+        || (line.contains("Mixin apply for mod ") && line.contains(" failed "))
+        || (line.contains("Mixin transformation of ") && line.contains(" failed"))
+    {
+        Some(Failure::Mixin)
     } else if has(&[
         "Incompatible mods",
         "Incompatible mod set",
@@ -53,6 +64,14 @@ fn failure(log: &str) -> Option<Failure> {
         "DuplicateModsFoundException",
     ]) {
         Some(Failure::Mods)
+    } else if has(&[
+        "Could not execute entrypoint stage ",
+        "Failed to create mod instance.",
+        "has failed to load correctly",
+    ]) {
+        Some(Failure::ModLoad)
+    } else if line.contains("ModLoadingException:") {
+        Some(Failure::ModSummary)
     } else {
         None
     }
@@ -60,7 +79,7 @@ fn failure(log: &str) -> Option<Failure> {
 
 /// Diagnose known failures. A Realms 401 can occur during normal play.
 pub fn diagnose(log: &str) -> Option<&'static str> {
-    Some(match failure(log)? {
+    Some(match select(log)?.0 {
         Failure::Disk => "Not enough disk space. Free up space on the game drive and try again.",
         Failure::Java => {
             "Incompatible Java version. Use the Java version required by Minecraft and its mods."
@@ -77,19 +96,61 @@ pub fn diagnose(log: &str) -> Option<&'static str> {
         Failure::Graphics => {
             "OpenGL startup failed. Update your graphics driver or use a compatible GPU."
         }
+        Failure::Mixin => {
+            "A mod could not apply a mixin. Check that the named mod supports this Minecraft version and your other mods."
+        }
         Failure::Mods => {
             "Mod conflict. Install the required dependencies or remove incompatible mods."
         }
+        Failure::ModLoad | Failure::ModSummary => {
+            "A mod failed to load. Update or disable the mod named in the error."
+        }
+        Failure::Other => return None,
     })
 }
 
 /// Zero-based line of the most specific failure, even without canned advice.
 pub fn locate(log: &str) -> Option<usize> {
+    Some(select(log)?.1)
+}
+
+fn hook_trace(line: &str, first: bool) -> bool {
+    let line = line.trim_start();
+    if first {
+        let class = line.split([':', ' ']).next().unwrap_or_default();
+        if class.ends_with("Error") || class.ends_with("Exception") {
+            return true;
+        }
+    }
+    line.starts_with("at ")
+        || line.starts_with("Caused by:")
+        || line.starts_with("Suppressed:")
+        || line.starts_with("... ")
+}
+
+fn select(log: &str) -> Option<(Failure, usize)> {
+    let mut hook_header = None;
     let mut best = None;
     let mut requirement = None;
     let mut cause = None;
     let mut exception = None;
     for (index, line) in log.lines().enumerate() {
+        // Mod Menu catches failures in optional config screens, even when logged at ERROR.
+        // Skip only that throwable, not a later failure involving the same classes.
+        if (line.contains("broken implementation")
+            && (line.contains("ModMenu") || line.contains("Mod Menu")))
+            || (line.contains("WARN") && line.contains("Mixin apply for mod "))
+        {
+            hook_header = Some(!line.contains("Error:") && !line.contains("Exception:"));
+            continue;
+        }
+        if let Some(first) = hook_header {
+            if hook_trace(line, first) {
+                hook_header = Some(false);
+                continue;
+            }
+            hook_header = None;
+        }
         let nested = line.contains("Caused by:");
         if let Some(kind) = failure(line)
             && best.is_none_or(|(previous, _)| kind < previous || (nested && kind == previous))
@@ -110,9 +171,9 @@ pub fn locate(log: &str) -> Option<usize> {
         }
     }
     match best {
-        Some((Failure::Mods, index)) => requirement.or(Some(index)),
-        Some((_, index)) => Some(index),
-        None => requirement.or(cause).or(exception),
+        Some((Failure::Mods, index)) => Some((Failure::Mods, requirement.unwrap_or(index))),
+        Some(_) => best,
+        None => Some((Failure::Other, requirement.or(cause).or(exception)?)),
     }
 }
 
@@ -221,6 +282,73 @@ mod tests {
         assert_eq!(diagnose(""), None);
         assert_eq!(diagnose("Realms service error (401)"), None);
         assert_eq!(diagnose("[INFO] Backend library: LWJGL"), None);
+    }
+
+    const OPTIONAL_SCREEN: &str = "[Render thread/ERROR]: Mod appleskin provides a broken implementation of ModMenuApi\r\n\
+        java.lang.NoClassDefFoundError: me/shedaniel/clothconfig2/api/ConfigBuilder\r\n\
+        \tat squeek.appleskin.ModMenuIntegration.getModConfigScreenFactory(ModMenuIntegration.java:20)\r\n\
+        Caused by: java.lang.ClassNotFoundException: me.shedaniel.clothconfig2.api.ConfigBuilder\r\n\
+        \t... 12 more\r\n";
+
+    #[test]
+    fn optional_config_screen_is_not_a_launch_failure() {
+        let log = format!("{OPTIONAL_SCREEN}[Render thread/INFO]: Loaded 42 advancements");
+        assert_eq!(diagnose(&log), None);
+        assert_eq!(locate(&log), None);
+
+        let log = format!("{OPTIONAL_SCREEN}java.lang.IllegalStateException: ticking entity");
+        assert_eq!(diagnose(&log), None);
+        assert_eq!(locate(&log), Some(5));
+    }
+
+    #[test]
+    fn optional_trace_cannot_supply_advice_or_mask_a_real_mod_failure() {
+        let log = format!(
+            "{OPTIONAL_SCREEN}Caused by: java.lang.UnsupportedClassVersionError: config screen\n\
+             [Render thread/INFO]: Joining world\n\
+             java.lang.RuntimeException: Could not execute entrypoint stage 'client' due to errors, provided by 'appleskin'!\n\
+             Caused by: java.lang.NoClassDefFoundError: me/shedaniel/clothconfig2/api/ConfigBuilder"
+        );
+        assert!(diagnose(&log).unwrap().contains("mod failed to load"));
+        assert_eq!(locate(&log), Some(7));
+    }
+
+    #[test]
+    fn inline_hook_error_does_not_swallow_the_next_throwable() {
+        let log = "[WARN] Mod appleskin provides a broken implementation of ModMenuApi: java.lang.NoClassDefFoundError: ConfigBuilder\n\
+                   java.lang.IllegalStateException: ticking entity";
+        assert_eq!(locate(log), Some(1));
+    }
+
+    #[test]
+    fn named_mod_beats_loader_summary() {
+        let log = "net.neoforged.fml.ModLoadingException: Loading errors encountered:\n\
+                   - Example (example) has failed to load correctly";
+        assert!(diagnose(log).unwrap().contains("mod failed to load"));
+        assert_eq!(locate(log), Some(1));
+    }
+
+    #[test]
+    fn optional_mixin_warning_does_not_mask_a_later_crash() {
+        let log = "[main/WARN]: Mixin apply for mod example failed optional.json:Example\n\
+                   org.spongepowered.asm.mixin.transformer.throwables.InvalidMixinException: missing target\n\
+                   Caused by: java.lang.ClassNotFoundException: optional.Target\n\
+                   [Render thread/INFO]: Joining world\n\
+                   java.lang.IllegalStateException: ticking entity";
+        assert_eq!(diagnose(log), None);
+        assert_eq!(locate(log), Some(4));
+    }
+
+    #[test]
+    fn mixin_failure_beats_entrypoint_wrapper_but_not_a_specific_system_cause() {
+        let log = "java.lang.RuntimeException: Could not execute entrypoint stage 'main' due to errors\n\
+                   Caused by: org.spongepowered.asm.mixin.throwables.MixinApplyError: Mixin [example.mixins.json:ClientMixin] FAILED during APPLY\n\
+                   Caused by: org.spongepowered.asm.mixin.injection.throwables.InjectionError: Critical injection failure: target not found";
+        assert!(diagnose(log).unwrap().contains("mixin"));
+        assert_eq!(locate(log), Some(2));
+        let log = format!("{log}\nCaused by: java.lang.OutOfMemoryError: Java heap space");
+        assert!(diagnose(&log).unwrap().contains("memory"));
+        assert_eq!(locate(&log), Some(3));
     }
 
     #[test]

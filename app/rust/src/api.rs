@@ -144,7 +144,10 @@ pub struct AppSettings {
 }
 
 pub fn settings_get(preview: bool) -> Result<AppSettings, String> {
-    let value = preferences::load(&data(preview)?)?;
+    let root = data(preview)?;
+    // The instance and session readers can create lock files later in startup.
+    network::mirror(&root)?;
+    let value = preferences::load(&root)?;
     Ok(AppSettings {
         language: value.language,
         appearance: value.appearance,
@@ -1056,20 +1059,10 @@ pub fn open_folder(preview: bool, id: String, screenshots: bool) -> Result<(), S
     open::that(folder).map_err(|e| e.to_string())
 }
 pub fn mirror_enabled(preview: bool) -> Result<bool, String> {
-    Ok(data(preview)?.join("bmclapi").exists())
+    network::mirror(&data(preview)?)
 }
 pub fn set_mirror(preview: bool, enabled: bool) -> Result<(), String> {
-    let root = data(preview)?;
-    fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-    let path = root.join("bmclapi");
-    if enabled {
-        if !path.exists() {
-            fs::File::create_new(path).map_err(|e| e.to_string())?;
-        }
-    } else if path.exists() {
-        fs::remove_file(path).map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    network::set_mirror(&data(preview)?, enabled)
 }
 
 pub struct ModIssue {

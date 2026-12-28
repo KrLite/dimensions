@@ -134,7 +134,7 @@ fn install(
     };
     let neo = neo::supported(row)?;
     let forge = forge::supported(row)?;
-    let release = manifest::resolve(cache, &row.version)?;
+    let release = manifest::resolve_for_launch(cache, &row.version, mirror)?;
     let (index, vanilla, natives) =
         manifest::parse_for_launch(&row.version, &read(release.artifact)?)?;
     let assets = manifest::assets(&read(index)?)?;

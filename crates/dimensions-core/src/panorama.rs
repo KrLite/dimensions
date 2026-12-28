@@ -69,7 +69,12 @@ fn fetch(runtime: &Path, files: &[Artifact]) -> io::Result<()> {
         files,
         &AtomicBool::new(false),
         &|_, _, _, _| {},
-        false,
+        crate::network::mirror(
+            runtime
+                .parent()
+                .ok_or_else(|| io::Error::other("Missing data root"))?,
+        )
+        .map_err(io::Error::other)?,
     )
     .map_err(io::Error::other)
 }

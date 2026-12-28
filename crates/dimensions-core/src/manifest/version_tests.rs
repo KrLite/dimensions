@@ -1,12 +1,14 @@
 use super::{
     META, cache, catalog, java_major, resolve, supported_id,
-    versions::{CATALOG, target},
+    versions::{CATALOG, MANIFEST, VERSION_LIMIT, fetch_version, target},
 };
 use crate::download;
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use ureq::{Body, Error, http::Response};
 
 const HASH: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
 
@@ -187,6 +189,54 @@ fn offline_without_a_catalog_retains_all_three_original_pins() {
                 .contains("offline")
         );
     });
+}
+
+#[test]
+fn only_pinned_versions_use_the_mirror_and_both_sources_must_match() {
+    let id = "24w14a";
+    let url = format!("{META}/{HASH}/{id}.json");
+    let mirror = format!("https://bmclapi2.bangbang93.com/v1/packages/{HASH}/{id}.json");
+    assert!(download::mirror_package(MANIFEST, &|_| unreachable!()).is_none());
+    for case in [
+        "disabled",
+        "hit",
+        "404",
+        "corrupt",
+        "oversize",
+        "both corrupt",
+    ] {
+        let calls = AtomicUsize::new(0);
+        let result = fetch_version(id, &url, HASH, case != "disabled", &|source| {
+            let first = calls.fetch_add(1, Ordering::Relaxed) == 0;
+            let data = if first && case != "disabled" {
+                assert_eq!(source, mirror);
+                match case {
+                    "hit" => "abc",
+                    "404" => return Err(Error::StatusCode(404)),
+                    "oversize" => {
+                        let bytes = vec![0; VERSION_LIMIT as usize + 1];
+                        return Ok(Response::new(Body::builder().data(bytes)));
+                    }
+                    _ => "bad",
+                }
+            } else {
+                assert_eq!(source, url);
+                if case == "both corrupt" { "bad" } else { "abc" }
+            };
+            Ok(Response::new(Body::builder().data(data)))
+        });
+        let expected = if matches!(case, "disabled" | "hit") {
+            1
+        } else {
+            2
+        };
+        assert_eq!(calls.into_inner(), expected, "{case}");
+        if case == "both corrupt" {
+            assert!(result.unwrap_err().contains("SHA-1"));
+        } else {
+            assert_eq!(result.unwrap(), b"abc", "{case}");
+        }
+    }
 }
 
 #[test]

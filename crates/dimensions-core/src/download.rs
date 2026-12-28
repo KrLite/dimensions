@@ -42,7 +42,7 @@ pub(crate) fn cache_only<T>(offline: bool, f: impl FnOnce() -> T) -> T {
     f()
 }
 
-type Request<'a> = dyn Fn(&str) -> Result<Response<Body>, Error> + Sync + 'a;
+pub(crate) type Request<'a> = dyn Fn(&str) -> Result<Response<Body>, Error> + Sync + 'a;
 type Check<'a> = dyn Fn() -> io::Result<()> + 'a;
 
 // Verified entries, total entries, verified network bytes, bytes still needed.
@@ -142,6 +142,16 @@ impl Mirror<'_> {
                 .ok_or(Error::StatusCode(status))?;
         }
     }
+}
+
+// Version JSON has a trusted digest but no size in the v2 catalog. Use the
+// same redirect policy as sized artifacts, never the unpinned catalog itself.
+pub(crate) fn mirror_package(url: &str, request: &Request<'_>) -> Option<Response<Body>> {
+    let path = url.strip_prefix("https://piston-meta.mojang.com/")?;
+    if !path.starts_with("v1/packages/") {
+        return None;
+    }
+    Mirror { prefix: "", path }.get(request, &|| Ok(())).ok()
 }
 
 fn mirror_redirect(from: &str, location: &str) -> Option<String> {
@@ -745,7 +755,7 @@ mod tests {
 
     #[test]
     fn mirror_errors_fall_back_once_and_resume_from_verified_files() {
-        for failure in ["transport", "http", "digest", "size"] {
+        for failure in ["transport", "http", "404", "digest", "size"] {
             let dir = tempfile::tempdir().unwrap();
             let files = [artifact("cached"), artifact("file"), artifact("file")];
             fs::write(dir.path().join("cached"), b"abc").unwrap();
@@ -765,6 +775,7 @@ mod tests {
                         match failure {
                             "transport" => Err(Error::ConnectionFailed),
                             "http" => Err(Error::StatusCode(503)),
+                            "404" => Err(Error::StatusCode(404)),
                             "digest" => Ok(Response::new(Body::builder().data("bad"))),
                             _ => Ok(Response::new(Body::builder().data("ab"))),
                         }
@@ -781,6 +792,48 @@ mod tests {
             assert_eq!(reports.into_inner().unwrap(), [(1, 3, 0, 3), (3, 3, 3, 0)]);
             assert_eq!(fs::read(dir.path().join("file")).unwrap(), b"abc");
             assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+        }
+    }
+
+    #[test]
+    fn asset_index_falls_back_and_never_publishes_unverified_bytes() {
+        let mut index = artifact("assets/indexes/16.json");
+        let path = format!("v1/packages/{}/16.json", index.sha1);
+        index.url = format!("https://piston-meta.mojang.com/{path}");
+        let mirror = format!("https://bmclapi2.bangbang93.com/{path}");
+        for (status, official) in [(404, "abc"), (200, "abc"), (200, "bad")] {
+            let dir = tempfile::tempdir().unwrap();
+            let target = dir.path().join(&index.path);
+            fs::create_dir_all(target.parent().unwrap()).unwrap();
+            fs::write(&target, "old").unwrap();
+            let calls = AtomicUsize::new(0);
+            let result = fetch_with(
+                dir.path(),
+                std::slice::from_ref(&index),
+                &AtomicBool::new(false),
+                &|_, _, _, _| {},
+                MIRRORED,
+                &|url| {
+                    assert_eq!(fs::read(&target).unwrap(), b"old");
+                    match calls.fetch_add(1, Ordering::Relaxed) {
+                        0 => {
+                            assert_eq!(url, mirror);
+                            Ok(Response::builder()
+                                .status(status)
+                                .body(Body::builder().data("bad"))?)
+                        }
+                        1 => {
+                            assert_eq!(url, index.url);
+                            Ok(Response::new(Body::builder().data(official)))
+                        }
+                        _ => unreachable!(),
+                    }
+                },
+            );
+            assert_eq!(calls.into_inner(), 2);
+            assert_eq!(result.is_ok(), official == "abc");
+            let expected = if result.is_ok() { b"abc" } else { b"old" };
+            assert_eq!(fs::read(target).unwrap(), expected);
         }
     }
 

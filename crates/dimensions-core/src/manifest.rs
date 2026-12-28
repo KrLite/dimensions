@@ -12,7 +12,7 @@ pub use natives::extract_natives;
 #[cfg(test)]
 pub(crate) use version_tests::test_catalog;
 pub use versions::{GameVersion, Release, catalog, java_major, resolve, supported_id};
-pub(crate) use versions::{cached_client, resolve_from};
+pub(crate) use versions::{cached_client, resolve_for_launch, resolve_from};
 
 use serde::{Deserialize, Deserializer, de};
 

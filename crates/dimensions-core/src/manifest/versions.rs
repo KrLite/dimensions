@@ -1,16 +1,17 @@
 use super::{Artifact, Download, META, Platform, cache, valid_hash, validated};
-use crate::download;
+use crate::{download, network};
 use serde::Deserialize;
 use sha1::{Digest, Sha1};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
 };
+use ureq::{Body, http::Response};
 
-const MANIFEST: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
+pub(super) const MANIFEST: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 pub(super) const CATALOG: &str = "versions/version_manifest_v2.json";
 const CATALOG_LIMIT: u64 = 4 * 1024 * 1024;
-const VERSION_LIMIT: u64 = 1024 * 1024;
+pub(super) const VERSION_LIMIT: u64 = 1024 * 1024;
 
 #[derive(Debug)]
 pub struct GameVersion {
@@ -216,12 +217,16 @@ fn entries(bytes: &[u8]) -> Result<Vec<Entry<'_>>, String> {
     Ok(versions)
 }
 
-fn get(url: &str, limit: u64) -> Result<Vec<u8>, String> {
-    let mut response = crate::network::metadata_agent()
-        .get(url)
-        .header("Accept-Encoding", "identity")
-        .call()
-        .map_err(|e| format!("Could not fetch Minecraft metadata: {e}"))?;
+fn metadata_request() -> impl Fn(&str) -> Result<Response<Body>, ureq::Error> {
+    let agent = network::metadata_agent();
+    move |url| agent.get(url).header("Accept-Encoding", "identity").call()
+}
+
+fn read_metadata(
+    response: Result<Response<Body>, ureq::Error>,
+    limit: u64,
+) -> Result<Vec<u8>, String> {
+    let mut response = response.map_err(|e| format!("Could not fetch Minecraft metadata: {e}"))?;
     if response.status() != 200 {
         return Err(format!(
             "Minecraft metadata request failed (HTTP {})",
@@ -236,6 +241,29 @@ fn get(url: &str, limit: u64) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("Could not read Minecraft metadata: {e}"))
 }
 
+pub(super) fn fetch_version(
+    id: &str,
+    url: &str,
+    sha1: &str,
+    mirror: bool,
+    request: &download::Request<'_>,
+) -> Result<Vec<u8>, String> {
+    let verified = |response| {
+        let bytes = read_metadata(response, VERSION_LIMIT)?;
+        if !format!("{:x}", Sha1::digest(&bytes)).eq_ignore_ascii_case(sha1) {
+            return Err(format!("Minecraft {id} metadata SHA-1 mismatch"));
+        }
+        Ok(bytes)
+    };
+    if mirror
+        && let Some(response) = download::mirror_package(url, request)
+        && let Ok(bytes) = verified(Ok(response))
+    {
+        return Ok(bytes);
+    }
+    verified(request(url))
+}
+
 fn with_catalog<T>(
     cache: &Path,
     refresh: bool,
@@ -244,7 +272,9 @@ fn with_catalog<T>(
     let path = Path::new(CATALOG);
     let fetch = refresh && !download::offline();
     let bytes = if fetch {
-        get(MANIFEST, CATALOG_LIMIT)?
+        // This is the trust root for version hashes, not a pinned package.
+        let request = metadata_request();
+        read_metadata(request(MANIFEST), CATALOG_LIMIT)?
     } else if let Some(bytes) =
         cache::read(cache, path, CATALOG_LIMIT).map_err(|e| e.to_string())?
     {
@@ -306,15 +336,19 @@ fn checksum(cache: &Path, id: &str, bundled: Option<&Bundled>) -> Result<String,
 }
 
 pub fn resolve(cache: &Path, id: &str) -> Result<Release, String> {
-    metadata(cache, id, None).map(|(release, _)| release)
+    metadata(cache, id, None, None).map(|(release, _)| release)
+}
+
+pub(crate) fn resolve_for_launch(cache: &Path, id: &str, mirror: bool) -> Result<Release, String> {
+    metadata(cache, id, None, Some(mirror)).map(|(release, _)| release)
 }
 
 pub(crate) fn resolve_from(cache: &Path, id: &str, launcher: &Path) -> Result<Release, String> {
-    metadata(cache, id, Some(launcher)).map(|(release, _)| release)
+    metadata(cache, id, Some(launcher), None).map(|(release, _)| release)
 }
 
 pub(crate) fn cached_client(cache: &Path, id: &str) -> Result<Option<Artifact>, String> {
-    let (_, client) = download::cache_only(true, || metadata(cache, id, None))?;
+    let (_, client) = download::cache_only(true, || metadata(cache, id, None, None))?;
     Ok(client.map(|file| file.artifact(format!("versions/{id}/{id}.jar").into())))
 }
 
@@ -322,6 +356,7 @@ fn metadata(
     cache: &Path,
     id: &str,
     launcher: Option<&Path>,
+    mirror: Option<bool>,
 ) -> Result<(Release, Option<Download>), String> {
     let (major, kind) = available(id, std::env::consts::OS, std::env::consts::ARCH)
         .ok_or_else(|| format!("Unsupported Minecraft version: {id}"))?;
@@ -369,11 +404,11 @@ fn metadata(
                     "Minecraft {id} metadata missing or SHA-1 mismatch offline"
                 ));
             }
-            let bytes = get(&url, VERSION_LIMIT)?;
-            if !digest(&bytes).eq_ignore_ascii_case(&sha1) {
-                return Err(format!("Minecraft {id} metadata SHA-1 mismatch"));
-            }
-            bytes
+            let mirror = match mirror {
+                Some(enabled) => enabled,
+                None => network::mirror(cache.parent().ok_or("Invalid runtime directory")?)?,
+            };
+            fetch_version(id, &url, &sha1, mirror, &metadata_request())?
         };
         let version = validated(id, &bytes, &Platform::host()?)?;
         if fetched {

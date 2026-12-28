@@ -19,6 +19,9 @@ use url::Url;
 
 use crate::preferences::checked_metadata;
 
+mod mirror;
+pub use mirror::{mirror, set_mirror};
+
 #[cfg(test)]
 mod tests;
 

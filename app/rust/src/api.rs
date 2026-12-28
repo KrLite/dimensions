@@ -1827,6 +1827,7 @@ pub struct PackProject {
     pub downloads: u64,
 }
 pub struct PackRelease {
+    pub release_type: String,
     pub id: String,
     pub name: String,
     pub number: String,
@@ -1850,6 +1851,7 @@ fn projects(rows: Vec<pack::PackProject>) -> Vec<PackProject> {
 fn releases(rows: Vec<pack::PackRelease>) -> Vec<PackRelease> {
     rows.into_iter()
         .map(|v| PackRelease {
+            release_type: v.release_type,
             id: v.id,
             name: v.name,
             number: v.number,
@@ -1863,23 +1865,76 @@ pub struct PackTag {
     pub name: String,
 }
 
-pub fn modpack_tags(preview: bool, curseforge: bool) -> Result<Vec<PackTag>, String> {
-    let tags = network::with_settings(&data(preview)?, || {
+pub struct PackLink {
+    pub label: String,
+    pub url: String,
+}
+pub struct PackDetails {
+    pub body: String,
+    pub links: Vec<PackLink>,
+}
+pub fn modpack_details(
+    preview: bool,
+    curseforge: bool,
+    project: String,
+) -> Result<PackDetails, String> {
+    let details = network::with_settings(&data(preview)?, || {
         if curseforge {
-            curseforge::modpack_tags()
+            curseforge::modpack_details(&project)
         } else {
-            pack::modpack_tags()
+            pack::modpack_details(&project)
         }
     })?;
-    Ok(tags
-        .into_iter()
-        .map(|tag| PackTag {
-            id: tag.id,
-            name: tag.name,
-        })
-        .collect())
+    Ok(PackDetails {
+        body: details.body,
+        links: details
+            .links
+            .into_iter()
+            .map(|(label, url)| PackLink { label, url })
+            .collect(),
+    })
+}
+pub struct PackFilterOptions {
+    pub categories: Vec<PackTag>,
+    pub loaders: Vec<PackTag>,
+    pub versions: Vec<PackTag>,
+    pub release_types: Vec<PackTag>,
+    pub major_versions: Vec<String>,
+    pub open_source: bool,
+}
+pub fn modpack_filters(preview: bool, curseforge: bool) -> Result<PackFilterOptions, String> {
+    let options = network::with_settings(&data(preview)?, || {
+        if curseforge {
+            curseforge::modpack_filters()
+        } else {
+            pack::modpack_filters()
+        }
+    })?;
+    let tags = |rows: Vec<pack::PackTag>| {
+        rows.into_iter()
+            .map(|v| PackTag {
+                id: v.id,
+                name: v.name,
+            })
+            .collect()
+    };
+    Ok(PackFilterOptions {
+        categories: tags(options.categories),
+        loaders: tags(options.loaders),
+        versions: tags(options.versions),
+        major_versions: options.major_versions,
+        open_source: !curseforge,
+        release_types: ["Release", "Beta", "Alpha"]
+            .into_iter()
+            .map(|name| PackTag {
+                id: name.to_ascii_lowercase(),
+                name: name.into(),
+            })
+            .collect(),
+    })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn search_modpacks(
     preview: bool,
     curseforge: bool,
@@ -1887,12 +1942,29 @@ pub fn search_modpacks(
     offset: u32,
     sort: String,
     tags: Vec<String>,
+    loaders: Vec<String>,
+    versions: Vec<String>,
+    release_types: Vec<String>,
+    open_source: bool,
 ) -> Result<Vec<PackProject>, String> {
+    // Both platforms expose release channels on versions, not search hits.
+    if release_types
+        .iter()
+        .any(|t| !matches!(t.as_str(), "release" | "beta" | "alpha"))
+    {
+        return Err("Invalid release type".into());
+    }
+    let filters = pack::Filters {
+        tags: &tags,
+        loaders: &loaders,
+        versions: &versions,
+        open_source,
+    };
     network::with_settings(&data(preview)?, || {
         if curseforge {
-            curseforge::search_modpacks(&query, offset, &sort, &tags)
+            curseforge::search_modpacks(&query, offset, &sort, filters)
         } else {
-            pack::search_modpacks(&query, offset, &sort, &tags)
+            pack::search_modpacks(&query, offset, &sort, filters)
         }
     })
     .map(projects)

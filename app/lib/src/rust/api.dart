@@ -766,10 +766,20 @@ Future<void> openPacks({
   shaders: shaders,
 );
 
-Future<List<PackTag>> modpackTags({
+Future<PackDetails> modpackDetails({
   required bool preview,
   required bool curseforge,
-}) => RustLib.instance.api.crateApiModpackTags(
+  required String project,
+}) => RustLib.instance.api.crateApiModpackDetails(
+  preview: preview,
+  curseforge: curseforge,
+  project: project,
+);
+
+Future<PackFilterOptions> modpackFilters({
+  required bool preview,
+  required bool curseforge,
+}) => RustLib.instance.api.crateApiModpackFilters(
   preview: preview,
   curseforge: curseforge,
 );
@@ -781,6 +791,10 @@ Future<List<PackProject>> searchModpacks({
   required int offset,
   required String sort,
   required List<String> tags,
+  required List<String> loaders,
+  required List<String> versions,
+  required List<String> releaseTypes,
+  required bool openSource,
 }) => RustLib.instance.api.crateApiSearchModpacks(
   preview: preview,
   curseforge: curseforge,
@@ -788,6 +802,10 @@ Future<List<PackProject>> searchModpacks({
   offset: offset,
   sort: sort,
   tags: tags,
+  loaders: loaders,
+  versions: versions,
+  releaseTypes: releaseTypes,
+  openSource: openSource,
 );
 
 Future<List<PackRelease>> packReleases({
@@ -1667,6 +1685,24 @@ class OfflineSkin {
           path == other.path;
 }
 
+class PackDetails {
+  final String body;
+  final List<PackLink> links;
+
+  const PackDetails({required this.body, required this.links});
+
+  @override
+  int get hashCode => body.hashCode ^ links.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PackDetails &&
+          runtimeType == other.runtimeType &&
+          body == other.body &&
+          links == other.links;
+}
+
 class PackEvent {
   final int done;
   final int total;
@@ -1685,6 +1721,63 @@ class PackEvent {
           done == other.done &&
           total == other.total &&
           instance == other.instance;
+}
+
+class PackFilterOptions {
+  final List<PackTag> categories;
+  final List<PackTag> loaders;
+  final List<PackTag> versions;
+  final List<PackTag> releaseTypes;
+  final List<String> majorVersions;
+  final bool openSource;
+
+  const PackFilterOptions({
+    required this.categories,
+    required this.loaders,
+    required this.versions,
+    required this.releaseTypes,
+    required this.majorVersions,
+    required this.openSource,
+  });
+
+  @override
+  int get hashCode =>
+      categories.hashCode ^
+      loaders.hashCode ^
+      versions.hashCode ^
+      releaseTypes.hashCode ^
+      majorVersions.hashCode ^
+      openSource.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PackFilterOptions &&
+          runtimeType == other.runtimeType &&
+          categories == other.categories &&
+          loaders == other.loaders &&
+          versions == other.versions &&
+          releaseTypes == other.releaseTypes &&
+          majorVersions == other.majorVersions &&
+          openSource == other.openSource;
+}
+
+class PackLink {
+  final String label;
+  final String url;
+
+  const PackLink({required this.label, required this.url});
+
+  @override
+  int get hashCode => label.hashCode ^ url.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PackLink &&
+          runtimeType == other.runtimeType &&
+          label == other.label &&
+          url == other.url;
 }
 
 class PackProject {
@@ -1735,6 +1828,7 @@ class PackProject {
 }
 
 class PackRelease {
+  final String releaseType;
   final String id;
   final String name;
   final String number;
@@ -1742,6 +1836,7 @@ class PackRelease {
   final List<String> loaders;
 
   const PackRelease({
+    required this.releaseType,
     required this.id,
     required this.name,
     required this.number,
@@ -1751,6 +1846,7 @@ class PackRelease {
 
   @override
   int get hashCode =>
+      releaseType.hashCode ^
       id.hashCode ^
       name.hashCode ^
       number.hashCode ^
@@ -1762,6 +1858,7 @@ class PackRelease {
       identical(this, other) ||
       other is PackRelease &&
           runtimeType == other.runtimeType &&
+          releaseType == other.releaseType &&
           id == other.id &&
           name == other.name &&
           number == other.number &&

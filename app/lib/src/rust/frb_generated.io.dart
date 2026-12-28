@@ -154,6 +154,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ModRelease> dco_decode_list_mod_release(dynamic raw);
 
   @protected
+  List<PackLink> dco_decode_list_pack_link(dynamic raw);
+
+  @protected
   List<PackProject> dco_decode_list_pack_project(dynamic raw);
 
   @protected
@@ -229,7 +232,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RecentPlay? dco_decode_opt_box_autoadd_recent_play(dynamic raw);
 
   @protected
+  PackDetails dco_decode_pack_details(dynamic raw);
+
+  @protected
   PackEvent dco_decode_pack_event(dynamic raw);
+
+  @protected
+  PackFilterOptions dco_decode_pack_filter_options(dynamic raw);
+
+  @protected
+  PackLink dco_decode_pack_link(dynamic raw);
 
   @protected
   PackProject dco_decode_pack_project(dynamic raw);
@@ -460,6 +472,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ModRelease> sse_decode_list_mod_release(SseDeserializer deserializer);
 
   @protected
+  List<PackLink> sse_decode_list_pack_link(SseDeserializer deserializer);
+
+  @protected
   List<PackProject> sse_decode_list_pack_project(SseDeserializer deserializer);
 
   @protected
@@ -543,7 +558,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PackDetails sse_decode_pack_details(SseDeserializer deserializer);
+
+  @protected
   PackEvent sse_decode_pack_event(SseDeserializer deserializer);
+
+  @protected
+  PackFilterOptions sse_decode_pack_filter_options(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PackLink sse_decode_pack_link(SseDeserializer deserializer);
 
   @protected
   PackProject sse_decode_pack_project(SseDeserializer deserializer);
@@ -822,6 +848,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_pack_link(List<PackLink> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_pack_project(
     List<PackProject> self,
     SseSerializer serializer,
@@ -933,7 +962,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_pack_details(PackDetails self, SseSerializer serializer);
+
+  @protected
   void sse_encode_pack_event(PackEvent self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_pack_filter_options(
+    PackFilterOptions self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_pack_link(PackLink self, SseSerializer serializer);
 
   @protected
   void sse_encode_pack_project(PackProject self, SseSerializer serializer);

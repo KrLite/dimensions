@@ -45,6 +45,38 @@ fn missing_or_invalid_authorization_does_not_expose_input() {
 }
 
 #[test]
+fn platform_filters_and_external_links_are_scoped() {
+    let api = |path: &str, _: Option<&Value>| {
+        Ok(body(match path {
+            "mods/7" => {
+                json!({"gameId":432,"classId":4471,"id":7,"links":{"wikiUrl":"https://example.org/wiki","sourceUrl":"http://example.org","issuesUrl":"https://user@evil.test/","discordUrl":"https://127.0.0.1/a"}})
+            }
+            "mods/7/description" => json!("<p>Pack</p>"),
+            "minecraft/version?sortDescending=true" => {
+                json!([{"versionString":"1.21","approved":true}])
+            }
+            "minecraft/modloader" => json!([{"type":4},{"type":4}]),
+            "categories?gameId=432&classId=4471" => {
+                json!([{"id":12,"name":"Magic","classId":4471,"gameId":432}])
+            }
+            _ => panic!(),
+        }))
+    };
+    let details = details_with(&api, 7).unwrap();
+    assert_eq!(details.body, "<p>Pack</p>");
+    assert_eq!(
+        details.links,
+        [("Wiki".into(), "https://example.org/wiki".into())]
+    );
+    let options = filters_with(&api).unwrap();
+    assert_eq!(options.loaders.len(), 1);
+    assert_eq!(options.loaders[0].id, "4");
+    assert_eq!(options.versions[0].id, "1.21");
+    assert_eq!(options.categories[0].id, "12");
+    assert!(options.major_versions.is_empty());
+}
+
+#[test]
 fn filtered_modpacks_use_platform_ids_and_only_official_links() {
     let rows = filtered(
         &|path, _| {
@@ -53,6 +85,8 @@ fn filtered_modpacks_use_platform_ids_and_only_official_links() {
             assert_eq!(args["sortField"], "6");
             assert_eq!(args["sortOrder"], "desc");
             assert_eq!(args["categoryIds"], "[12,34]");
+            assert_eq!(args["gameVersions"], r#"["1.20.1"]"#);
+            assert_eq!(args["modLoaderTypes"], "[1,4]");
             let mut p = project(MODPACK);
             p["links"] = json!({"websiteUrl":"https://www.curseforge.com/minecraft/modpacks/test"});
             p["authors"][0]["url"] = json!("https://www.curseforge.com@evil.test/a");
@@ -62,7 +96,12 @@ fn filtered_modpacks_use_platform_ids_and_only_official_links() {
         "",
         30,
         Some("downloads"),
-        &["12".into(), "34".into()],
+        pack::Filters {
+            tags: &["12".into(), "34".into()],
+            loaders: &["1".into(), "4".into()],
+            versions: &["1.20.1".into()],
+            open_source: false,
+        },
     )
     .unwrap();
     assert!(rows[0].project_url.is_some());
@@ -129,6 +168,7 @@ fn search_scopes_minecraft_and_releases_retain_loader_and_game() {
     assert_eq!(
         versions,
         [PackRelease {
+            release_type: String::new(),
             id: "20".into(),
             name: "Release".into(),
             number: "A.jar".into(),

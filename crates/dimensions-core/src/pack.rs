@@ -24,7 +24,8 @@ mod manifest;
 #[cfg(test)]
 mod manifest_tests;
 pub use catalog::{
-    PackProject, PackRelease, PackTag, fetch, modpack_tags, releases, search_modpacks,
+    Details, Filters, PackOptions, PackProject, PackRelease, PackTag, fetch, modpack_details,
+    modpack_filters, releases, search_modpacks,
 };
 pub use catalog::{content_releases, fetch_content, search_content};
 

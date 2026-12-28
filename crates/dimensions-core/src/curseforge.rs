@@ -161,7 +161,69 @@ fn official(url: &str) -> bool {
         && Url::parse(url).is_ok()
 }
 
-pub fn modpack_tags() -> Result<Vec<pack::PackTag>, String> {
+pub fn modpack_details(project: &str) -> Result<pack::Details, String> {
+    details_with(&api()?, id(project)?)
+}
+fn details_with(api: &Api<'_>, project: u32) -> Result<pack::Details, String> {
+    let p: Value = request(api, &format!("mods/{project}"), None)?.data;
+    if p["gameId"] != MINECRAFT || p["classId"] != MODPACK || p["id"] != project {
+        return Err(INVALID.into());
+    }
+    let mut details = pack::Details {
+        body: request(api, &format!("mods/{project}/description"), None)?.data,
+        links: vec![],
+    };
+    for (field, label) in [
+        ("websiteUrl", "Website"),
+        ("sourceUrl", "Source"),
+        ("issuesUrl", "Issues"),
+        ("wikiUrl", "Wiki"),
+        ("discordUrl", "Discord"),
+    ] {
+        details.link(label, p["links"][field].as_str());
+    }
+    details.link("Donate", p["donateUrl"].as_str());
+    Ok(details)
+}
+pub fn modpack_filters() -> Result<pack::PackOptions, String> {
+    filters_with(&api()?)
+}
+fn filters_with(api: &Api<'_>) -> Result<pack::PackOptions, String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Game {
+        version_string: String,
+        approved: bool,
+    }
+    #[derive(Deserialize)]
+    struct Loader {
+        r#type: u32,
+    }
+    let games: Vec<Game> = request(api, "minecraft/version?sortDescending=true", None)?.data;
+    let versions = games
+        .into_iter()
+        .filter(|v| v.approved)
+        .map(|v| pack::PackTag {
+            id: v.version_string.clone(),
+            name: v.version_string,
+        })
+        .collect();
+    let rows: Vec<Loader> = request(api, "minecraft/modloader", None)?.data;
+    let loaders = [
+        (1, "Forge"),
+        (2, "Cauldron"),
+        (3, "LiteLoader"),
+        (4, "Fabric"),
+        (5, "Quilt"),
+        (6, "NeoForge"),
+    ]
+    .into_iter()
+    .filter(|(n, _)| rows.iter().any(|l| l.r#type == *n))
+    .map(|(n, name)| pack::PackTag {
+        id: n.to_string(),
+        name: name.into(),
+    })
+    .collect();
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Tag {
@@ -170,26 +232,34 @@ pub fn modpack_tags() -> Result<Vec<pack::PackTag>, String> {
         class_id: Option<u32>,
         name: String,
     }
-    let tags: Vec<Tag> = request(&api()?, "categories?gameId=432&classId=4471", None)?.data;
-    Ok(tags
-        .into_iter()
-        .filter(|t| {
-            t.game_id == MINECRAFT && t.class_id == Some(MODPACK) && t.id != MODPACK && t.id != 0
-        })
-        .map(|t| pack::PackTag {
-            id: t.id.to_string(),
-            name: t.name,
-        })
-        .collect())
+    let tags: Vec<Tag> = request(api, "categories?gameId=432&classId=4471", None)?.data;
+    Ok(pack::PackOptions {
+        loaders,
+        versions,
+        major_versions: vec![],
+        categories: tags
+            .into_iter()
+            .filter(|t| {
+                t.game_id == MINECRAFT
+                    && t.class_id == Some(MODPACK)
+                    && t.id != MODPACK
+                    && t.id != 0
+            })
+            .map(|t| pack::PackTag {
+                id: t.id.to_string(),
+                name: t.name,
+            })
+            .collect(),
+    })
 }
 
 pub fn search_modpacks(
     query: &str,
     offset: u32,
     sort: &str,
-    tags: &[String],
+    filters: pack::Filters<'_>,
 ) -> Result<Vec<PackProject>, String> {
-    filtered(&api()?, MODPACK, query, offset, Some(sort), tags)
+    filtered(&api()?, MODPACK, query, offset, Some(sort), filters)
 }
 
 impl Project {
@@ -216,7 +286,7 @@ fn search_with(
     query: &str,
     offset: u32,
 ) -> Result<Vec<PackProject>, String> {
-    filtered(api, class, query, offset, None, &[])
+    filtered(api, class, query, offset, None, pack::Filters::default())
 }
 
 fn filtered(
@@ -225,13 +295,40 @@ fn filtered(
     query: &str,
     offset: u32,
     sort: Option<&str>,
-    tags: &[String],
+    filters: pack::Filters<'_>,
 ) -> Result<Vec<PackProject>, String> {
     if offset >= 10_000 {
         return Ok(Vec::new());
     }
     let size = 30.min(10_000 - offset);
     let mut params = url::form_urlencoded::Serializer::new(String::new());
+    let pack::Filters {
+        tags,
+        loaders,
+        versions,
+        open_source,
+    } = filters;
+    if open_source
+        || tags.len() > 10
+        || versions.len() > 4
+        || loaders.len() > 5
+        || (!loaders.is_empty() && versions.is_empty())
+    {
+        return Err("Invalid CurseForge filters; choose a game version with a loader".into());
+    }
+    if !versions.is_empty() {
+        params.append_pair("gameVersions", &json!(versions).to_string());
+    }
+    if !loaders.is_empty() {
+        let ids = loaders
+            .iter()
+            .map(|s| id(s))
+            .collect::<Result<Vec<_>, _>>()?;
+        if ids.iter().any(|v| !(1..=6).contains(v)) {
+            return Err(INVALID.into());
+        }
+        params.append_pair("modLoaderTypes", &json!(ids).to_string());
+    }
     if let Some(sort) = sort {
         let n = [
             "featured",
@@ -304,6 +401,8 @@ fn filtered(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Record {
+    #[serde(default)]
+    release_type: u32,
     id: u32,
     mod_id: u32,
     game_id: u32,
@@ -426,6 +525,13 @@ fn releases_with(api: &Api<'_>, class: u32, project: u32) -> Result<Vec<PackRele
                 )
             });
             releases.push(PackRelease {
+                release_type: match row.release_type {
+                    1 => "release",
+                    2 => "beta",
+                    3 => "alpha",
+                    _ => "",
+                }
+                .into(),
                 id: row.id.to_string(),
                 name: row.display_name,
                 number: row.file_name,

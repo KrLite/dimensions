@@ -32,6 +32,7 @@ pub struct PackProject {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PackRelease {
+    pub release_type: String,
     pub id: String,
     pub name: String,
     pub number: String,
@@ -52,30 +53,133 @@ fn slug(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 
-pub fn modpack_tags() -> Result<Vec<PackTag>, String> {
+pub struct PackOptions {
+    pub categories: Vec<PackTag>,
+    pub loaders: Vec<PackTag>,
+    pub versions: Vec<PackTag>,
+    pub major_versions: Vec<String>,
+}
+#[derive(Default)]
+pub struct Filters<'a> {
+    pub tags: &'a [String],
+    pub loaders: &'a [String],
+    pub versions: &'a [String],
+    pub open_source: bool,
+}
+
+#[derive(Default)]
+pub struct Details {
+    pub body: String,
+    pub links: Vec<(String, String)>,
+}
+impl Details {
+    pub(crate) fn link(&mut self, label: &str, url: Option<&str>) {
+        let Some(raw) = url else { return };
+        let Ok(url) = Url::parse(raw) else { return };
+        if url.scheme() == "https"
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.domain().is_some_and(|d| {
+                d.contains('.') && !d.ends_with(".localhost") && !d.ends_with(".local")
+            })
+            && !raw.contains(['\\', '\n', '\r'])
+            && !self.links.iter().any(|(_, v)| v == url.as_str())
+        {
+            self.links.push((label.to_owned(), url.into()));
+        }
+    }
+}
+pub fn modpack_details(project: &str) -> Result<Details, String> {
+    if !valid_id(project) {
+        return Err(INVALID.into());
+    }
+    let p: serde_json::Value = api(&client("Modrinth"), &format!("project/{project}"), &[])?;
+    if p["id"] != project || p["project_type"] != "modpack" {
+        return Err(INVALID.into());
+    }
+    let mut details = Details {
+        body: p["body"].as_str().ok_or(INVALID)?.into(),
+        links: vec![],
+    };
+    for (field, label) in [
+        ("source_url", "Source"),
+        ("issues_url", "Issues"),
+        ("wiki_url", "Wiki"),
+        ("discord_url", "Discord"),
+    ] {
+        details.link(label, p[field].as_str());
+    }
+    for donation in p["donation_urls"].as_array().into_iter().flatten() {
+        details.link(
+            donation["platform"].as_str().unwrap_or("Donate"),
+            donation["url"].as_str(),
+        );
+    }
+    Ok(details)
+}
+
+pub fn modpack_filters() -> Result<PackOptions, String> {
+    let request = client("Modrinth");
+    #[derive(Deserialize)]
+    struct Loader {
+        name: String,
+        supported_project_types: Vec<String>,
+    }
+    #[derive(Deserialize)]
+    struct Game {
+        version: String,
+        major: bool,
+    }
+    let all: Vec<Loader> = api(&request, "tag/loader", &[])?;
+    let loaders = all
+        .into_iter()
+        .filter(|l| l.supported_project_types.iter().any(|v| v == "modpack"))
+        .map(|l| PackTag {
+            id: l.name.clone(),
+            name: l.name,
+        })
+        .collect();
+    let games: Vec<Game> = api(&request, "tag/game_version", &[])?;
+    let major_versions = games
+        .iter()
+        .filter(|v| v.major)
+        .map(|v| v.version.clone())
+        .collect();
+    let versions = games
+        .into_iter()
+        .map(|v| PackTag {
+            id: v.version.clone(),
+            name: v.version,
+        })
+        .collect();
     #[derive(Deserialize)]
     struct Tag {
         project_type: String,
         name: String,
     }
-    let tags: Vec<Tag> = api(&client("Modrinth"), "tag/category", &[])?;
-    Ok(tags
-        .into_iter()
-        .filter(|t| t.project_type == "modpack" && slug(&t.name))
-        .map(|t| PackTag {
-            name: t.name.replace('-', " "),
-            id: t.name,
-        })
-        .collect())
+    let tags: Vec<Tag> = api(&request, "tag/category", &[])?;
+    Ok(PackOptions {
+        loaders,
+        versions,
+        major_versions,
+        categories: tags
+            .into_iter()
+            .filter(|t| t.project_type == "modpack" && slug(&t.name))
+            .map(|t| PackTag {
+                name: t.name.replace('-', " "),
+                id: t.name,
+            })
+            .collect(),
+    })
 }
 
 pub fn search_modpacks(
     query: &str,
     offset: u32,
     sort: &str,
-    tags: &[String],
+    filters: Filters<'_>,
 ) -> Result<Vec<PackProject>, String> {
-    filtered(&client("Modrinth"), None, query, offset, sort, tags)
+    filtered(&client("Modrinth"), None, query, offset, sort, filters)
 }
 
 pub fn releases(project: &str) -> Result<Vec<PackRelease>, String> {
@@ -117,7 +221,14 @@ fn search_with(
     query: &str,
     offset: u32,
 ) -> Result<Vec<PackProject>, String> {
-    filtered(request, content, query, offset, "relevance", &[])
+    filtered(
+        request,
+        content,
+        query,
+        offset,
+        "relevance",
+        Filters::default(),
+    )
 }
 
 fn filtered(
@@ -126,12 +237,16 @@ fn filtered(
     query: &str,
     offset: u32,
     sort: &str,
-    tags: &[String],
+    filters: Filters<'_>,
 ) -> Result<Vec<PackProject>, String> {
     if !matches!(
         sort,
         "relevance" | "downloads" | "follows" | "newest" | "updated"
-    ) || !tags.iter().all(|t| slug(t))
+    ) || !filters.tags.iter().chain(filters.loaders).all(|t| slug(t))
+        || filters
+            .versions
+            .iter()
+            .any(|v| v.is_empty() || v.contains([':', '\n', '\r']))
     {
         return Err("Invalid Modrinth filter".into());
     }
@@ -159,8 +274,24 @@ fn filtered(
     }
 
     let facets = content.map(Content::facets).unwrap_or_else(|| {
-        let mut clauses = vec![["project_type:modpack".to_owned()]];
-        clauses.extend(tags.iter().map(|tag| [format!("categories:{tag}")]));
+        let mut clauses = vec![vec!["project_type:modpack".to_owned()]];
+        clauses.extend(
+            filters
+                .tags
+                .iter()
+                .map(|tag| vec![format!("categories:{tag}")]),
+        );
+        for (field, values) in [
+            ("categories", filters.loaders),
+            ("versions", filters.versions),
+        ] {
+            if !values.is_empty() {
+                clauses.push(values.iter().map(|v| format!("{field}:{v}")).collect());
+            }
+        }
+        if filters.open_source {
+            clauses.push(vec!["open_source:true".into()]);
+        }
         serde_json::to_string(&clauses).unwrap()
     });
     let results: Results = api(
@@ -217,6 +348,8 @@ fn filtered(
 
 #[derive(Deserialize)]
 struct Version {
+    #[serde(default)]
+    version_type: String,
     id: String,
     project_id: String,
     status: String,
@@ -333,6 +466,7 @@ fn releases_with(
         .into_iter()
         .filter(|v| v.archive(project, content).is_some())
         .map(|v| PackRelease {
+            release_type: v.version_type,
             id: v.id,
             name: v.name,
             number: v.version_number,
@@ -427,6 +561,7 @@ mod tests {
             "id": "V1", "project_id": "P1", "status": "listed",
             "name": "Winter", "version_number": "1.2.3",
             "game_versions": ["1.21.1", "1.21.2"], "loaders": ["fabric", "quilt"],
+            "version_type":"beta",
             "files": [{
                 "filename": "Snow ++Ice.mrpack", "url": CDN, "primary": true,
                 "size": 3, "hashes": {"sha512": format!("{:X}", Sha512::digest(b"abc"))}
@@ -483,9 +618,9 @@ mod tests {
             let url=Url::parse(url).unwrap();
             let args:std::collections::HashMap<_,_>=url.query_pairs().collect();
             assert_eq!(args["index"],"updated");
-            assert_eq!(args["facets"],r#"[["project_type:modpack"],["categories:quests"],["categories:magic"]]"#);
+            assert_eq!(args["facets"],r#"[["project_type:modpack"],["categories:quests"],["categories:magic"],["categories:fabric","categories:forge"],["versions:1.21.1","versions:1.21.2"],["open_source:true"]]"#);
             Ok(body(&json!({"hits":[{"project_type":"modpack","project_id":"P1","slug":"real-pack","organization":"Team","organization_id":"o1","title":"Pack","author":"A","description":"","downloads":1}]})))
-        },None,"",30,"updated",&["quests".into(),"magic".into()]).unwrap();
+        },None,"",30,"updated",Filters{tags:&["quests".into(),"magic".into()],loaders:&["fabric".into(),"forge".into()],versions:&["1.21.1".into(),"1.21.2".into()],open_source:true}).unwrap();
         assert_eq!(
             rows[0].project_url.as_deref(),
             Some("https://modrinth.com/modpack/real-pack")
@@ -528,6 +663,7 @@ mod tests {
         assert_eq!(
             releases_with(&request, None, "P1").unwrap(),
             [PackRelease {
+                release_type: "beta".into(),
                 id: "V1".into(),
                 name: "Winter".into(),
                 number: "1.2.3".into(),

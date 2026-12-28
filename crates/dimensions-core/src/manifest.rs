@@ -2,9 +2,13 @@ use std::{collections::BTreeMap, env::consts, fmt, path::PathBuf};
 
 pub(crate) mod cache;
 #[cfg(test)]
+mod legacy_tests;
+mod natives;
+#[cfg(test)]
 mod version_tests;
 mod versions;
 
+pub use natives::extract_natives;
 #[cfg(test)]
 pub(crate) use version_tests::test_catalog;
 pub use versions::{GameVersion, Release, catalog, java_major, resolve, supported_id};
@@ -47,11 +51,22 @@ struct Library {
     name: String,
     downloads: LibraryDownloads,
     rules: Option<Vec<Rule>>,
+    #[serde(default)]
+    natives: BTreeMap<String, String>,
+    extract: Option<Extract>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Extract {
+    exclude: Vec<String>,
 }
 
 #[derive(Deserialize)]
 struct LibraryDownloads {
     artifact: Download,
+    #[serde(default)]
+    classifiers: BTreeMap<String, Download>,
 }
 
 #[derive(Deserialize)]
@@ -70,6 +85,11 @@ fn valid_hash(hash: &str) -> bool {
 impl Download {
     fn valid(&self) -> bool {
         valid_hash(&self.sha1) && (1..=u32::MAX as u64).contains(&self.size)
+    }
+
+    fn library(self) -> Artifact {
+        let path = PathBuf::from("libraries").join(self.path.as_ref().unwrap());
+        self.artifact(path)
     }
 
     fn artifact(self, path: PathBuf) -> Artifact {
@@ -111,6 +131,10 @@ struct Platform {
 }
 
 impl Platform {
+    fn host() -> Result<Self, String> {
+        Self::new(consts::OS, consts::ARCH)
+    }
+
     fn new(os: &str, arch: &str) -> Result<Self, String> {
         // These releases ship ARM Netty for Linux, but no Linux ARM LWJGL runtime.
         let (os, native, netty) = match (os, arch) {
@@ -156,57 +180,117 @@ impl Platform {
 }
 
 impl Library {
-    fn validate(&self) -> Result<(), String> {
-        let file = &self.downloads.artifact;
+    fn validate(&self, legacy: bool) -> Result<(), String> {
         let invalid = || format!("Invalid library metadata for {}", self.name);
-        let path = file.path.as_deref().ok_or_else(invalid)?;
         let (group, coordinate) = self.name.split_once(':').ok_or_else(invalid)?;
         let mut parts = coordinate.split(':');
-        let (Some(module), Some(version), _, None) =
+        let (Some(module), Some(version), classifier, None) =
             (parts.next(), parts.next(), parts.next(), parts.next())
         else {
             return Err(invalid());
         };
-        let group = group.replace('.', "/");
-        let filename = coordinate.replace(':', "-");
-        if !file.valid()
-            || path.split('/').any(|part| {
-                part.is_empty()
-                    || part.ends_with('.')
-                    || !part
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b".-_+".contains(&b))
-            })
-            || path != format!("{group}/{module}/{version}/{filename}.jar")
-            || file.url.strip_prefix("https://libraries.minecraft.net/") != Some(path)
+        let safe = |part: &str| {
+            !part.is_empty()
+                && !part.ends_with('.')
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b".-_+".contains(&b))
+        };
+        if !group.split('.').all(safe)
+            || !safe(module)
+            || !safe(version)
+            || classifier.is_some_and(|c| !safe(c) || legacy)
         {
             return Err(invalid());
+        }
+        let base = format!(
+            "{}/{module}/{version}/{module}-{version}",
+            group.replace('.', "/")
+        );
+        let valid = |file: &Download, suffix: Option<&str>| {
+            let Some(path) = file.path.as_deref() else {
+                return false;
+            };
+            file.valid()
+                && file.url.strip_prefix("https://libraries.minecraft.net/") == Some(path)
+                && path
+                    .strip_prefix(&base)
+                    .and_then(|tail| tail.strip_suffix(".jar"))
+                    .is_some_and(|tail| match suffix {
+                        None => tail.is_empty(),
+                        Some(c) => tail.strip_prefix('-') == Some(c),
+                    })
+        };
+        let classifiers = &self.downloads.classifiers;
+        if !valid(&self.downloads.artifact, classifier)
+            || self.natives.len() != classifiers.len()
+            || (!legacy && !self.natives.is_empty())
+            || self
+                .extract
+                .as_ref()
+                .is_some_and(|extract| self.natives.is_empty() || extract.exclude != ["META-INF/"])
+        {
+            return Err(invalid());
+        }
+        for (os, name) in &self.natives {
+            let expected = match os.as_str() {
+                "linux" => "natives-linux",
+                "windows" => "natives-windows",
+                "osx" if module == "java-objc-bridge" => "natives-osx",
+                "osx" => "natives-macos",
+                _ => return Err(invalid()),
+            };
+            if name != expected
+                || !classifiers
+                    .get(name)
+                    .is_some_and(|file| file.size <= natives::MAX_JAR && valid(file, Some(name)))
+            {
+                return Err(invalid());
+            }
         }
         Ok(())
     }
 }
 
-pub fn parse(id: &str, bytes: &[u8]) -> Result<(Artifact, Vec<Artifact>), String> {
-    parse_for(id, bytes, Platform::new(consts::OS, consts::ARCH)?)
+pub fn parse_for_launch(
+    id: &str,
+    bytes: &[u8],
+) -> Result<(Artifact, Vec<Artifact>, Vec<Artifact>), String> {
+    parse_for(id, bytes, Platform::host()?)
 }
 
-fn validated(id: &str, bytes: &[u8]) -> Result<Version, String> {
+fn validated(id: &str, bytes: &[u8], platform: &Platform) -> Result<Version, String> {
     let (major, kind) =
         versions::target(id).ok_or_else(|| format!("Unsupported Minecraft version: {id}"))?;
-    let manifest: Version = serde_json::from_slice(bytes)
+    let legacy = versions::legacy_natives(id, major);
+    if legacy && platform.arm {
+        return Err(format!("Minecraft {id} has no ARM native libraries"));
+    }
+    let component = if legacy && major == 17 {
+        "java-runtime-beta"
+    } else {
+        crate::java::component(major)?
+    };
+    let mut manifest: Version = serde_json::from_slice(bytes)
         .map_err(|e| format!("Invalid Minecraft {id} manifest: {e}"))?;
     let index = &manifest.asset_index;
     let index_id = index.id.as_deref().unwrap_or_default();
     let client = &manifest.downloads.client;
+    let valid_index = match id {
+        "1.13" => index_id == "1.13",
+        "1.13.1" | "1.13.2" => index_id == "1.13.1",
+        "1.19" | "1.19.1" | "1.19.2" => index_id == "1.19",
+        _ if legacy => id.split('.').take(2).eq(index_id.split('.')),
+        _ => !index_id.is_empty() && index_id.bytes().all(|b| b.is_ascii_digit()),
+    };
     if manifest.id != id
         || manifest.kind.as_deref().is_some_and(|value| value != kind)
         || manifest.main_class != "net.minecraft.client.main.Main"
         || manifest.java_version.major_version != major
-        || manifest.java_version.component != crate::java::component(major)?
+        || manifest.java_version.component != component
         || !index.valid()
         || !client.valid()
-        || index_id.is_empty()
-        || !index_id.bytes().all(|b| b.is_ascii_digit())
+        || !valid_index
         || manifest
             .assets
             .as_deref()
@@ -221,13 +305,23 @@ fn validated(id: &str, bytes: &[u8]) -> Result<Version, String> {
         return Err(format!("Unexpected Minecraft {id} metadata"));
     }
     for library in &manifest.libraries {
-        library.validate()?;
+        library.validate(legacy)?;
+    }
+    manifest
+        .libraries
+        .retain(|library| platform.allows(library));
+    if major <= 17 {
+        natives::validate(id, &manifest.libraries, platform, legacy)?;
     }
     Ok(manifest)
 }
 
-fn version_files(id: &str, bytes: &[u8]) -> Result<(Artifact, Artifact, Vec<Library>), String> {
-    let manifest = validated(id, bytes)?;
+fn version_files(
+    id: &str,
+    bytes: &[u8],
+    platform: &Platform,
+) -> Result<(Artifact, Artifact, Vec<Library>), String> {
+    let manifest = validated(id, bytes, platform)?;
     let index_id = manifest.asset_index.id.as_deref().unwrap();
     let path = format!("assets/indexes/{index_id}.json").into();
     let index = manifest.asset_index.artifact(path);
@@ -239,25 +333,29 @@ fn version_files(id: &str, bytes: &[u8]) -> Result<(Artifact, Artifact, Vec<Libr
 }
 
 pub(crate) fn panorama_files(id: &str, bytes: &[u8]) -> Result<(Artifact, Artifact), String> {
-    version_files(id, bytes).map(|(index, client, _)| (index, client))
+    version_files(id, bytes, &Platform::host()?).map(|(index, client, _)| (index, client))
 }
 
 fn parse_for(
     id: &str,
     bytes: &[u8],
     platform: Platform,
-) -> Result<(Artifact, Vec<Artifact>), String> {
-    let (index, client, libraries) = version_files(id, bytes)?;
+) -> Result<(Artifact, Vec<Artifact>, Vec<Artifact>), String> {
+    let (index, client, libraries) = version_files(id, bytes, &platform)?;
     let mut classpath = Vec::with_capacity(libraries.len() + 1);
-    for library in libraries {
-        if platform.allows(&library) {
-            let file = library.downloads.artifact;
-            let path = PathBuf::from("libraries").join(file.path.as_ref().unwrap());
-            classpath.push(file.artifact(path));
+    let mut natives = Vec::new();
+    for mut library in libraries {
+        if library.natives.is_empty() {
+            classpath.push(library.downloads.artifact.library());
+        } else if let Some(name) = library.natives.get(platform.os) {
+            // The legacy native row repeats the regular artifact; only its
+            // selected classifier is an additional download, never a classpath jar.
+            let file = library.downloads.classifiers.remove(name).unwrap();
+            natives.push(file.library());
         }
     }
     classpath.push(client);
-    Ok((index, classpath))
+    Ok((index, classpath, natives))
 }
 
 #[derive(Deserialize)]
@@ -422,7 +520,8 @@ mod tests {
                     Platform::new("linux", "x86_64").unwrap(),
                 )
             };
-            let (assets, cp) = read(&value).unwrap();
+            let (assets, cp, natives) = read(&value).unwrap();
+            assert!(natives.is_empty());
             assert_eq!(
                 assets.path,
                 PathBuf::from(format!("assets/indexes/{index}.json"))
@@ -465,7 +564,7 @@ mod tests {
                 Platform::new("macos", "aarch64").unwrap(),
             )
         };
-        let (index, cp) = parse_manifest(&manifest).unwrap();
+        let (index, cp, _) = parse_manifest(&manifest).unwrap();
         assert_eq!(index.path, Path::new("assets/indexes/36.json"));
         assert_eq!(cp.len(), 3);
         assert_eq!(cp[0].path, Path::new("libraries/g/z/1/z-1.jar"));

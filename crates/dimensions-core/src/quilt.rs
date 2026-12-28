@@ -41,7 +41,7 @@ pub fn valid_loader(loader: &str) -> bool {
 
 fn compatible(java: u32, loader: &str) -> bool {
     // Meta also lists older loaders that cannot run without mappings.
-    release(loader).is_some_and(|v| java == 21 || v >= [0, 30, 0])
+    release(loader).is_some_and(|v| java < 25 || v >= [0, 30, 0])
 }
 
 fn cached<T: DeserializeOwned>(cache: &Path, path: &str, game: &str) -> Option<T> {

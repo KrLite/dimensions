@@ -11,6 +11,8 @@ const JAVA: &str = if cfg!(windows) { "java.exe" } else { "java" };
 
 pub(crate) fn component(major: u32) -> Result<&'static str, String> {
     match major {
+        8 => Ok("jre-legacy"),
+        17 => Ok("java-runtime-gamma"),
         21 => Ok("java-runtime-delta"),
         25 => Ok("java-runtime-epsilon"),
         _ => Err(format!("Unsupported Java version: {major}")),
@@ -36,6 +38,14 @@ pub fn discover(cache: &Path, major: u32) -> Result<PathBuf, String> {
     let component = component(major)?;
     let runtime = cache.join("java").join(component);
     from_installation(&runtime, major)
+        .or_else(|| {
+            // Mojang publishes the same x64 Java 17 build for 1.18 under beta.
+            if major == 17 {
+                from_installation(&cache.join("java/java-runtime-beta"), major)
+            } else {
+                None
+            }
+        })
         .or_else(|| env::var_os("JAVA_HOME").filter(|p| !p.is_empty()).and_then(|p| {
             from_installation(Path::new(&p), major)
         }))
@@ -172,28 +182,52 @@ fn inspect(
     }
     // jlink runtimes bundled with Minecraft may contain only JAVA_VERSION and
     // MODULES. Read the launcher header rather than executing it during discovery.
-    #[cfg(target_os = "macos")]
-    if !release
-        .lines()
-        .any(|s| s.starts_with("OS_NAME=") || s.starts_with("OS_ARCH="))
+    if major >= 17
+        && !release
+            .lines()
+            .any(|s| s.starts_with("OS_NAME=") || s.starts_with("OS_ARCH="))
         && release.lines().any(|s| s.starts_with("MODULES="))
         && matches_major(&release, major)
+        && native_launcher(&path).ok()?
     {
-        use std::io::Read;
-        let mut header = [0u8; 16];
-        fs::File::open(&path).ok()?.read_exact(&mut header).ok()?;
-        let cpu = u32::from_le_bytes(header[4..8].try_into().unwrap());
-        if header[..4] == [0xcf, 0xfa, 0xed, 0xfe]
-            && header[12..16] == 2u32.to_le_bytes()
-            && matches!(
-                (ARCH, cpu),
-                ("aarch64", 0x0100000c) | ("x86_64", 0x01000007)
-            )
-        {
-            return Some(path);
-        }
+        return Some(path);
     }
     None
+}
+
+fn native_launcher(path: &Path) -> io::Result<bool> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = fs::File::open(path)?;
+    let mut header = [0; 16];
+    file.read_exact(&mut header)?;
+    Ok(match OS {
+        "macos" => {
+            let cpu = u32::from_le_bytes(header[4..8].try_into().unwrap());
+            header[..4] == [0xcf, 0xfa, 0xed, 0xfe]
+                && header[12..16] == 2u32.to_le_bytes()
+                && matches!(
+                    (ARCH, cpu),
+                    ("aarch64", 0x0100000c) | ("x86_64", 0x01000007)
+                )
+        }
+        "linux" if header.starts_with(b"\x7fELF\x02\x01") => {
+            file.read_exact(&mut header[..4])?;
+            let machine = u16::from_le_bytes([header[2], header[3]]);
+            matches!((ARCH, machine), ("x86_64", 62) | ("aarch64", 183))
+                && matches!(u16::from_le_bytes([header[0], header[1]]), 2 | 3)
+        }
+        "windows" if header.starts_with(b"MZ") => {
+            file.seek(SeekFrom::Start(0x3c))?;
+            let mut offset = [0; 4];
+            file.read_exact(&mut offset)?;
+            file.seek(SeekFrom::Start(u32::from_le_bytes(offset).into()))?;
+            file.read_exact(&mut header[..6])?;
+            let machine = u16::from_le_bytes([header[4], header[5]]);
+            header.starts_with(b"PE\0\0")
+                && matches!((ARCH, machine), ("x86_64", 0x8664) | ("aarch64", 0xaa64))
+        }
+        _ => false,
+    })
 }
 
 fn matches_major(release: &str, major: u32) -> bool {
@@ -201,13 +235,11 @@ fn matches_major(release: &str, major: u32) -> bool {
         .lines()
         .find_map(|line| line.strip_prefix("JAVA_VERSION="))
         .and_then(|version| {
-            version
-                .trim()
-                .trim_matches('"')
-                .split(['.', '-', '+'])
-                .next()?
-                .parse::<u32>()
-                .ok()
+            let version = version.trim().trim_matches('"');
+            if version == "1.8" || version.starts_with("1.8.") {
+                return Some(8);
+            }
+            version.split(['.', '-', '+']).next()?.parse::<u32>().ok()
         })
         == Some(major)
 }
@@ -341,7 +373,13 @@ mod tests {
         assert_eq!(discover(cache.path(), 25).unwrap(), bundle);
         fs::remove_file(bundle).unwrap();
         assert_eq!(discover(cache.path(), 25).unwrap(), flat);
-        assert!(discover(cache.path(), 17).is_err());
+        let beta = install(&cache.path().join("java/java-runtime-beta"), "17.0.21.1");
+        let legacy = install(&cache.path().join("java/jre-legacy"), "1.8.0_202");
+        assert_eq!(discover(cache.path(), 17).unwrap(), beta);
+        assert_eq!(discover(cache.path(), 8).unwrap(), legacy);
+        assert_eq!(configured(&legacy, 8).unwrap(), legacy);
+        assert!(configured(&legacy, 17).is_err());
+        assert!(discover(cache.path(), 16).is_err());
     }
 
     #[cfg(target_os = "macos")]
@@ -394,6 +432,11 @@ mod tests {
         let linux = "OS_ARCH=amd64\nOS_NAME=Linux\nJAVA_VERSION=21";
         assert!(compatible(linux, "linux", "x86_64", 21));
         assert!(!compatible(&format!("{linux}0"), "linux", "x86_64", 21));
+        let legacy = "OS_ARCH=amd64\nOS_NAME=Windows\nJAVA_VERSION=\"1.8.0_51\"";
+        assert!(compatible(legacy, "windows", "x86_64", 8));
+        assert!(!compatible(legacy, "windows", "aarch64", 8));
+        assert!(!matches_major("JAVA_VERSION=1.80.0_21", 8));
+        assert!(!matches_major("JAVA_VERSION=1.17.0", 17));
     }
 
     #[test]

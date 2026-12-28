@@ -294,7 +294,11 @@ fn validate(file: &Artifact, policy: Policy) -> Result<([u8; 20], Option<Mirror<
         "piston-meta.mojang.com" | "piston-data.mojang.com" => Some(""),
         "libraries.minecraft.net" => Some("/maven"),
         "resources.download.minecraft.net" => Some("/assets"),
-        "maven.fabricmc.net" if matches!(policy, Policy::Game { .. }) => None,
+        "maven.fabricmc.net" | "maven.minecraftforge.net"
+            if matches!(policy, Policy::Game { .. }) =>
+        {
+            None
+        }
         "maven.quiltmc.org"
             if matches!(policy, Policy::Game { .. })
                 && remote_path.starts_with("repository/release/") =>
@@ -596,6 +600,7 @@ mod tests {
         let mut file = artifact("library.jar");
         for base in [
             "maven.fabricmc.net",
+            "maven.minecraftforge.net",
             "maven.quiltmc.org/repository/release",
             "maven.neoforged.net/releases",
         ] {
@@ -605,6 +610,8 @@ mod tests {
         }
         for path in [
             "maven.fabricmc.net.example.org/lib.jar",
+            "maven.minecraftforge.net.example.org/lib.jar",
+            "maven.minecraftforge.net/net/%2e%2e/lib.jar",
             "maven.quiltmc.org/repository/snapshot/lib.jar",
             "maven.quiltmc.org/repository/release/../snapshot/lib.jar",
             "maven.neoforged.net/releases/%2e%2e/other/lib.jar",

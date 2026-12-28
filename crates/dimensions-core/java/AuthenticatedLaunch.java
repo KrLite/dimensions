@@ -10,7 +10,7 @@ public final class AuthenticatedLaunch {
     private AuthenticatedLaunch() {}
 
     public static void main(String[] arguments) throws Throwable {
-        if (arguments.length < 1) {
+        if (arguments.length == 0 || (arguments.length == 1 && arguments[0].equals("--wait-for-launcher"))) {
             throw new IllegalArgumentException("Missing Minecraft main class");
         }
 
@@ -25,15 +25,23 @@ public final class AuthenticatedLaunch {
             }
         }
 
-        byte[] tokenBytes = System.in.readNBytes(MAX_TOKEN_BYTES + 1);
-        if (tokenBytes.length == 0 || tokenBytes.length > MAX_TOKEN_BYTES) {
+        byte[] tokenBytes = new byte[MAX_TOKEN_BYTES + 1];
+        String token;
+        try {
+            int length = 0;
+            while (length < tokenBytes.length) {
+                int count = System.in.read(tokenBytes, length, tokenBytes.length - length);
+                if (count == -1) break;
+                length += count;
+            }
+            if (length == 0 || length > MAX_TOKEN_BYTES) {
+                throw new IllegalArgumentException("Invalid authentication input");
+            }
+            token = new String(tokenBytes, 0, length, StandardCharsets.UTF_8);
+        } finally {
             Arrays.fill(tokenBytes, (byte) 0);
-            throw new IllegalArgumentException("Invalid authentication input");
         }
-
-        String token = new String(tokenBytes, StandardCharsets.UTF_8);
-        Arrays.fill(tokenBytes, (byte) 0);
-        if (token.isEmpty() || token.chars().anyMatch(character -> character <= 0x20 || character == 0x7f)) {
+        if (token.chars().anyMatch(character -> character <= 0x20 || character == 0x7f)) {
             throw new IllegalArgumentException("Invalid authentication input");
         }
 
@@ -45,7 +53,6 @@ public final class AuthenticatedLaunch {
     }
 
     private static void invoke(String mainClass, String[] gameArguments) throws Throwable {
-
         try {
             Class<?> target = Class.forName(mainClass);
             Method main = target.getMethod("main", String[].class);

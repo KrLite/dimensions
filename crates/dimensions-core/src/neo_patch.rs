@@ -29,15 +29,12 @@ pub(crate) fn patch(
     client: &Path,
     cancel: &AtomicBool,
 ) -> Result<PathBuf, String> {
-    Job {
-        cancel,
-        deadline: Instant::now() + Duration::from_secs(300),
-    }
-    .install(&cache.join(patched(version)), java, installer, tool, client)
-    .map_err(|e| e.to_string())
+    Job::new(cancel)
+        .install(&cache.join(patched(version)), java, installer, tool, client)
+        .map_err(|e| e.to_string())
 }
 
-struct Job<'a> {
+pub(crate) struct Job<'a> {
     cancel: &'a AtomicBool,
     deadline: Instant,
 }
@@ -45,13 +42,13 @@ struct Job<'a> {
 fn file_size(path: &Path) -> io::Result<Option<u64>> {
     match checked_metadata(path) {
         Ok(meta) if meta.is_file() => Ok(Some(meta.len())),
-        Ok(_) => Err(io::Error::other("Not a regular NeoForge cache file")),
+        Ok(_) => Err(io::Error::other("Not a regular client cache file")),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
     }
 }
 
-fn java_command(java: &Path, work: &Path) -> io::Result<Command> {
+pub(crate) fn java_command(java: &Path, work: &Path) -> io::Result<Command> {
     let mut cmd = Command::new(path::absolute(java)?);
     cmd.current_dir(work)
         .stdin(Stdio::null())
@@ -74,21 +71,28 @@ fn java_command(java: &Path, work: &Path) -> io::Result<Command> {
     Ok(cmd)
 }
 
-impl Job<'_> {
-    fn check(&self) -> io::Result<()> {
+impl<'a> Job<'a> {
+    pub(crate) fn new(cancel: &'a AtomicBool) -> Self {
+        Self {
+            cancel,
+            deadline: Instant::now() + Duration::from_secs(300),
+        }
+    }
+
+    pub(crate) fn check(&self) -> io::Result<()> {
         if self.cancel.load(Ordering::Acquire) {
             return Err(io::Error::other("Cancelled"));
         }
         if Instant::now() >= self.deadline {
             return Err(io::Error::new(
                 ErrorKind::TimedOut,
-                "NeoForge client patch timed out",
+                "Client patch timed out",
             ));
         }
         Ok(())
     }
 
-    fn lock(&self, path: &Path) -> io::Result<File> {
+    pub(crate) fn lock(&self, path: &Path) -> io::Result<File> {
         // Check existing parents before creating any missing cache directories.
         file_size(path)?;
         fs::create_dir_all(path.parent().unwrap())?;
@@ -107,7 +111,7 @@ impl Job<'_> {
         }
     }
 
-    fn copy(&self, mut input: impl Read, mut output: impl Write) -> io::Result<u64> {
+    pub(crate) fn copy(&self, mut input: impl Read, mut output: impl Write) -> io::Result<u64> {
         let mut buffer = [0; 64 * 1024];
         let mut total = 0;
         loop {
@@ -130,19 +134,23 @@ impl Job<'_> {
         Ok(format!("{:x}", hash.finalize()))
     }
 
-    fn extract(&self, archive: &mut ZipArchive<impl Read + Seek>, dest: &Path) -> io::Result<()> {
+    pub(crate) fn extract(
+        &self,
+        archive: &mut ZipArchive<impl Read + Seek>,
+        dest: &Path,
+    ) -> io::Result<()> {
         let entry = archive.by_name("data/client.lzma")?;
         let size = entry.size();
         if !entry.is_file()
             || !(1..=64 * 1024 * 1024).contains(&size)
             || self.copy(entry.take(size + 1), File::create_new(dest)?)? != size
         {
-            return Err(io::Error::other("Invalid NeoForge client patch"));
+            return Err(io::Error::other("Invalid client patch"));
         }
         Ok(())
     }
 
-    fn wait(&self, child: &mut Child) -> io::Result<()> {
+    pub(crate) fn wait(&self, child: &mut Child) -> io::Result<()> {
         let error = loop {
             if let Err(e) = self.check() {
                 break e;
@@ -152,7 +160,7 @@ impl Job<'_> {
                 Ok(Some(status)) if status.success() => return Ok(()),
                 Ok(Some(status)) => {
                     return Err(io::Error::other(format!(
-                        "NeoForge client processor failed: {status}"
+                        "Client processor failed: {status}"
                     )));
                 }
                 Err(e) => break e,

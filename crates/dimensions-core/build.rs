@@ -9,7 +9,7 @@ fn main() {
         |home| PathBuf::from(home).join("bin/javac"),
     );
     let status = Command::new(compiler)
-        .args(["--release", "17", "-d"])
+        .args(["--release", "8", "-d"])
         .arg(env::var_os("OUT_DIR").unwrap())
         .arg(SOURCE)
         .status()

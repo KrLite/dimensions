@@ -164,7 +164,7 @@ impl Profile {
             return Err(INVALID.into());
         }
         let loader = self.loader.artifact("quilt-loader", loader)?;
-        let mappings = match (java == 21, &self.hashed, &mut self.intermediary) {
+        let mappings = match (java < 25, &self.hashed, &mut self.intermediary) {
             (true, Some(hashed), Some(intermediary))
                 if intermediary.version == game
                     && intermediary.maven == format!("net.fabricmc:intermediary:{game}") =>

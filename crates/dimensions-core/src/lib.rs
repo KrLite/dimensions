@@ -6,6 +6,7 @@ pub mod curseforge;
 mod diagnostics;
 mod download;
 mod fabric;
+pub mod forge;
 pub mod gradle;
 pub mod gradle_project;
 mod java;
@@ -51,6 +52,7 @@ pub fn loader_versions(
             }
         }),
         "quilt" => quilt::versions(cache, game),
+        "forge" => forge::versions(cache, game),
         "neoforge" => neo::versions(cache, game),
         _ => Err("Unsupported loader".into()),
     }
@@ -78,6 +80,7 @@ pub fn prepare_instance(
         Loader::Quilt(v) => {
             quilt::resolve(cache, game, v)?;
         }
+        Loader::Forge(v) if forge::versions(cache, game)?.contains(v) => (),
         Loader::NeoForge(v)
             if download::cache_only(true, || neo::versions(cache, game))
                 .is_ok_and(|versions| versions.contains(v))

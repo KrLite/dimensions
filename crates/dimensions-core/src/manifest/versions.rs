@@ -1,4 +1,4 @@
-use super::{Artifact, Download, META, cache, valid_hash, validated};
+use super::{Artifact, Download, META, Platform, cache, valid_hash, validated};
 use crate::download;
 use serde::Deserialize;
 use sha1::{Digest, Sha1};
@@ -57,6 +57,23 @@ const BUNDLED: [Bundled; 3] = [
     },
 ];
 
+// Also allow verified imports before the first catalog refresh. Keep the three
+// default choices above separate: the app uses them to detect an empty catalog.
+const IMPORT_PINS: [Bundled; 2] = [
+    Bundled {
+        id: "1.20.1",
+        sha1: "7d22ec1fc932b4fcd0606ad7d076e47c31bb98c9",
+        size: 35_038,
+        index: "5",
+    },
+    Bundled {
+        id: "1.16.5",
+        sha1: "fba9f7833e858a1257d810d21a3a9e3c967f9077",
+        size: 29_287,
+        index: "1.16",
+    },
+];
+
 fn positive(number: &str) -> Option<u32> {
     if !matches!(number.as_bytes(), [b'1'..=b'9', ..]) {
         return None;
@@ -98,9 +115,13 @@ pub(super) fn target(id: &str) -> Option<(u32, &'static str)> {
     if parts.next().is_some() {
         return None;
     }
-    let major = match first {
-        1 if (second, patch) >= (20, 5) => 21,
-        26..=99 => 25,
+    let major = match (first, second, patch) {
+        // Only the releases using LWJGL 3 and the modern argument format.
+        // 1.17 uses Java 16. Older snapshots can cross Java/native boundaries.
+        (1, 13 | 15, 0..=2) | (1, 14, 0..=4) | (1, 16, 0..=5) if suffix.is_none() => 8,
+        (1, 18, 0..=2) | (1, 19 | 20, 0..=4) if suffix.is_none() => 17,
+        (1, _, _) if (second, patch) >= (20, 5) => 21,
+        (26..=99, _, _) => 25,
         _ => return None,
     };
     let Some(suffix) = suffix else {
@@ -121,8 +142,19 @@ pub(super) fn target(id: &str) -> Option<(u32, &'static str)> {
     Some((major, "snapshot"))
 }
 
+pub(super) fn legacy_natives(id: &str, major: u32) -> bool {
+    major == 8 || (major == 17 && id.starts_with("1.18"))
+}
+
+fn available(id: &str, os: &str, arch: &str) -> Option<(u32, &'static str)> {
+    let (major, kind) = target(id)?;
+    crate::jre::runtime(major, os, arch)?;
+    // The 1.18 JRE also exists for ARM, but the client's LWJGL 3.2 jars do not.
+    (!legacy_natives(id, major) || arch == "x86_64").then_some((major, kind))
+}
+
 pub fn supported_id(id: &str) -> bool {
-    target(id).is_some()
+    available(id, std::env::consts::OS, std::env::consts::ARCH).is_some()
 }
 
 pub fn java_major(id: &str) -> Option<u32> {
@@ -253,7 +285,7 @@ pub fn catalog(cache: &Path, refresh: bool) -> Result<Vec<GameVersion>, String> 
             .map(|row| GameVersion {
                 id: row.id.into(),
                 kind: "release".into(),
-                supported: true,
+                supported: supported_id(row.id),
             })
             .collect()
     }))
@@ -300,9 +332,10 @@ fn metadata(
     id: &str,
     launcher: Option<&Path>,
 ) -> Result<(Release, Option<Download>), String> {
-    let (major, kind) = target(id).ok_or_else(|| format!("Unsupported Minecraft version: {id}"))?;
+    let (major, kind) = available(id, std::env::consts::OS, std::env::consts::ARCH)
+        .ok_or_else(|| format!("Unsupported Minecraft version: {id}"))?;
     let path = PathBuf::from(format!("versions/{id}/{id}.json"));
-    let bundled = BUNDLED.iter().find(|row| row.id == id);
+    let bundled = BUNDLED.iter().chain(&IMPORT_PINS).find(|row| row.id == id);
     let local = cache::read(cache, &path, VERSION_LIMIT).map_err(|e| e.to_string())?;
     let digest = |bytes: &[u8]| format!("{:x}", Sha1::digest(bytes));
     let local_sha1 = local.as_deref().map(digest);
@@ -351,7 +384,7 @@ fn metadata(
             }
             bytes
         };
-        let version = validated(id, &bytes)?;
+        let version = validated(id, &bytes, &Platform::host()?)?;
         if fetched {
             cache::write(cache, &path, &bytes).map_err(|e| e.to_string())?;
         }
@@ -376,4 +409,20 @@ fn metadata(
         },
         client,
     ))
+}
+
+#[cfg(test)]
+#[test]
+fn legacy_eligibility_requires_both_java_and_client_natives() {
+    for os in ["linux", "macos", "windows"] {
+        for id in ["1.13", "1.14.4", "1.15.2", "1.16.5", "1.18.2"] {
+            assert!(available(id, os, "x86_64").is_some(), "{id}/{os}");
+            assert!(available(id, os, "aarch64").is_none(), "{id}/{os}");
+        }
+        for id in ["1.19", "1.20.1", "1.20.4"] {
+            assert!(available(id, os, "x86_64").is_some(), "{id}/{os}");
+            assert_eq!(available(id, os, "aarch64").is_some(), os != "linux");
+            assert!(available(id, os, "x86").is_none());
+        }
+    }
 }

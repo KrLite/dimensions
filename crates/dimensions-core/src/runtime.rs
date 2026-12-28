@@ -1,5 +1,5 @@
 use crate::{
-    accounts, download, fabric, java, jre,
+    accounts, download, fabric, forge, java, jre,
     library::{self, Instance, Loader},
     manifest, microsoft, migration, neo, preferences, quilt,
 };
@@ -94,6 +94,7 @@ pub fn lock(root: &Path) -> Result<File, String> {
 struct Installation {
     java: PathBuf,
     libraries: Vec<PathBuf>,
+    natives: Vec<download::Artifact>,
     major: u32,
     index: String,
     kind: String,
@@ -105,15 +106,9 @@ fn libraries(
     vanilla: Vec<download::Artifact>,
 ) -> Result<Vec<download::Artifact>, String> {
     let mut overlay = match &row.loader {
-        Loader::Vanilla | Loader::NeoForge(_) => return Ok(vanilla),
+        Loader::Vanilla | Loader::NeoForge(_) | Loader::Forge(_) => return Ok(vanilla),
         Loader::Fabric(version) => fabric::resolve(cache, &row.version, version)?,
         Loader::Quilt(version) => quilt::resolve(cache, &row.version, version)?,
-        Loader::Forge(version) => {
-            return Err(format!(
-                "Unsupported Forge {version} for Minecraft {}",
-                row.version
-            ));
-        }
     };
     overlay.extend(vanilla);
     Ok(overlay)
@@ -138,19 +133,27 @@ fn install(
         fs::read(cache.join(file.path)).map_err(message)
     };
     let neo = neo::supported(row)?;
+    let forge = forge::supported(row)?;
     let release = manifest::resolve(cache, &row.version)?;
-    let (index, vanilla) = manifest::parse(&row.version, &read(release.artifact)?)?;
+    let (index, vanilla, natives) =
+        manifest::parse_for_launch(&row.version, &read(release.artifact)?)?;
     let assets = manifest::assets(&read(index)?)?;
+    if legacy_logging(&row.version, release.major) {
+        // Mojang's legacy Log4j builds require the patched layout; the later
+        // formatMsgNoLookups system property alone is ineffective here.
+        let file = download::Artifact {
+            path: "assets/log_configs/client-1.12.xml".into(),
+            url: "https://piston-data.mojang.com/v1/objects/bd65e7d2e3c237be76cfbef4c2405033d7f91521/client-1.12.xml".into(),
+            size: 888,
+            sha1: "bd65e7d2e3c237be76cfbef4c2405033d7f91521".into(),
+        };
+        download::fetch_game(cache, &[file], cancel, &|_, _, _, _| {}, mirror)?;
+    }
     let libraries = libraries(cache, row, vanilla)?;
     report(Phase::Java, 0, 0, 0, 0);
     let config = preferences::load(cache.parent().ok_or("Invalid runtime directory")?)?;
-    let path = if release.major == 21 {
-        config.java21
-    } else {
-        config.java25
-    };
-    let java = if !path.is_empty() {
-        java::configured(Path::new(&path), release.major)?
+    let java = if let Some(path) = row.java.configured(release.major, &config)? {
+        path
     } else if let Ok(path) = java::discover(cache, release.major) {
         path
     } else {
@@ -169,8 +172,12 @@ fn install(
         )
     };
     fetch(Phase::Libraries, &libraries)?;
-    let libraries = if neo {
-        neo::install(
+    if !natives.is_empty() {
+        fetch(Phase::Libraries, &natives)?;
+    }
+    let libraries = if neo || forge {
+        let patch = if neo { neo::install } else { forge::install };
+        patch(
             row,
             cache,
             &java,
@@ -185,10 +192,15 @@ fn install(
     Ok(Installation {
         java,
         libraries,
+        natives,
         major: release.major,
         index: release.index,
         kind: release.kind,
     })
+}
+
+fn legacy_logging(version: &str, major: u32) -> bool {
+    major == 8 || matches!(version, "1.18" | "1.18.1")
 }
 
 fn virtual_mac() -> bool {
@@ -241,6 +253,17 @@ fn command(
         cmd.arg("-XstartOnFirstThread");
     }
     cmd.arg("-Xms256m").arg(format!("-Xmx{}M", row.memory_mb));
+    cmd.args(&row.java.args);
+    if !install.natives.is_empty() {
+        let mut property = std::ffi::OsString::from("-Djava.library.path=");
+        property.push(temp.join("natives"));
+        cmd.arg(property);
+    }
+    if legacy_logging(&row.version, install.major) {
+        let mut property = std::ffi::OsString::from("-Dlog4j.configurationFile=");
+        property.push(cache.join("assets/log_configs/client-1.12.xml"));
+        cmd.arg(property);
+    }
     if install.major == 25 {
         cmd.args([
             "--enable-native-access=ALL-UNNAMED",
@@ -261,14 +284,16 @@ fn command(
                 "jdk.naming.dns/com.sun.jndi.dns=java.naming",
             ]);
         "net.neoforged.fml.startup.Client"
+    } else if forge::supported(row)? {
+        forge::jvm(&mut cmd, row, cache, &install.libraries)?;
+        forge::MAIN
     } else if matches!(row.loader, Loader::Quilt(_)) {
         quilt::MAIN
     } else if row.loader.supported_fabric()? {
-        cmd.args([
-            "-XX:+UnlockDiagnosticVMOptions",
-            "-XX:-UseBASE64Intrinsics",
-            "-DFabricMcEmu= net.minecraft.client.main.Main ",
-        ]);
+        if install.major >= 21 {
+            cmd.args(["-XX:+UnlockDiagnosticVMOptions", "-XX:-UseBASE64Intrinsics"]);
+        }
+        cmd.arg("-DFabricMcEmu= net.minecraft.client.main.Main ");
         "net.fabricmc.loader.impl.launch.knot.KnotClient"
     } else {
         "net.minecraft.client.main.Main"
@@ -290,17 +315,12 @@ fn command(
         cmd.arg("--wait-for-launcher");
     }
     if let Some((name, id)) = profile {
-        cmd.args([
-            main,
-            "--username",
-            name,
-            "--uuid",
-            id,
-            "--clientId",
-            microsoft::CLIENT_ID,
-            "--userType",
-            "msa",
-        ]);
+        cmd.args([main, "--username", name, "--uuid", id]);
+        if install.major == 8 {
+            cmd.args(["--userType", "mojang"]);
+        } else {
+            cmd.args(["--clientId", microsoft::CLIENT_ID, "--userType", "msa"]);
+        }
     } else {
         if !cfg!(windows) {
             cmd.stdin(Stdio::null());
@@ -308,7 +328,7 @@ fn command(
         cmd.args([main, "--demo", "--username", "Player", "--accessToken", "0"]);
     }
     if let Some(server) = server {
-        cmd.arg("--quickPlayMultiplayer").arg(server);
+        join::arguments(&mut cmd, &row.version, server);
     }
     cmd.args([
         "--version",
@@ -328,6 +348,7 @@ fn command(
         "--height",
         "540",
     ]);
+    forge::game_args(&mut cmd, row)?;
     if let Loader::NeoForge(version) = &row.loader {
         cmd.args([
             "--fml.neoForgeVersion",
@@ -558,6 +579,11 @@ pub fn run(
     let installed = download::cache_only(matches!(mode, Launch::Offline(_)), || {
         install(&cache, &row, mirror, cancel, report)
     })?;
+    let game = game_dir(root, id)?;
+    let temp = tempfile::tempdir_in(&game).map_err(message)?;
+    if !installed.natives.is_empty() {
+        manifest::extract_natives(&cache, &installed.natives, &temp.path().join("natives"))?;
+    }
     let identity = match mode {
         Launch::Verify => return Ok(()),
         Launch::Demo => None,
@@ -583,8 +609,6 @@ pub fn run(
     if cancel.load(Ordering::Acquire) {
         return Err("Cancelled".into());
     }
-    let game = game_dir(root, id)?;
-    let temp = tempfile::tempdir_in(&game).map_err(message)?;
     if cfg!(windows) || identity.is_some() {
         fs::write(
             temp.path().join("AuthenticatedLaunch.class"),
@@ -761,6 +785,7 @@ mod tests {
         Installation {
             java: "java".into(),
             libraries: vec![],
+            natives: vec![],
             major,
             kind: kind.into(),
             index: index.into(),
@@ -818,6 +843,64 @@ mod tests {
                     .contains("0.30.1")
             );
         });
+    }
+
+    #[test]
+    fn custom_jvm_options_are_separate_arguments_before_the_entry_point() {
+        let root = tempfile::tempdir().unwrap();
+        let mut row = instance(root.path(), &create_instance(root.path())).unwrap();
+        row.java.args = vec!["-XX:+UseG1GC".into(), "-Dmod.name=A B".into()];
+        let dir = root.path();
+        let cmd = command(
+            installation(25, "release", "34"),
+            &row,
+            dir,
+            dir,
+            dir,
+            None,
+            None,
+        )
+        .unwrap();
+        let args: Vec<_> = cmd.get_args().map(|s| s.to_str().unwrap()).collect();
+        let cp = args.iter().position(|&a| a == "-cp").unwrap();
+        assert!(
+            args[..cp]
+                .windows(3)
+                .any(|a| a == ["-Xmx2048M", "-XX:+UseG1GC", "-Dmod.name=A B"])
+        );
+    }
+
+    #[test]
+    fn legacy_clients_use_private_natives_and_the_patched_logging_layout() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let mut row = instance(dir, &create_instance(dir)).unwrap();
+        row.version = "1.16.5".into();
+        let mut install = installation(8, "release", "1.16");
+        let pin = download::cache_only(true, || manifest::resolve(dir, "26.3")).unwrap();
+        install.natives.push(pin.artifact);
+        let cmd = command(
+            install,
+            &row,
+            dir,
+            dir,
+            dir,
+            Some(("Player", "id")),
+            Some("localhost:22222"),
+        )
+        .unwrap();
+        let args: Vec<_> = cmd.get_args().map(|s| s.to_str().unwrap()).collect();
+        let native = format!("-Djava.library.path={}", dir.join("natives").display());
+        let logging = format!(
+            "-Dlog4j.configurationFile={}",
+            dir.join("assets/log_configs/client-1.12.xml").display()
+        );
+        assert!(args.contains(&native.as_str()) && args.contains(&logging.as_str()));
+        assert!(
+            args.windows(4)
+                .any(|a| a == ["--server", "localhost", "--port", "22222"])
+        );
+        assert!(!args.contains(&"--clientId") && !args.contains(&"--accessToken"));
     }
 
     #[test]

@@ -56,8 +56,9 @@ fn import(root: &Path, launcher: &Path, version: &str, fabric: Option<&str>) -> 
         buffer: [0; 64 * 1024],
     };
     let index = if let Some(bytes) = cache.json(&release.artifact)? {
-        let (index, classpath) = manifest::parse(version, &bytes).map_err(io::Error::other)?;
-        for file in classpath {
+        let (index, classpath, natives) =
+            manifest::parse_for_launch(version, &bytes).map_err(io::Error::other)?;
+        for file in classpath.into_iter().chain(natives) {
             // Prism stores the client as a Maven artifact rather than in versions/.
             let client = file.path.starts_with("versions").then(|| {
                 PathBuf::from(format!(

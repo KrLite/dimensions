@@ -28,6 +28,24 @@ pub(super) fn valid(server: &str) -> bool {
         })
 }
 
+pub(super) fn arguments(cmd: &mut std::process::Command, version: &str, server: &str) {
+    // Quick Play replaced --server/--port in 1.20. The address was validated
+    // before preparation, including brackets around IPv6 literals.
+    if version
+        .strip_prefix("1.")
+        .and_then(|v| v.split('.').next()?.parse::<u32>().ok())
+        .is_some_and(|minor| minor < 20)
+    {
+        let (host, port) = server
+            .rsplit_once(':')
+            .filter(|(_, port)| !port.contains(']'))
+            .unwrap_or((server, "25565"));
+        cmd.args(["--server", host, "--port", port]);
+    } else {
+        cmd.args(["--quickPlayMultiplayer", server]);
+    }
+}
+
 fn valid_port(port: &str) -> bool {
     port.len() <= 5
         && port.bytes().all(|b| b.is_ascii_digit())
@@ -55,6 +73,22 @@ mod tests {
         assert!(valid(&format!("{host}:25565")));
         assert!(!valid(&format!("{host}b")));
         assert!(!valid(&format!("{label}a.org")));
+    }
+
+    #[test]
+    fn legacy_join_keeps_literals_and_separates_ports() {
+        for (address, host, port) in [
+            ("localhost", "localhost", "25565"),
+            ("[::1]", "[::1]", "25565"),
+            ("[::1]:20000", "[::1]", "20000"),
+        ] {
+            let mut cmd = std::process::Command::new("java");
+            arguments(&mut cmd, "1.16.5", address);
+            assert!(cmd.get_args().eq(["--server", host, "--port", port]));
+            let mut modern = std::process::Command::new("java");
+            arguments(&mut modern, "1.20.1", address);
+            assert!(modern.get_args().eq(["--quickPlayMultiplayer", address]));
+        }
     }
 
     #[test]

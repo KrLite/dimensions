@@ -89,7 +89,7 @@ fn rejects_bad_profiles_before_building_paths_or_fetching_pins() {
         assert!(!valid_loader(loader));
     }
     for id in [
-        "1.20.4",
+        "1.20.4-invalid",
         "23w01a",
         "../26.3",
         "1.21.1%2f",

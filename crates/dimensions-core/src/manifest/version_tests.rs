@@ -28,6 +28,12 @@ pub(crate) fn test_catalog(root: &Path, id: &str, bytes: &[u8]) {
 
 #[test]
 fn eligibility_follows_java_transitions_and_mojang_version_syntax() {
+    for id in ["1.13", "1.13.1", "1.14.4", "1.15", "1.16.5"] {
+        assert_eq!(java_major(id), Some(8), "{id}");
+    }
+    for id in ["1.18", "1.18.2", "1.19.4", "1.20", "1.20.1", "1.20.4"] {
+        assert_eq!(java_major(id), Some(17), "{id}");
+    }
     for id in [
         "24w14a",
         "24w21b",
@@ -53,7 +59,14 @@ fn eligibility_follows_java_transitions_and_mojang_version_syntax() {
     }
     for id in [
         "",
-        "1.20.4",
+        "1.12.2",
+        "1.13.3",
+        "1.14.5",
+        "1.15.3",
+        "1.16.6",
+        "1.17.1",
+        "1.18.3",
+        "1.19.5",
         "1.20.4-rc1",
         "23w51b",
         "24w13a",
@@ -85,6 +98,9 @@ fn offline_catalog_keeps_order_kinds_and_incompatible_history() {
         entry("1.20.5", "release", HASH),
         entry("24w14potato", "snapshot", HASH),
         entry("1.20.4", "release", HASH),
+        entry("1.18.2", "release", HASH),
+        entry("1.17.1", "release", HASH),
+        entry("1.16.5", "release", HASH),
         entry("3D Shareware v1.34", "snapshot", HASH),
         entry("b1.8", "old_beta", HASH),
         entry("rd-132211", "old_alpha", HASH),
@@ -100,7 +116,10 @@ fn offline_catalog_keeps_order_kinds_and_incompatible_history() {
             ("26.1-snapshot-1", "snapshot", true),
             ("1.20.5", "release", true),
             ("24w14potato", "snapshot", false),
-            ("1.20.4", "release", false),
+            ("1.20.4", "release", true),
+            ("1.18.2", "release", cfg!(target_arch = "x86_64")),
+            ("1.17.1", "release", false),
+            ("1.16.5", "release", cfg!(target_arch = "x86_64")),
             ("3D Shareware v1.34", "snapshot", false),
             ("b1.8", "old_beta", false),
             ("rd-132211", "old_alpha", false),
@@ -144,6 +163,7 @@ fn offline_without_a_catalog_retains_all_three_original_pins() {
             ("26.4.1", 25, "36", 47_944),
             ("26.3", 25, "34", 45_476),
             ("1.21.11", 21, "29", 42_248),
+            ("1.20.1", 17, "5", 35_038),
         ] {
             let release = resolve(cache.path(), id).unwrap();
             assert_eq!(
@@ -154,6 +174,12 @@ fn offline_without_a_catalog_retains_all_three_original_pins() {
                 release.artifact.url,
                 format!("{META}/{}/{id}.json", release.artifact.sha1)
             );
+        }
+        if cfg!(target_arch = "x86_64") {
+            let release = resolve(cache.path(), "1.16.5").unwrap();
+            assert_eq!((release.major, release.index.as_str()), (8, "1.16"));
+        } else {
+            assert!(resolve(cache.path(), "1.16.5").is_err());
         }
         assert!(
             resolve(cache.path(), "1.20.5")

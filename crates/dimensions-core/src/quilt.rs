@@ -39,7 +39,7 @@ pub fn valid_loader(loader: &str) -> bool {
     release(loader).is_some()
 }
 
-fn compatible(java: u32, loader: &str) -> bool {
+pub(crate) fn compatible(java: u32, loader: &str) -> bool {
     // Meta also lists older loaders that cannot run without mappings.
     release(loader).is_some_and(|v| java < 25 || v >= [0, 30, 0])
 }

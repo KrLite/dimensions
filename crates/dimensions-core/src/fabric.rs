@@ -224,6 +224,10 @@ impl Profile<'_> {
     }
 }
 
+pub(crate) fn compatible(game: &str, loader: &str) -> bool {
+    Game::new(game).is_ok_and(|target| target.release(loader).is_some())
+}
+
 pub fn valid_loader(loader: &str) -> bool {
     meta::release(loader).is_some()
 }

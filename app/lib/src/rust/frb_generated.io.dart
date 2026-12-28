@@ -97,6 +97,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LaunchSettings dco_decode_launch_settings(dynamic raw);
 
   @protected
+  LauncherProfile dco_decode_launcher_profile(dynamic raw);
+
+  @protected
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
@@ -113,6 +116,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<InstanceLayout> dco_decode_list_instance_layout(dynamic raw);
+
+  @protected
+  List<LauncherProfile> dco_decode_list_launcher_profile(dynamic raw);
 
   @protected
   List<LocalPack> dco_decode_list_local_pack(dynamic raw);
@@ -315,6 +321,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LaunchSettings sse_decode_launch_settings(SseDeserializer deserializer);
 
   @protected
+  LauncherProfile sse_decode_launcher_profile(SseDeserializer deserializer);
+
+  @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
@@ -333,6 +342,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<InstanceLayout> sse_decode_list_instance_layout(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<LauncherProfile> sse_decode_list_launcher_profile(
     SseDeserializer deserializer,
   );
 
@@ -564,6 +578,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_launcher_profile(
+    LauncherProfile self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
@@ -587,6 +607,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_instance_layout(
     List<InstanceLayout> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_launcher_profile(
+    List<LauncherProfile> self,
     SseSerializer serializer,
   );
 

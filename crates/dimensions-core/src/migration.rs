@@ -25,65 +25,17 @@ pub struct Review {
     pub loader: String,
 }
 
-#[derive(Deserialize)]
-struct Pack {
-    #[serde(rename = "formatVersion")]
-    format_version: Option<u32>,
-    components: Vec<Component>,
-}
-
-#[derive(Deserialize)]
-struct Component {
-    uid: String,
-    #[serde(default)]
-    version: String,
-}
-
-fn components(json: &str) -> io::Result<(String, Option<String>)> {
-    let pack: Pack = serde_json::from_str(json)?;
-    if pack.format_version.is_some_and(|v| v != 1) {
-        return Err(io::Error::other("Unsupported mmc-pack.json format"));
-    }
-    let mut minecraft = None;
-    let mut fabric = None;
-    let mut intermediary = false;
-    for component in pack.components {
-        match component.uid.as_str() {
-            "net.minecraft" if minecraft.is_none() => {
-                if !manifest::supported_id(&component.version) {
-                    return Err(io::Error::other(format!(
-                        "Unsupported Minecraft version: {}",
-                        component.version
-                    )));
-                }
-                minecraft = Some(component.version);
-            }
-            "net.fabricmc.fabric-loader" if fabric.is_none() => {
-                if !crate::fabric::valid_loader(&component.version) {
-                    return Err(io::Error::other(format!(
-                        "Invalid Fabric Loader version: {}",
-                        component.version
-                    )));
-                }
-                fabric = Some(component.version);
-            }
-            "org.lwjgl3" => (),
-            "net.fabricmc.intermediary" => intermediary = true,
-            uid => {
-                return Err(io::Error::other(format!(
-                    "Unsupported or duplicate instance component: {uid}"
-                )));
-            }
-        }
-    }
-    if intermediary && fabric.is_none() {
-        return Err(io::Error::other("Missing Fabric Loader version"));
-    }
-    Ok((
-        minecraft.ok_or_else(|| io::Error::other("Missing Minecraft version"))?,
-        fabric,
-    ))
-}
+mod local;
+mod mmc;
+mod modrinth;
+mod official;
+mod sources;
+use sources::{Candidate, read_metadata, safe_component};
+pub use sources::{
+    Profile, import, import_selected, inspect, inspect_profile, profiles, validate_destination,
+};
+#[cfg(test)]
+use {mmc::components, sources::import_with};
 
 fn instance_name(cfg: &str) -> io::Result<String> {
     let mut general = true;
@@ -101,6 +53,31 @@ fn instance_name(cfg: &str) -> io::Result<String> {
     Err(io::Error::other("Missing instance name in instance.cfg"))
 }
 
+// Derived Serde structs also accept positional arrays. Launcher descriptors
+// require actual JSON objects so an unrelated format cannot be misidentified.
+struct Object<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
+        use std::marker::PhantomData;
+
+        struct Map<T>(PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for Map<T> {
+            type Value = Object<T>;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a JSON object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                T::deserialize(MapAccessDeserializer::new(map)).map(Object)
+            }
+        }
+        d.deserialize_map(Map(PhantomData))
+    }
+}
+
 #[derive(PartialEq, Eq, Hash)]
 struct Stamp {
     directory: bool,
@@ -108,6 +85,8 @@ struct Stamp {
     modified: SystemTime,
     #[cfg(unix)]
     identity: (u64, u64, i64, i64),
+    #[cfg(windows)]
+    created: SystemTime,
 }
 
 impl Stamp {
@@ -131,6 +110,8 @@ impl Stamp {
             directory: meta.is_dir(),
             len: meta.len(),
             modified: meta.modified()?,
+            #[cfg(windows)]
+            created: meta.created()?,
             #[cfg(unix)]
             // NSOpenPanel can update folder attributes after selection. Track
             // directory identity and mtime, but reserve ctime for file changes.
@@ -198,8 +179,12 @@ impl Stamp {
 }
 
 fn descriptor(path: &Path) -> io::Result<(String, Stamp)> {
+    metadata_text(path, 1024 * 1024)
+}
+
+fn metadata_text(path: &Path, limit: u64) -> io::Result<(String, Stamp)> {
     let stamp = Stamp::read(path)?;
-    if stamp.directory || stamp.len > 1024 * 1024 {
+    if stamp.directory || stamp.len > limit {
         return Err(io::Error::other(format!(
             "Invalid instance file: {}",
             path.display()
@@ -288,6 +273,11 @@ impl Contents {
                         | "downloads"
                         | "auth"
                         | "oauth"
+                        | "reauth"
+                        | "authme"
+                        | "ias"
+                        | "authlib"
+                        | "microsoftauth"
                         | "session"
                         | "sessions"
                 )
@@ -429,10 +419,9 @@ impl Tree {
                 if relative
                     .parent()
                     .is_some_and(|p| p.as_os_str().eq_ignore_ascii_case("saves"))
+                    && let Some(lock) = crate::worlds::lock_session(&path.join("session.lock"))?
                 {
-                    if let Some(lock) = crate::worlds::lock_session(&path.join("session.lock"))? {
-                        world_locks.push(lock);
-                    }
+                    world_locks.push(lock);
                 }
                 if !relative.as_os_str().is_empty() {
                     fs::create_dir(destination.join(relative))?;
@@ -453,99 +442,12 @@ impl Tree {
     }
 }
 
-#[derive(Hash)]
-struct Prism {
-    folder: Stamp,
-    pack: Stamp,
-    cfg: Stamp,
-    game: PathBuf,
-    tree: Tree,
-    name: String,
-    version: String,
-    fabric: Option<String>,
-    memory: Option<u32>,
-}
-
-impl Prism {
-    fn read(source: &Path) -> io::Result<Self> {
-        let folder = Stamp::directory(source)?;
-        let (json, pack) = descriptor(&source.join("mmc-pack.json"))?;
-        let (version, fabric) = components(&json)?;
-        let (settings, cfg) = descriptor(&source.join("instance.cfg"))?;
-        let name = instance_name(&settings)?;
-        let hidden = source.join(".minecraft");
-        let plain = source.join("minecraft");
-        let game = match (hidden.try_exists()?, plain.try_exists()?) {
-            (true, false) => hidden,
-            (false, true) => plain,
-            _ => {
-                return Err(io::Error::other(
-                    "Select an instance with one Minecraft directory",
-                ));
-            }
-        };
-        Stamp::directory(&game)?;
-        let tree = Tree::scan(&game, Contents::Instance)?;
-        let setting = |key: &str| {
-            settings
-                .lines()
-                .filter_map(|l| l.split_once('='))
-                .find(|(k, _)| k.trim() == key)
-                .map(|(_, v)| v.trim())
-        };
-        let memory = if setting("OverrideMemory") == Some("true") {
-            setting("MaxMemAlloc")
-                .and_then(|s| s.parse().ok())
-                .filter(|m| (1024..=32768).contains(m))
-        } else {
-            None
-        };
-        Ok(Self {
-            folder,
-            pack,
-            cfg,
-            game,
-            tree,
-            name,
-            version,
-            fabric,
-            memory,
-        })
-    }
-
-    fn fingerprint(&self) -> u64 {
-        let mut hash = DefaultHasher::new();
-        self.hash(&mut hash);
-        hash.finish()
-    }
-
-    fn verify(&self, source: &Path) -> io::Result<()> {
-        self.folder.verify(source)?;
-        self.pack.verify(&source.join("mmc-pack.json"))?;
-        self.cfg.verify(&source.join("instance.cfg"))
-    }
-}
-
-pub fn inspect(source: &Path) -> Result<Review, String> {
-    let source = source_path(source).map_err(message)?;
-    let prism = Prism::read(&source).map_err(message)?;
-    prism.verify(&source).map_err(message)?;
-    Ok(Review {
-        fingerprint: prism.fingerprint().to_string(),
-        name: prism.name,
-        version: prism.version,
-        fabric: prism.fabric.is_some(),
-        files: prism.tree.files,
-        bytes: prism.tree.bytes,
-        loader: prism.fabric.unwrap_or_default(),
-    })
-}
-
 fn message(error: io::Error) -> String {
     error.to_string()
 }
 
 fn source_path(path: &Path) -> io::Result<PathBuf> {
+    crate::preferences::checked_metadata(path)?;
     Stamp::directory(path)?;
     path.canonicalize()
 }
@@ -572,46 +474,6 @@ fn directory(path: &Path) -> io::Result<()> {
     fs::create_dir_all(path)?;
     Stamp::directory(path)?;
     Ok(())
-}
-
-pub fn import(root: &Path, source: &Path, name: String, review: &str) -> Result<Instance, String> {
-    import_with(root, source, name, review, crate::prepare_instance)
-}
-
-fn import_with(
-    root: &Path,
-    source: &Path,
-    name: String,
-    review: &str,
-    prepare: impl FnOnce(&Path, &str, &Loader) -> Result<(), String>,
-) -> Result<Instance, String> {
-    let source = source_path(source).map_err(message)?;
-    separate(&source, root).map_err(message)?;
-    let mut prism = Prism::read(&source).map_err(message)?;
-    if prism.fingerprint().to_string() != review {
-        return Err(CHANGED.into());
-    }
-    directory(root).map_err(message)?;
-    let games = runtime::games_root(root)?;
-    separate(&source, &games).map_err(message)?;
-    let loader = prism.fabric.take().map_or(Loader::Vanilla, Loader::Fabric);
-    let version = std::mem::take(&mut prism.version);
-    let memory = prism
-        .memory
-        .unwrap_or(crate::preferences::load(root)?.memory_mb);
-    publish(
-        root,
-        &games,
-        &prism.game,
-        &prism.tree,
-        None,
-        |stage| {
-            let row = library::create_with_memory(stage, name, version, loader, memory)?;
-            prepare(&root.join("runtime"), &row.version, &row.loader)?;
-            Ok(row)
-        },
-        || prism.verify(&source),
-    )
 }
 
 fn optional(path: &Path) -> io::Result<Option<Stamp>> {
@@ -1702,7 +1564,7 @@ mod tests {
         fs::write(
             src.join("mmc-pack.json"),
             r#"{"components":[
-            {"uid":"net.fabricmc.fabric-loader","version":"0.16.14"},
+            {"uid":"net.fabricmc.fabric-loader","version":"0.17.3"},
             {"uid":"net.fabricmc.intermediary"},
             {"uid":"net.minecraft","version":"1.21.11"}
         ]}"#,
@@ -1710,13 +1572,14 @@ mod tests {
         .unwrap();
         let review = inspect(&src).unwrap();
         assert!(review.fabric);
-        assert_eq!(review.loader, "0.16.14");
+        assert_eq!(review.loader, "0.17.3");
         let expected = Loader::Fabric(review.loader);
         let result = import_with(
             &root,
             &src,
             review.name.clone(),
             &review.fingerprint,
+            false,
             |runtime, game, loader| {
                 assert_eq!(runtime, root.join("runtime"));
                 assert_eq!(game, "1.21.11");
@@ -1731,6 +1594,7 @@ mod tests {
             &src,
             review.name,
             &review.fingerprint,
+            false,
             |_, _, loader| {
                 assert_eq!(loader, &expected);
                 Ok(())

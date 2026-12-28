@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `data`, `game`, `instance`, `instances_by_kind`, `launch_mode`, `local_packs`, `mod_game`, `mod_plan`, `profiles`, `projects`, `releases`, `run`, `sample`, `selected_loader`, `skin_path`, `storage`, `world_game`
+// These functions are ignored because they are not marked as `pub`: `data`, `game`, `instance`, `instances_by_kind`, `launch_mode`, `local_packs`, `migration_review`, `mod_game`, `mod_plan`, `profiles`, `projects`, `releases`, `run`, `sample`, `selected_loader`, `skin_path`, `storage`, `world_game`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Meter`
 
 Future<List<RecentProject>> recentProjects({required bool preview}) =>
@@ -70,6 +70,17 @@ Future<void> saveDownloadSettings({
 
 Future<BigInt> downloadCacheBytes({required bool preview}) =>
     RustLib.instance.api.crateApiDownloadCacheBytes(preview: preview);
+
+Future<List<LauncherProfile>> launcherProfiles({required String source}) =>
+    RustLib.instance.api.crateApiLauncherProfiles(source: source);
+
+Future<MigrationReview> inspectLauncherProfile({
+  required String source,
+  required String key,
+}) => RustLib.instance.api.crateApiInspectLauncherProfile(
+  source: source,
+  key: key,
+);
 
 Future<MigrationReview> inspectLauncher({required String source}) =>
     RustLib.instance.api.crateApiInspectLauncher(source: source);
@@ -1096,6 +1107,53 @@ class LaunchSettings {
           height == other.height &&
           fullscreen == other.fullscreen &&
           minMemoryMb == other.minMemoryMb;
+}
+
+class LauncherProfile {
+  final String key;
+  final String name;
+  final String format;
+  final String version;
+  final String loader;
+  final String loaderVersion;
+  final bool shared;
+  final bool canReuse;
+
+  const LauncherProfile({
+    required this.key,
+    required this.name,
+    required this.format,
+    required this.version,
+    required this.loader,
+    required this.loaderVersion,
+    required this.shared,
+    required this.canReuse,
+  });
+
+  @override
+  int get hashCode =>
+      key.hashCode ^
+      name.hashCode ^
+      format.hashCode ^
+      version.hashCode ^
+      loader.hashCode ^
+      loaderVersion.hashCode ^
+      shared.hashCode ^
+      canReuse.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LauncherProfile &&
+          runtimeType == other.runtimeType &&
+          key == other.key &&
+          name == other.name &&
+          format == other.format &&
+          version == other.version &&
+          loader == other.loader &&
+          loaderVersion == other.loaderVersion &&
+          shared == other.shared &&
+          canReuse == other.canReuse;
 }
 
 class LocalPack {

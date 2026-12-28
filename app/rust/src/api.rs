@@ -1,7 +1,6 @@
 use crate::frb_generated::StreamSink;
 use dimensions_core::{
     accounts, assets, curseforge, library, migration, modrinth, mods, network, pack, preferences,
-    reuse,
     runtime::{self, Phase},
     worlds,
 };
@@ -211,6 +210,37 @@ pub fn download_cache_bytes(preview: bool) -> Result<u64, String> {
     network::cache_size(&data(preview)?)
 }
 
+pub struct LauncherProfile {
+    pub key: String,
+    pub name: String,
+    pub format: String,
+    pub version: String,
+    pub loader: String,
+    pub loader_version: String,
+    pub shared: bool,
+    pub can_reuse: bool,
+}
+
+pub fn launcher_profiles(source: String) -> Result<Vec<LauncherProfile>, String> {
+    Ok(migration::profiles(Path::new(&source))?
+        .into_iter()
+        .map(|p| LauncherProfile {
+            key: p.key,
+            name: p.name,
+            format: p.format.into(),
+            version: p.version,
+            loader: p.loader.name().into(),
+            loader_version: p.loader.version().unwrap_or_default().into(),
+            shared: p.shared,
+            can_reuse: p.can_reuse,
+        })
+        .collect())
+}
+
+pub fn inspect_launcher_profile(source: String, key: String) -> Result<MigrationReview, String> {
+    migration::inspect_profile(Path::new(&source), &key).map(migration_review)
+}
+
 pub struct MigrationReview {
     pub fingerprint: String,
     pub name: String,
@@ -222,8 +252,11 @@ pub struct MigrationReview {
 }
 
 pub fn inspect_launcher(source: String) -> Result<MigrationReview, String> {
-    let review = migration::inspect(Path::new(&source))?;
-    Ok(MigrationReview {
+    migration::inspect(Path::new(&source)).map(migration_review)
+}
+
+fn migration_review(review: migration::Review) -> MigrationReview {
+    MigrationReview {
         fingerprint: review.fingerprint,
         name: review.name,
         version: review.version,
@@ -231,7 +264,7 @@ pub fn inspect_launcher(source: String) -> Result<MigrationReview, String> {
         loader: review.loader,
         files: review.files,
         bytes: review.bytes as i64,
-    })
+    }
 }
 
 pub fn import_launcher(
@@ -242,28 +275,12 @@ pub fn import_launcher(
     fingerprint: String,
 ) -> Result<Instance, String> {
     let root = data(preview)?;
-    let _stable = storage(&root, false)?;
     let source = Path::new(&source);
+    migration::validate_destination(&root, source)?;
+    let _stable = storage(&root, false)?;
     network::with_settings(&root, || {
-        if reuse {
-            let launcher = source
-                .parent()
-                .filter(|parent| parent.ends_with("instances"))
-                .and_then(Path::parent)
-                .ok_or("Select a folder under the launcher's instances directory")?;
-            let review = migration::inspect(source)?;
-            if review.fingerprint != fingerprint {
-                return Err("Source changed. Review it again.".into());
-            }
-            let _lock = runtime::lock(&root)?;
-            reuse::reuse(
-                &root,
-                launcher,
-                &review.version,
-                review.fabric.then_some(review.loader.as_str()),
-            )?;
-        }
-        migration::import(&root, source, name, &fingerprint).map(|row| instance(&root, row))
+        migration::import_selected(&root, source, name, &fingerprint, reuse)
+            .map(|row| instance(&root, row))
     })
 }
 

@@ -242,7 +242,14 @@ pub(super) fn discover(
             let old = saved.get(&id);
             let level = match previous.level(&id, &path.join("level.dat"), old) {
                 Ok(level) => level,
-                Err(e) if e.kind() == ErrorKind::NotFound => continue,
+                Err(e) if e.kind() == ErrorKind::NotFound => {
+                    // Minecraft rotates level.dat during a save. A missing file
+                    // is not evidence that the known directory was removed.
+                    if old.is_some() {
+                        clean = false;
+                    }
+                    continue;
+                }
                 Err(_) => {
                     clean = false;
                     continue;

@@ -3,6 +3,7 @@ use crate::{
     manifest, runtime,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, Metadata},
     hash::{DefaultHasher, Hash, Hasher},
@@ -170,11 +171,19 @@ impl Stamp {
         Ok(file.take(self.len.saturating_add(1)))
     }
 
-    fn copy(&self, path: &Path, mut out: File) -> io::Result<()> {
+    fn copy(&self, path: &Path, mut out: &File) -> io::Result<()> {
         if io::copy(&mut self.open(path)?, &mut out)? != self.len {
             return Err(io::Error::other(CHANGED));
         }
         Ok(())
+    }
+
+    fn digest(&self, path: &Path) -> io::Result<[u8; 32]> {
+        let mut hash = Sha256::new();
+        if io::copy(&mut self.open(path)?, &mut hash)? != self.len {
+            return Err(io::Error::other(CHANGED));
+        }
+        Ok(hash.finalize().into())
     }
 }
 
@@ -203,6 +212,7 @@ enum Contents {
     Inputs,
     Archive,
     Worlds,
+    Verbatim,
 }
 
 impl Contents {
@@ -285,17 +295,18 @@ impl Contents {
     }
 }
 
-// A mod may save a private world outside saves/. Never discard such a player
-// just because its world is not in the list of normal archived outputs.
-fn preserve_unknown_world(path: &Path, depth: usize) -> io::Result<()> {
+pub(crate) fn world_marker(name: &std::ffi::OsStr) -> bool {
+    name.eq_ignore_ascii_case("level.dat") || name.eq_ignore_ascii_case("level.dat_old")
+}
+
+// A mod may save a private world anywhere, including in otherwise ignored data.
+pub(crate) fn preserve_unknown_world(path: &Path, depth: usize) -> io::Result<()> {
     if depth > 64 {
         return Err(io::Error::other(
             "Instance directory nesting exceeds 64 levels",
         ));
     }
-    if path.file_name().is_some_and(|name| {
-        name.eq_ignore_ascii_case("level.dat") || name.eq_ignore_ascii_case("level.dat_old")
-    }) {
+    if path.file_name().is_some_and(world_marker) {
         return Err(io::Error::other(format!(
             "Move the world at {} to a safe location before discarding this player",
             path.display()
@@ -345,7 +356,9 @@ impl Tree {
             let mut pending = Vec::new();
             for entry in fs::read_dir(&path)? {
                 let entry = entry?;
-                if depth > 0 && matches!(contents, Contents::Archive | Contents::Worlds) {
+                if matches!(contents, Contents::Verbatim)
+                    || depth > 0 && matches!(contents, Contents::Archive | Contents::Worlds)
+                {
                     // World data is opaque, including mod-specific files named like caches.
                     if matches!(contents, Contents::Worlds)
                         && depth == 2
@@ -385,7 +398,7 @@ impl Tree {
                 if matches!(contents, Contents::Inputs) {
                     // A mod's world can have any folder name. Don't visit siblings
                     // until we know there's no level.dat in this directory.
-                    if matches!(name, "level.dat" | "level.dat_old") {
+                    if world_marker(name.as_ref()) {
                         return Ok(());
                     }
                     pending.push(entry);
@@ -410,7 +423,7 @@ impl Tree {
         Ok(())
     }
 
-    fn copy(&self, game: &Path, destination: &Path) -> io::Result<()> {
+    fn copy(&self, game: &Path, destination: &Path, discard: bool) -> io::Result<Vec<File>> {
         let mut world_locks = Vec::new();
         for (path, stamp) in &self.entries {
             let relative = path.strip_prefix(game).map_err(io::Error::other)?;
@@ -420,7 +433,11 @@ impl Tree {
                     .parent()
                     .is_some_and(|p| p.as_os_str().eq_ignore_ascii_case("saves"))
                 {
-                    world_locks.push(crate::runtime::world_lease::read(path)?);
+                    world_locks.push(if discard {
+                        runtime::world_lease::write(path)?
+                    } else {
+                        runtime::world_lease::read(path)?
+                    });
                     if let Some(lock) = crate::worlds::lock_session(&path.join("session.lock"))? {
                         world_locks.push(lock);
                     }
@@ -429,10 +446,56 @@ impl Tree {
                     fs::create_dir(destination.join(relative))?;
                 }
             } else {
-                stamp.copy(path, File::create_new(destination.join(relative))?)?;
+                let output = File::create_new(destination.join(relative))?;
+                stamp.copy(path, &output)?;
+                if discard {
+                    output.sync_all()?;
+                }
             }
         }
-        Ok(())
+        Ok(world_locks)
+    }
+
+    // Scan the destination without source exclusions: even an extra empty folder
+    // or session.lock means this is not the archive we just wrote.
+    fn verify_archive(&self, game: &Path, archive: &Path) -> io::Result<Self> {
+        let copied = Self::scan(archive, Contents::Verbatim)?;
+        if copied.entries.len() != self.entries.len() {
+            return Err(io::Error::other(CHANGED));
+        }
+        for ((path, stamp), (to, output)) in self.entries.iter().zip(&copied.entries).rev() {
+            if path.strip_prefix(game).unwrap() != to.strip_prefix(archive).unwrap()
+                || stamp.directory != output.directory
+            {
+                return Err(io::Error::other(CHANGED));
+            }
+            if stamp.directory {
+                sync_directory(to)?;
+            } else if stamp.len != output.len || stamp.digest(path)? != output.digest(to)? {
+                return Err(io::Error::other(format!(
+                    "Archive verification failed: {}",
+                    to.display()
+                )));
+            }
+        }
+        copied.verify()?;
+        Ok(copied)
+    }
+
+    fn verify_moved(&self, from: &Path, to: &Path, contents: Contents) -> io::Result<()> {
+        let moved = Self::scan(to, contents)?;
+        if self.entries.len() != moved.entries.len()
+            || self
+                .entries
+                .iter()
+                .zip(&moved.entries)
+                .any(|((a, before), (b, after))| {
+                    before != after || a.strip_prefix(from).unwrap() != b.strip_prefix(to).unwrap()
+                })
+        {
+            return Err(io::Error::other(CHANGED));
+        }
+        moved.verify()
     }
 
     fn verify(&self) -> io::Result<()> {
@@ -780,49 +843,231 @@ pub fn develop(
 }
 
 pub fn discard(root: &Path, id: &str) -> Result<(), String> {
-    let (game, _lock) = locked_game(root, id)?;
-    let row = runtime::instance(root, id)?;
-    let identity = development(root, &row)?.ok_or("Not a development instance")?;
-    // A marker matching an ordinary offline name must not authorize deletion.
-    if row.name != identity.0
-        || !matches!(
-            row.name.as_bytes(),
-            [b'D', b'e', b'v', b'1'..=b'4', suffix @ ..]
-                if suffix.len() == 12 && suffix.iter().all(u8::is_ascii_hexdigit)
-        )
+    Discard::stage(root, id)?.commit()
+}
+
+// TempDir otherwise removes whatever happens to be at its path on failure.
+struct StagedArchive {
+    dir: TempDir,
+    original: Stamp,
+}
+
+impl StagedArchive {
+    fn new(parent: &Path) -> io::Result<Self> {
+        let dir = tempfile::tempdir_in(parent)?;
+        let original = Stamp::directory(dir.path())?;
+        Ok(Self { dir, original })
+    }
+
+    fn path(&self) -> &Path {
+        self.dir.path()
+    }
+
+    fn owns_directory(&self) -> bool {
+        let Ok(current) = Stamp::directory(self.path()) else {
+            return false;
+        };
+        #[cfg(unix)]
+        return self.original.identity == current.identity;
+        #[cfg(windows)]
+        return self.original.created == current.created;
+        #[cfg(not(any(unix, windows)))]
+        false
+    }
+}
+
+impl Drop for StagedArchive {
+    fn drop(&mut self) {
+        if !self.owns_directory() {
+            self.dir.disable_cleanup(true);
+        }
+    }
+}
+
+struct Discard<'a> {
+    root: &'a Path,
+    row: Instance,
+    identity: (String, Option<String>),
+    guard: GameGuard,
+    data: Tree,
+    archive: Option<StagedArchive>,
+    _worlds: Vec<File>,
+}
+
+impl<'a> Discard<'a> {
+    fn stage(root: &'a Path, id: &str) -> Result<Self, String> {
+        let (game, lock) = locked_game(root, id)?;
+        let row = library::removal_instance(&root.join("instances"), id)?;
+        let identity = development(root, &row)?.ok_or("Not a development instance")?;
+        // A marker matching an ordinary offline name must not authorize deletion.
+        if row.archived
+            || !matches!(
+                row.name.as_bytes(),
+                [b'D', b'e', b'v', b'1'..=b'4', suffix @ ..]
+                    if suffix.len() == 12 && suffix.iter().all(u8::is_ascii_hexdigit)
+            )
+        {
+            return Err("Development player does not match instance".into());
+        }
+        let dir = root.join("development");
+        separate(game.parent().unwrap(), &dir).map_err(message)?;
+        let data = Tree::scan(&game, Contents::Archive).map_err(message)?;
+        let (archive, worlds) = if data.entries.len() > 1 {
+            let stage = StagedArchive::new(&dir).map_err(message)?;
+            let worlds = data.copy(&game, stage.path(), true).map_err(message)?;
+            (Some(stage), worlds)
+        } else {
+            (None, Vec::new())
+        };
+        Ok(Self {
+            root,
+            row,
+            identity,
+            guard: GameGuard {
+                game,
+                lock: Some(lock),
+            },
+            data,
+            archive,
+            _worlds: worlds,
+        })
+    }
+
+    fn commit(self) -> Result<(), String> {
+        let game = &self.guard.game;
+        let id = &self.row.id;
+        let dir = self.root.join("development");
+        let instances = self.root.join("instances");
+        let archive = dir.join(id);
+        let hidden = game.with_file_name(format!(".discarded-{id}"));
+        let mut moves = Vec::with_capacity(4);
+        let verified = if let Some(stage) = &self.archive {
+            if !stage.owns_directory() {
+                return Err(CHANGED.into());
+            }
+            let copy = self
+                .data
+                .verify_archive(game, stage.path())
+                .map_err(message)?;
+            moves.push((stage.path().to_owned(), archive.clone()));
+            Some(copy)
+        } else {
+            None
+        };
+        self.data.verify().map_err(message)?;
+        let _library = library::lock(&instances).map_err(message)?;
+        self.guard.verify().map_err(message)?;
+        if development(self.root, &self.row)? != Some(self.identity)
+            || runtime::games_root(self.root)?.join(id) != *game
+            || library::removal_instance(&instances, id)? != self.row
+        {
+            return Err(CHANGED.into());
+        }
+        // Each rename stays on its own volume. Publish the archive first, hide the
+        // record before the game, and keep all three originals even after success.
+        let filename = format!("{id}.json");
+        let held = format!(".discarded-{filename}");
+        moves.push((instances.join(&filename), instances.join(&held)));
+        moves.push((game.clone(), hidden.clone()));
+        moves.push((dir.join(filename), dir.join(held)));
+        quarantine(&moves, || {
+            if optional(game)?.is_some() {
+                return Err(io::Error::other(CHANGED));
+            }
+            self.data.verify_moved(game, &hidden, Contents::Archive)?;
+            if let (Some(copy), Some(stage)) = (&verified, &self.archive) {
+                copy.verify_moved(stage.path(), &archive, Contents::Verbatim)?;
+            }
+            Ok(())
+        })
+        .map_err(message)
+    }
+}
+
+fn quarantine(
+    moves: &[(PathBuf, PathBuf)],
+    verify: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    let mut moved = 0;
+    let result = (|| {
+        for (from, to) in moves {
+            move_new(from, to)?;
+            moved += 1;
+            sync_directory(to.parent().unwrap())?;
+        }
+        verify()
+    })();
+    if let Err(error) = result {
+        for (from, to) in moves[..moved].iter().rev() {
+            // Never republish the record if its game could not be put back.
+            if let Err(rollback) =
+                move_new(to, from).and_then(|()| sync_directory(from.parent().unwrap()))
+            {
+                return Err(io::Error::other(format!(
+                    "{error}; rollback failed: {rollback}. Recover from {}",
+                    to.display()
+                )));
+            }
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn sync_directory(_path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    File::open(_path)?.sync_all()?;
+    Ok(())
+}
+
+// Neither quarantine nor rollback may replace a racing file or empty directory.
+fn move_new(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
-        return Err("Development player does not match instance".into());
+        use std::{ffi::CString, os::unix::ffi::OsStrExt};
+        let from = CString::new(from.as_os_str().as_bytes())?;
+        let to = CString::new(to.as_os_str().as_bytes())?;
+        // SAFETY: Both C strings live through the synchronous rename.
+        #[cfg(target_os = "macos")]
+        let result = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
+        #[cfg(target_os = "linux")]
+        let result = unsafe {
+            libc::renameat2(
+                libc::AT_FDCWD,
+                from.as_ptr(),
+                libc::AT_FDCWD,
+                to.as_ptr(),
+                libc::RENAME_NOREPLACE,
+            )
+        };
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
     }
-    let dir = root.join("development");
-    separate(game.parent().unwrap(), &dir).map_err(message)?;
-    let data = Tree::scan(&game, Contents::Archive).map_err(message)?;
-    let archive = if data.entries.len() > 1 {
-        Some(stage_game(&dir, id, &game, &data).map_err(message)?)
-    } else {
-        None
-    };
-    data.verify().map_err(message)?;
-    if development(root, &row)? != Some(identity)
-        || runtime::games_root(root)?.join(id) != game
-        || runtime::instance(root, id)? != row
+    #[cfg(windows)]
     {
-        return Err(CHANGED.into());
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
+        let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+        let from = wide(from);
+        let to = wide(to);
+        // SAFETY: Both paths are NUL-terminated. No replace or cross-volume flags.
+        if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } != 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
     }
-    // Stop new launches before deleting the locked game. Keep the marker until
-    // its game is gone, and never delete player data before securing a copy.
-    let filename = format!("{id}.json");
-    fs::remove_file(root.join("instances").join(&filename)).map_err(message)?;
-    if let Some(archive) = archive {
-        let _ = archive.keep();
-    }
-    fs::remove_dir_all(game).map_err(message)?;
-    fs::remove_file(dir.join(filename)).map_err(message)
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+    Err(io::Error::other("Exclusive folder moves are not supported"))
 }
 
 fn stage_game(games: &Path, id: &str, source: &Path, tree: &Tree) -> io::Result<TempDir> {
     // Reserve the exact UUID exclusively on the destination volume.
     let game = Builder::new().prefix(id).rand_bytes(0).tempdir_in(games)?;
-    tree.copy(source, game.path())?;
+    tree.copy(source, game.path(), false)?;
     Ok(game)
 }
 
@@ -869,7 +1114,7 @@ fn publish(
             .tempfile_in(root.join("covers"))
             .map_err(message)?;
         let (output, guard) = file.into_parts();
-        stamp.copy(path, output).map_err(message)?;
+        stamp.copy(path, &output).map_err(message)?;
         copied_cover = Some(guard);
     }
     tree.verify().map_err(message)?;
@@ -1334,6 +1579,127 @@ mod tests {
     }
 
     #[test]
+    fn discard_rejects_same_size_corruption_and_inventory_changes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let base = source(root);
+        let row = &develop(root, &base.id, 2, 2048, None).unwrap()[0];
+        let game = runtime::game_dir(root, &row.id).unwrap();
+        let level = "saves/Valley/level.dat";
+        write_files(&game, &[level]);
+        fs::create_dir(game.join("saves/Valley/empty")).unwrap();
+        for change in ["bytes", "empty", "extra"] {
+            let pending = Discard::stage(root, &row.id).unwrap();
+            let copy = pending.archive.as_ref().unwrap().path();
+            match change {
+                "bytes" => fs::write(copy.join(level), vec![0; level.len()]).unwrap(),
+                "empty" => fs::rename(copy.join("saves/Valley/empty"), copy.join("other")).unwrap(),
+                _ => fs::write(copy.join("saves/Valley/session.lock"), "extra").unwrap(),
+            }
+            assert!(pending.commit().is_err(), "{change}");
+            assert_eq!(fs::read_to_string(game.join(level)).unwrap(), level);
+            assert_eq!(runtime::instance(root, &row.id).unwrap(), *row);
+            assert!(development(root, row).unwrap().is_some());
+            assert!(!root.join("development").join(&row.id).exists());
+        }
+    }
+
+    #[test]
+    fn failed_discard_never_cleans_up_a_replacement_archive_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let base = source(root);
+        let row = &develop(root, &base.id, 2, 2048, None).unwrap()[0];
+        let game = runtime::game_dir(root, &row.id).unwrap();
+        write_files(&game, &["servers.dat"]);
+        let pending = Discard::stage(root, &row.id).unwrap();
+        let stage = pending.archive.as_ref().unwrap().path();
+        fs::rename(stage, root.join("moved")).unwrap();
+        let replacement = stage.join("unrelated");
+        fs::create_dir(stage).unwrap();
+        fs::write(&replacement, "keep").unwrap();
+        assert!(pending.commit().is_err());
+        assert_eq!(fs::read(replacement).unwrap(), b"keep");
+        assert_eq!(fs::read(game.join("servers.dat")).unwrap(), b"servers.dat");
+    }
+
+    #[test]
+    fn discard_holds_world_leases_and_rolls_back_late_writes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let base = source(root);
+        let row = &develop(root, &base.id, 2, 2048, None).unwrap()[0];
+        let game = runtime::game_dir(root, &row.id).unwrap();
+        let world = game.join("saves/Valley");
+        write_files(
+            &game,
+            &[
+                "saves/Valley/level.dat",
+                "saves/Valley/session.lock",
+                "custom/mod/data",
+            ],
+        );
+        let reader = runtime::world_lease::read(&world).unwrap();
+        assert!(discard(root, &row.id).is_err());
+        drop(reader);
+        let pending = Discard::stage(root, &row.id).unwrap();
+        assert!(runtime::world_lease::read(&world).is_err());
+        fs::write(world.join("level.dat"), "late write").unwrap();
+        assert!(pending.commit().is_err());
+        assert_eq!(fs::read(world.join("level.dat")).unwrap(), b"late write");
+
+        // The new world is below an ignored directory, so no archived parent
+        // stamp changes. Only the post-rename scan can catch it.
+        let pending = Discard::stage(root, &row.id).unwrap();
+        let late = game.join("custom/mod/level.dat_old");
+        fs::write(&late, "recovery").unwrap();
+        assert!(pending.commit().is_err());
+        assert_eq!(fs::read(late).unwrap(), b"recovery");
+        assert_eq!(runtime::instance(root, &row.id).unwrap(), *row);
+        assert!(development(root, row).unwrap().is_some());
+        assert!(!root.join("development").join(&row.id).exists());
+        assert!(runtime::world_lease::write(&world).is_ok());
+    }
+
+    #[test]
+    fn interrupted_discard_restores_the_record_and_game_then_keeps_the_original_on_retry() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let base = source(root);
+        let row = &develop(root, &base.id, 2, 2048, None).unwrap()[0];
+        let id = &row.id;
+        let game = runtime::game_dir(root, id).unwrap();
+        let level = "saves/Valley/level.dat";
+        write_files(&game, &[level, "config/mod.json"]);
+        let dir = root.join("development");
+        let held = format!(".discarded-{id}.json");
+        let hidden = game.with_file_name(format!(".discarded-{id}"));
+        let marker = fs::read(dir.join(format!("{id}.json"))).unwrap();
+        let record = fs::read(root.join("instances").join(format!("{id}.json"))).unwrap();
+        // Fail the final move, after both the record and game were hidden.
+        fs::write(dir.join(&held), "occupied").unwrap();
+        assert!(discard(root, id).is_err());
+        assert_eq!(fs::read(dir.join(&held)).unwrap(), b"occupied");
+        assert_eq!(fs::read_to_string(game.join(level)).unwrap(), level);
+        assert_eq!(runtime::instance(root, id).unwrap(), *row);
+        assert!(development(root, row).unwrap().is_some());
+        assert!(!hidden.exists() && !dir.join(id).exists());
+        fs::remove_file(dir.join(&held)).unwrap();
+        discard(root, id).unwrap();
+        assert_eq!(fs::read(dir.join(&held)).unwrap(), marker);
+        assert_eq!(
+            fs::read(root.join("instances").join(&held)).unwrap(),
+            record
+        );
+        fs::write(dir.join(id).join(level), "changed").unwrap();
+        assert_eq!(fs::read_to_string(hidden.join(level)).unwrap(), level);
+        assert_eq!(
+            fs::read(hidden.join("config/mod.json")).unwrap(),
+            b"config/mod.json"
+        );
+    }
+
+    #[test]
     fn discard_archives_client_outputs_but_not_seed_files_or_cache() {
         let tmp = tempfile::tempdir().unwrap();
         let root = &tmp.path().canonicalize().unwrap();
@@ -1369,6 +1735,11 @@ mod tests {
         }
         discard(root, &rows[1].id).unwrap();
         assert!(!root.join("development").join(&rows[1].id).exists());
+        let hidden = game.with_file_name(format!(".discarded-{}", rows[1].id));
+        assert_eq!(
+            fs::read(hidden.join("mods/test.jar")).unwrap(),
+            b"mods/test.jar"
+        );
     }
 
     #[test]

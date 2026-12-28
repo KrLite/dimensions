@@ -269,6 +269,36 @@ fn only_empty_save_and_backup_folders_are_safe_in_the_configured_games_location(
 }
 
 #[test]
+fn custom_world_markers_block_switch_and_undo_without_publishing_a_backup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let id = create(root);
+    change_version(root, &id, "26.3".into(), fabric()).unwrap();
+    let game = runtime::game_dir(root, &id).unwrap();
+    fs::write(game.join("options.txt"), "settings").unwrap();
+    let custom = game.join("custom/dimension");
+    fs::create_dir_all(&custom).unwrap();
+    for name in ["level.dat", "level.dat_old", "LEVEL.DAT_OLD"] {
+        let marker = custom.join(name);
+        fs::write(&marker, "world").unwrap();
+        requires_copy(root, &id);
+        assert_eq!(fs::read(&marker).unwrap(), b"world");
+        assert!(!game.join(".dimensions-backups").exists());
+        fs::remove_file(marker).unwrap();
+    }
+    assert!(can_undo_version(root, &id).unwrap());
+    let before = bytes(root, &id);
+    let error = switch(root, &id, None, |_, _, _| {
+        fs::write(custom.join("level.dat_old"), "recovery").unwrap();
+        Ok(())
+    })
+    .unwrap_err();
+    assert_eq!(error, COPY);
+    assert_eq!(bytes(root, &id), before);
+    assert!(!game.join(".dimensions-backups").exists());
+}
+
+#[test]
 fn late_world_or_archive_during_preparation_cancels_publication() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -384,6 +414,7 @@ fn links_never_authorize_version_changes_or_route_backups_outside_the_instance()
     for (name, target) in [
         ("saves", outside.clone()),
         ("backups", outside.join("missing")),
+        ("custom", outside.clone()),
         ("runtime.lock", outside.join("lock")),
     ] {
         symlink(target, game.join(name)).unwrap();

@@ -52,6 +52,27 @@ fn empty_and_unlaunched_libraries_stay_untouched() {
 }
 
 #[test]
+fn rotating_level_metadata_preserves_explicit_ownership() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let rows = [
+        instance(root, Loader::Fabric("0.20.1".into())),
+        instance(root, Loader::Vanilla),
+    ];
+    let save = save(root, &rows[0], "Valley");
+    let id = list(root, &rows).unwrap().remove(0).id;
+    configure(root, &id, true, Some(rows[1].id.clone())).unwrap();
+    let level = save.join("level.dat");
+    let old = save.join("level.dat_old");
+    fs::rename(&level, &old).unwrap();
+    refresh(root, &rows).unwrap();
+    fs::rename(old, level).unwrap();
+    let row = list(root, &rows).unwrap().remove(0);
+    assert!(row.independent);
+    assert_eq!(row.default_instance.as_ref(), Some(&rows[1].id));
+}
+
+#[test]
 fn same_names_do_not_merge_and_only_native_saves_are_listed() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();

@@ -76,8 +76,7 @@ fn add(
                 .to_str()
                 .filter(|s| !s.contains(['\\', ':']) && !s.chars().any(char::is_control))
                 .ok_or_else(|| io::Error::other("Invalid backup filename"))?;
-            if leaf.eq_ignore_ascii_case("level.dat") || leaf.eq_ignore_ascii_case("level.dat_old")
-            {
+            if crate::migration::world_marker(leaf.as_ref()) {
                 return Err(io::Error::other(super::COPY));
             }
             add(

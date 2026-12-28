@@ -118,7 +118,7 @@ fn safe_game(game: &Path, guard: Option<&fs::File>) -> bool {
             }
             _ => false,
         }
-    })
+    }) && crate::migration::preserve_unknown_world(game, 0).is_ok()
 }
 
 fn switch(

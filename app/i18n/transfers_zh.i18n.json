@@ -1,4 +1,12 @@
 {
+  "interrupted": "下载中断，实例尚未保存。",
+  "queued": "排队中",
+  "completed": "已安装",
+  "cancelled": "已取消",
+  "failed": "下载失败",
+  "overallProgress": "总进度",
+  "preparing": "准备下载",
+  "installing": "正在安装",
   "confirmQuitSession": "退出 ${title: String}？",
   "gameWindowUnavailable": "暂时无法操作游戏窗口，请通过系统切换窗口。",
   "noDownloads": "暂无下载任务",

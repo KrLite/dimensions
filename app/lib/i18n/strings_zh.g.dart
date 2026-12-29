@@ -809,6 +809,16 @@ class _Translations$modpacks$zh implements Translations$modpacks$en {
   @override
   String get chooseVersion => '选择版本';
   @override
+  String get alphaChannel => 'Alpha';
+  @override
+  String get betaChannel => 'Beta';
+  @override
+  String get stableChannel => '正式版';
+  @override
+  String get allChannels => '全部渠道';
+  @override
+  String get clearAllFilters => '清除所有筛选';
+  @override
   String connectionTimeout({required String provider}) => '连接 ${provider} 超时。';
   @override
   String get curseForgeNotConfigured => '尚未配置 CurseForge，可导入本地 ZIP 整合包。';
@@ -1392,6 +1402,22 @@ class _Translations$transfers$zh implements Translations$transfers$en {
   final TranslationsZh _root; // ignore: unused_field
 
   // Translations
+  @override
+  String get interrupted => '下载中断，实例尚未保存。';
+  @override
+  String get queued => '排队中';
+  @override
+  String get completed => '已安装';
+  @override
+  String get cancelled => '已取消';
+  @override
+  String get failed => '下载失败';
+  @override
+  String get overallProgress => '总进度';
+  @override
+  String get preparing => '准备下载';
+  @override
+  String get installing => '正在安装';
   @override
   String confirmQuitSession({required String title}) => '退出 ${title}？';
   @override

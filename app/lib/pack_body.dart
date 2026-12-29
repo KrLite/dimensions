@@ -15,7 +15,7 @@ import 'package:video_player/video_player.dart';
 
 import 'strings.dart';
 
-class PackBody extends StatelessWidget {
+class PackBody extends StatefulWidget {
   const PackBody({
     super.key,
     required this.body,
@@ -28,12 +28,29 @@ class PackBody extends StatelessWidget {
   final ValueChanged<String> open;
 
   @override
+  State<PackBody> createState() => _PackBodyState();
+}
+
+class _PackBodyState extends State<PackBody> {
+  String? _html;
+
+  @override
+  void didUpdateWidget(PackBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.body != widget.body ||
+        oldWidget.curseforge != widget.curseforge) {
+      _html = null;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final PackBody(:body, :curseforge, :open) = widget;
     final colors = context.colorScheme;
     final rgb = colors.primary.toARGB32() & 0xffffff;
     final link = '#${rgb.toRadixString(16).padLeft(6, '0')}';
     return HtmlWidget(
-      curseforge
+      _html ??= curseforge
           ? body
           : md.markdownToHtml(
               body,

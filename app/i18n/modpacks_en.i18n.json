@@ -1,4 +1,8 @@
 {
+  "alphaChannel": "Alpha",
+  "betaChannel": "Beta",
+  "stableChannel": "Release",
+  "allChannels": "All channels",
   "author": "Author",
   "backToFilters": "Back to filters",
   "browserOpenFailed": "Could not open the browser.",
@@ -7,6 +11,7 @@
   "category": "Category",
   "chooseGameVersionFirst": "Choose a game version first",
   "chooseVersion": "Choose Version",
+  "clearAllFilters": "Clear all filters",
   "connectionTimeout": "Connection to ${provider: String} timed out.",
   "curseForgeNotConfigured": "CurseForge is not configured. You can import a local ZIP.",
   "dismissNotice": "Dismiss",

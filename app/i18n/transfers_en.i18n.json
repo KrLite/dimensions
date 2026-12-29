@@ -1,4 +1,12 @@
 {
+  "interrupted": "The download ended before the instance was saved.",
+  "queued": "Queued",
+  "completed": "Installed",
+  "cancelled": "Cancelled",
+  "failed": "Download failed",
+  "overallProgress": "Overall progress",
+  "preparing": "Preparing download",
+  "installing": "Installing",
   "confirmQuitSession": "Quit ${title: String}?",
   "gameWindowUnavailable": "Game window unavailable. Use the system window switcher.",
   "noDownloads": "No downloads",

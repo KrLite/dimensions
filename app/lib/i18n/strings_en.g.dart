@@ -1005,6 +1005,18 @@ class Translations$modpacks$en {
 
   // Translations
 
+  /// en: 'Alpha'
+  String get alphaChannel => 'Alpha';
+
+  /// en: 'Beta'
+  String get betaChannel => 'Beta';
+
+  /// en: 'Release'
+  String get stableChannel => 'Release';
+
+  /// en: 'All channels'
+  String get allChannels => 'All channels';
+
   /// en: 'Author'
   String get author => 'Author';
 
@@ -1028,6 +1040,9 @@ class Translations$modpacks$en {
 
   /// en: 'Choose Version'
   String get chooseVersion => 'Choose Version';
+
+  /// en: 'Clear all filters'
+  String get clearAllFilters => 'Clear all filters';
 
   /// en: 'Connection to ${provider: String} timed out.'
   String connectionTimeout({required String provider}) =>
@@ -1874,6 +1889,30 @@ class Translations$transfers$en {
   final Translations _root; // ignore: unused_field
 
   // Translations
+
+  /// en: 'The download ended before the instance was saved.'
+  String get interrupted => 'The download ended before the instance was saved.';
+
+  /// en: 'Queued'
+  String get queued => 'Queued';
+
+  /// en: 'Installed'
+  String get completed => 'Installed';
+
+  /// en: 'Cancelled'
+  String get cancelled => 'Cancelled';
+
+  /// en: 'Download failed'
+  String get failed => 'Download failed';
+
+  /// en: 'Overall progress'
+  String get overallProgress => 'Overall progress';
+
+  /// en: 'Preparing download'
+  String get preparing => 'Preparing download';
+
+  /// en: 'Installing'
+  String get installing => 'Installing';
 
   /// en: 'Quit ${title: String}?'
   String confirmQuitSession({required String title}) => 'Quit ${title}?';

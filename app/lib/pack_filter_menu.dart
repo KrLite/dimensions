@@ -35,8 +35,7 @@ class PackFilterSelection {
       openSource == other.openSource &&
       setEquals(categories, other.categories) &&
       setEquals(loaders, other.loaders) &&
-      setEquals(versions, other.versions) &&
-      setEquals(releaseTypes, other.releaseTypes);
+      setEquals(versions, other.versions);
 }
 
 class PackFilterMenu extends StatefulWidget {
@@ -113,30 +112,43 @@ class _PackFilterMenuState extends State<PackFilterMenu> {
                   autofocus: true,
                   child: context.disableAnimations
                       ? page
-                      : MotionSize(
-                          duration: _duration,
-                          child: AnimatedSwitcher(
+                      : LayoutBuilder(
+                          builder: (context, constraints) => MotionSize(
                             duration: _duration,
-                            switchInCurve: Curves.easeOutCubic,
-                            switchOutCurve: Curves.easeInCubic,
-                            transitionBuilder: reduced
-                                ? AnimatedSwitcher.defaultTransitionBuilder
-                                : _slide,
-                            layoutBuilder: (current, previous) => Stack(
-                              alignment: Alignment.topCenter,
-                              children: [
-                                for (final child in previous)
-                                  ExcludeFocus(
-                                    child: ExcludeSemantics(
-                                      child: IgnorePointer(child: child),
+                            child: AnimatedSwitcher(
+                              duration: _duration,
+                              switchInCurve: Curves.easeOutCubic,
+                              switchOutCurve: Curves.easeInCubic,
+                              transitionBuilder: reduced
+                                  ? AnimatedSwitcher.defaultTransitionBuilder
+                                  : _slide,
+                              layoutBuilder: (current, previous) => Stack(
+                                alignment: Alignment.topCenter,
+                                clipBehavior: Clip.none,
+                                children: [
+                                  for (final child in previous)
+                                    Positioned(
+                                      top: 0,
+                                      left: 0,
+                                      right: 0,
+                                      child: ConstrainedBox(
+                                        constraints: BoxConstraints(
+                                          maxHeight: constraints.maxHeight,
+                                        ),
+                                        child: ExcludeFocus(
+                                          child: ExcludeSemantics(
+                                            child: IgnorePointer(child: child),
+                                          ),
+                                        ),
+                                      ),
                                     ),
-                                  ),
-                                ?current,
-                              ],
-                            ),
-                            child: KeyedSubtree(
-                              key: ValueKey(group == null),
-                              child: page,
+                                  ?current,
+                                ],
+                              ),
+                              child: KeyedSubtree(
+                                key: ValueKey(group == null),
+                                child: page,
+                              ),
                             ),
                           ),
                         ),
@@ -207,6 +219,22 @@ class _PackFilterMenuState extends State<PackFilterMenu> {
           t.modpacks.openSourceOnly,
           draft.openSource,
           (value) => draft.openSource = value,
+        ),
+      );
+    }
+    if (draft.count > 0) {
+      if (rows.isNotEmpty) rows.add(_divider);
+      rows.add(
+        _row(
+          t.modpacks.clearAllFilters,
+          () => setState(() {
+            draft.categories.clear();
+            draft.loaders.clear();
+            draft.versions.clear();
+            draft.releaseTypes.clear();
+            draft.openSource = false;
+          }),
+          leading: const GlyphIcon(Glyphs.clearField, size: 16),
         ),
       );
     }

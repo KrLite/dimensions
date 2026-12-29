@@ -30,7 +30,7 @@ const _clock = Glyph([
 
 // Order and keys follow each provider's sort menu in Prism Launcher.
 enum PackSort {
-  relevance(Glyphs.search),
+  relevance(Glyphs.sort),
   downloads(downloadGlyph),
   follows(
     Glyph([

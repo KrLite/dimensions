@@ -3,7 +3,9 @@ part of 'main.dart';
 enum _CreationStep { source, game, loader, build, identity, packs }
 
 class _NewInstance extends StatefulWidget {
-  const _NewInstance();
+  const _NewInstance({required this.submit, required this.catalog});
+  final modpack.SubmitPack submit;
+  final PackCatalog catalog;
   @override
   State<_NewInstance> createState() => _NewInstanceState();
 }
@@ -260,6 +262,8 @@ class _NewInstanceState extends State<_NewInstance> {
 
   @override
   Widget build(BuildContext context) => modpack.PackBrowser(
+    submit: widget.submit,
+    catalog: widget.catalog,
     preview: _preview,
     curseforge: curseforge,
     onBack: () => revisit(0),
@@ -362,7 +366,7 @@ class _NewInstanceState extends State<_NewInstance> {
                   buildVisible = true;
                 }),
               ),
-      _CreationStep.identity => SingleChildScrollView(
+      _CreationStep.identity => CreationViewport(
         child: Column(
           spacing: 16,
           crossAxisAlignment: CrossAxisAlignment.stretch,

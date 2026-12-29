@@ -9,6 +9,9 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import 'download_manager.dart';
+import 'game_tags.dart';
+import 'pack_catalog.dart';
 import 'filtered_list.dart';
 import 'identity.dart';
 import 'pack_controls.dart';
@@ -18,7 +21,13 @@ import 'pending_writes.dart';
 import 'src/rust/api.dart';
 import 'strings.dart';
 
-Future<Instance?> importPack(BuildContext context, bool preview) async {
+typedef SubmitPack = void Function(PackInstall request, Rect source);
+
+Future<Instance?> importPack(
+  BuildContext context,
+  bool preview,
+  SubmitPack submit,
+) async {
   final XFile? file;
   try {
     file = await openFile(
@@ -40,7 +49,7 @@ Future<Instance?> importPack(BuildContext context, bool preview) async {
   return showFloatingDialog<Instance>(
     context: context,
     dismissible: false,
-    child: _PackDialog(path: file.path, preview: preview),
+    child: _PackDialog(path: file.path, preview: preview, submit: submit),
   );
 }
 
@@ -50,7 +59,7 @@ Widget _packPanel(BuildContext context, Widget child) => Center(
   child: Padding(
     padding: const EdgeInsets.all(24),
     child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 540, maxHeight: 560),
+      constraints: const BoxConstraints(maxWidth: 540, maxHeight: 740),
       child: Surface(
         color: context.surfaceLevel.colorOf(context.colorScheme),
         shape: AppShape.all(AppCorner.alert),
@@ -67,7 +76,11 @@ class PackBrowser extends StatefulWidget {
     required this.curseforge,
     required this.onBack,
     required this.custom,
+    required this.submit,
+    required this.catalog,
   });
+  final SubmitPack submit;
+  final PackCatalog catalog;
   // Keep a single CreationSheet mounted across both creation paths.
   final CreationSheet? custom;
   final bool preview, curseforge;
@@ -80,7 +93,7 @@ class _PackBrowserState extends State<PackBrowser> {
   String get provider => widget.curseforge ? 'CurseForge' : 'Modrinth';
   final query = TextEditingController();
   final scroll = ScrollController();
-  final details = <String, PackDetails>{};
+  (bool, bool) get source => (widget.preview, widget.curseforge);
   int offset = 0;
   bool stale = false;
   List<PackProject> projects = const [];
@@ -109,7 +122,6 @@ class _PackBrowserState extends State<PackBrowser> {
       query.clear();
       categories = null;
       tags = PackFilterSelection();
-      details.clear();
       sort = widget.curseforge ? PackSort.featured : PackSort.relevance;
       projects = const [];
       preview = null;
@@ -163,6 +175,7 @@ class _PackBrowserState extends State<PackBrowser> {
     debounce?.cancel();
     setState(() {
       request++;
+      stale = true;
       activity = error = null;
       debounce = Timer(const Duration(milliseconds: 300), search);
     });
@@ -170,29 +183,23 @@ class _PackBrowserState extends State<PackBrowser> {
 
   Future<PackFilterOptions> filters() async {
     if (categories case final data?) return data;
-    final source = widget.curseforge;
-    final list = await modpackFilters(
-      preview: widget.preview,
-      curseforge: source,
+    final key = source;
+    final list = await widget.catalog.filters.get(
+      key,
+      () => modpackFilters(preview: key.$1, curseforge: key.$2),
     );
-    if (mounted && widget.curseforge == source) categories = list;
+    if (mounted && source == key) categories = list;
     return list;
   }
 
-  Future<PackDetails> describe(String id) async {
-    if (details[id] case final data?) return data;
-    final source = widget.curseforge;
-    final result = await modpackDetails(
+  Future<PackDetails> describe(String id) => widget.catalog.descriptions.get(
+    (source, id),
+    () => modpackDetails(
       preview: widget.preview,
-      curseforge: source,
+      curseforge: widget.curseforge,
       project: id,
-    );
-    if (mounted && source == widget.curseforge) {
-      if (details.length >= 12) details.remove(details.keys.first);
-      details[id] = result;
-    }
-    return result;
-  }
+    ),
+  );
 
   void search() {
     debounce?.cancel();
@@ -201,16 +208,26 @@ class _PackBrowserState extends State<PackBrowser> {
   }
 
   void loadPage({bool reset = false}) {
-    if (!reset && activity != null) return;
+    if (!reset && (stale || activity != null)) return;
     if (reset) stale = true;
     final start = reset ? 0 : offset;
     final cf = widget.curseforge;
     final text = query.text.trim();
     final order = sort.key;
     final picked = tags;
+    final key = (
+      source,
+      text,
+      start,
+      order,
+      picked.openSource,
+      (picked.categories.toList()..sort()).join(','),
+      (picked.loaders.toList()..sort()).join(','),
+      (picked.versions.toList()..sort()).join(','),
+    );
     load(
       t.modpacks.searchingProvider(provider: provider),
-      () async {
+      () => widget.catalog.pages.get(key, () async {
         if (cf && !await curseforgeConfigured()) {
           throw t.modpacks.curseForgeNotConfigured;
         }
@@ -223,10 +240,10 @@ class _PackBrowserState extends State<PackBrowser> {
           tags: picked.categories.toList(),
           loaders: picked.loaders.toList(),
           versions: picked.versions.toList(),
-          releaseTypes: picked.releaseTypes.toList(),
+          releaseTypes: const [],
           openSource: picked.openSource,
         );
-      },
+      }),
       (page) {
         final unique = {
           if (!reset)
@@ -249,13 +266,16 @@ class _PackBrowserState extends State<PackBrowser> {
     project = item;
     load(
       t.common.loadingVersions,
-      () => widget.curseforge
-          ? curseforgeReleases(
-              kind: 'modpack',
-              project: item.id,
-              preview: widget.preview,
-            )
-          : packReleases(project: item.id, preview: widget.preview),
+      () => widget.catalog.versions.get(
+        (source, item.id),
+        () => widget.curseforge
+            ? curseforgeReleases(
+                kind: 'modpack',
+                project: item.id,
+                preview: widget.preview,
+              )
+            : packReleases(project: item.id, preview: widget.preview),
+      ),
       (items) {
         final selectedLoaders =
             categories?.loaders
@@ -266,8 +286,6 @@ class _PackBrowserState extends State<PackBrowser> {
         releases = items
             .where(
               (r) =>
-                  (tags.releaseTypes.isEmpty ||
-                      tags.releaseTypes.contains(r.releaseType)) &&
                   (tags.versions.isEmpty ||
                       r.games.any(tags.versions.contains)) &&
                   (selectedLoaders.isEmpty ||
@@ -359,12 +377,14 @@ class _PackBrowserState extends State<PackBrowser> {
         t.common.instanceDetails,
       ],
       wide: item == null,
+      tall: path != null,
       busy: installing,
       onBack: revisit,
       child: path != null
           ? _PackDialog(
               path: path!,
               preview: widget.preview,
+              submit: widget.submit,
               onInstalling: (value) => setState(() => installing = value),
               onBack: () => revisit(2),
             )
@@ -400,7 +420,7 @@ class _PackBrowserState extends State<PackBrowser> {
                             },
                             onTags: (picked) {
                               final changed = !tags.sameQuery(picked);
-                              tags = picked;
+                              setState(() => tags = picked);
                               if (changed) search();
                             },
                             search: SearchField(
@@ -416,7 +436,7 @@ class _PackBrowserState extends State<PackBrowser> {
                               onSubmitted: search,
                             ),
                           )
-                        : null,
+                        : channelPicker(),
                     next: item == null
                         ? FilledButton(
                             key: ValueKey(('choose', canChoose)),
@@ -476,7 +496,7 @@ class _PackBrowserState extends State<PackBrowser> {
 
   Widget results() {
     final selected = preview;
-    if (selected == null || stale && activity == null) {
+    if (selected == null) {
       return status(t.modpacks.noMatchingModpacks);
     }
     return Stack(
@@ -510,8 +530,75 @@ class _PackBrowserState extends State<PackBrowser> {
     );
   }
 
+  Widget channelPicker() {
+    final channels = tags.releaseTypes;
+    final label = channels.isEmpty
+        ? t.modpacks.allChannels
+        : channels.map(channelLabel).join(', ');
+    void change(String? type) => setState(() {
+      if (type == null) {
+        channels.clear();
+      } else if (!channels.add(type)) {
+        channels.remove(type);
+      }
+      if (channels.isNotEmpty &&
+          !channels.contains(selectedRelease?.releaseType)) {
+        selectedRelease = null;
+        error = null;
+        retry = null;
+      }
+    });
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: PopupAnchor(
+        bare: true,
+        placement: PopupPlacement.overAnchorStart,
+        targetBuilder: (open) => PressSurface(
+          shape: AppShape.md,
+          fill: context.colorScheme.surfaceContainerHigh,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          onPressed: downloading ? null : open,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 6,
+            children: [
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const GlyphIcon(Glyphs.chevronDown, size: 16),
+            ],
+          ),
+        ),
+        popupBuilder: (_) => PopupMenu(
+          items: [
+            PopupMenuItem(
+              label: t.modpacks.allChannels,
+              checked: channels.isEmpty,
+              onPressed: () => change(null),
+            ),
+            for (final type in ['release', 'beta', 'alpha'])
+              PopupMenuItem(
+                label: channelLabel(type),
+                checked: channels.contains(type),
+                onPressed: () => change(type),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget versionList() {
-    final releases = this.releases;
+    final channels = tags.releaseTypes;
+    final releases = channels.isEmpty
+        ? this.releases
+        : this.releases
+              .where((r) => channels.contains(r.releaseType))
+              .toList(growable: false);
     final selectedId = selectedRelease?.id;
     if (releases.isEmpty) return status(t.modpacks.noVersionsAvailable);
     return FadedScroll(
@@ -524,12 +611,6 @@ class _PackBrowserState extends State<PackBrowser> {
           final release = releases[index];
           final selected = selectedId == release.id;
           final name = release.name.isEmpty ? release.number : release.name;
-          final info = [
-            if (!name.contains(release.number)) release.number,
-            if (release.games.isNotEmpty)
-              'Minecraft ${release.games.join(', ')}',
-            ...release.loaders,
-          ].join('  ');
           final colors = context.colorScheme;
           return SelectionSurface(
             selected: selected,
@@ -566,16 +647,11 @@ class _PackBrowserState extends State<PackBrowser> {
                             ),
                           ),
                         ),
-                        if (info.isNotEmpty)
-                          Tooltip(
-                            message: info,
-                            child: Text(
-                              info,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: context.listSubtitleStyle,
-                            ),
-                          ),
+                        GameTags(
+                          games: release.games,
+                          loaders: release.loaders,
+                          releaseType: release.releaseType,
+                        ),
                       ],
                     ),
                   ),
@@ -683,11 +759,6 @@ class _PackFeedback extends StatelessWidget {
   );
 }
 
-Widget _problem(BuildContext context, String message) => Semantics(
-  liveRegion: true,
-  child: Text(message, style: TextStyle(color: context.colorScheme.error)),
-);
-
 class _ImportError extends StatelessWidget {
   const _ImportError(this.message);
   final String message;
@@ -709,9 +780,11 @@ class _PackDialog extends StatefulWidget {
   const _PackDialog({
     required this.path,
     required this.preview,
+    required this.submit,
     this.onInstalling,
     this.onBack,
   });
+  final SubmitPack submit;
   final ValueChanged<bool>? onInstalling;
   final VoidCallback? onBack;
   final String path;
@@ -726,10 +799,9 @@ class _PackDialogState extends State<_PackDialog> {
   TextEditingController get name => draft.name;
   final selected = <String>{};
   PackReview? review;
-  PackEvent? progress;
+  final submitButton = GlobalKey();
   String? error;
-  bool installing = false;
-  bool cancelling = false;
+  bool submitting = false;
 
   @override
   void initState() {
@@ -744,6 +816,7 @@ class _PackDialogState extends State<_PackDialog> {
   }
 
   Future<void> inspect() async {
+    if (error != null) setState(() => error = null);
     try {
       final pack = await inspectPack(path: widget.path);
       if (!mounted) return;
@@ -758,211 +831,196 @@ class _PackDialogState extends State<_PackDialog> {
 
   Future<void> install() => pendingWrites.run(() async {
     final instanceName = name.text.trim();
-    if (installing || instanceName.isEmpty) return;
+    if (submitting || instanceName.isEmpty) return;
     setState(() {
-      installing = true;
+      submitting = true;
       error = null;
-      progress = null;
     });
     widget.onInstalling?.call(true);
     try {
-      final events = installPack(
-        preview: widget.preview,
+      final request = PackInstall(
         path: widget.path,
         digest: review!.digest,
         name: instanceName,
-        icon: await draft.resolveIcon(widget.preview),
         group: draft.group.text.trim(),
-        selected: selected.toList(growable: false),
+        selected: selected,
+        icon: await draft.resolveIcon(widget.preview),
       );
-      await for (final event in events) {
-        if (!mounted) return;
-        if (event.instance != null) {
-          Navigator.pop(context, event.instance);
-          return;
-        }
-        setState(() => progress = event);
-      }
-      // A cancelled install closes the stream without a final instance.
-      if (mounted) Navigator.pop(context);
+      if (!mounted) return;
+      final box = submitButton.currentContext?.findRenderObject() as RenderBox?;
+      widget.submit(
+        request,
+        box == null ? Rect.zero : box.localToGlobal(Offset.zero) & box.size,
+      );
+      Navigator.pop(context);
     } on Object catch (e) {
       if (e is! String && e is! AnyhowException) rethrow;
       if (!mounted) return;
+      widget.onInstalling?.call(false);
       setState(() {
-        installing = cancelling = false;
+        submitting = false;
         error = e is AnyhowException ? e.message : e.toString();
       });
-      widget.onInstalling?.call(false);
     }
   });
 
-  Future<void> cancel() async {
-    if (cancelling) return;
-    setState(() {
-      cancelling = true;
-      error = null;
-    });
-    try {
-      await cancelPack();
-    } on Object catch (e) {
-      if (e is! String && e is! AnyhowException) rethrow;
-      if (!mounted || !cancelling) return;
-      setState(() {
-        cancelling = false;
-        error = e is AnyhowException ? e.message : e.toString();
-      });
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
-    final content = panel(context);
-    return widget.onInstalling == null ? CreationKeys(child: content) : content;
-  }
-
-  Widget panel(BuildContext context) {
     final pack = review;
-    final embedded = widget.onInstalling != null;
-    if (pack == null && error != null) {
-      return embedded
-          ? Column(
-              mainAxisSize: MainAxisSize.min,
-              spacing: 12,
-              children: [
-                _problem(context, error!),
-                CreationActions(back: widget.onBack),
-              ],
-            )
-          : _ImportError(error!);
-    }
-    if (pack == null || installing) return progressDialog();
-
-    final content = Column(
-      mainAxisSize: MainAxisSize.min,
-      spacing: 16,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Flexible(child: contents(pack)),
-        ListenableBuilder(
-          listenable: name,
-          builder: (context, _) {
-            final submit = name.text.trim().isEmpty ? null : install;
-            final label = Text(t.common.install);
-            if (embedded) {
-              return CreationActions(
-                back: widget.onBack,
-                next: FilledButton(
-                  key: ValueKey(submit != null),
-                  onPressed: submit,
-                  child: label,
-                ),
-              );
-            }
-            return AlertActions(
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: Text(t.common.cancel),
-                ),
-                TextButton(
-                  key: ValueKey(submit != null),
-                  onPressed: submit,
-                  child: label,
-                ),
-              ],
-            );
-          },
-        ),
-      ],
-    );
-    return embedded ? content : _packPanel(context, content);
-  }
-
-  Widget progressDialog() {
-    final event = progress;
-    if (widget.onInstalling != null) {
-      return Column(
+    final embedded = widget.onBack != null;
+    final back = widget.onBack ?? () => Navigator.pop(context);
+    final content = _PackFeedback(
+      error: error,
+      close: () {
+        if (pack == null) {
+          back();
+        } else {
+          setState(() => error = null);
+        }
+      },
+      retry: pack == null ? inspect : install,
+      child: Column(
         mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 12,
         children: [
-          LinearProgressIndicator(
-            value: event != null && event.total > 0
-                ? event.done / event.total
-                : null,
-          ),
-          if (error != null) _problem(context, error!),
-          if (installing)
-            TextButton(
-              onPressed: cancelling ? null : cancel,
-              child: Text(t.common.cancel),
+          if (!embedded)
+            Text(
+              t.modpacks.importModpack,
+              style: AppTextStyle.headline.of(context),
             ),
-        ],
-      );
-    }
-    return PopScope<Instance>(
-      canPop: !installing,
-      child: AlertDialog(
-        title: !installing
-            ? t.modpacks.readingModpack
-            : cancelling
-            ? t.common.cancelling
-            : t.modpacks.installingModpack,
-        actions: [
-          TextButton(
-            key: ValueKey(cancelling),
-            onPressed: cancelling
-                ? null
-                : installing
-                ? cancel
-                : () => Navigator.pop(context),
-            child: Text(t.common.cancel),
-          ),
-        ],
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          spacing: 12,
-          children: [
-            if (event != null && event.total > 0) ...[
-              LinearProgressIndicator(value: event.done / event.total),
-              Text(
-                t.modpacks.installProgress(
-                  done: event.done,
-                  total: event.total,
+          if (pack == null)
+            SizedBox(
+              height: 158,
+              child: error == null
+                  ? const Center(child: ActivityIndicator())
+                  : null,
+            )
+          else
+            Flexible(
+              child: AbsorbPointer(
+                absorbing: submitting,
+                child: ExcludeFocus(
+                  excluding: submitting,
+                  child: PackContents(
+                    pack: pack,
+                    draft: draft,
+                    selected: selected,
+                    preview: widget.preview,
+                  ),
                 ),
               ),
-            ] else
-              const LinearProgressIndicator(),
-            if (error != null) _problem(context, error!),
-          ],
-        ),
+            ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            spacing: 8,
+            children: [
+              TextButton(
+                key: ValueKey(('back', submitting)),
+                onPressed: submitting ? null : back,
+                child: Text(embedded ? t.instances.previous : t.common.cancel),
+              ),
+              if (pack != null)
+                ValueListenableBuilder(
+                  key: submitButton,
+                  valueListenable: name,
+                  builder: (_, value, _) {
+                    final enabled = !submitting && value.text.trim().isNotEmpty;
+                    return FilledButton(
+                      key: ValueKey(enabled),
+                      onPressed: enabled ? install : null,
+                      child: Text(t.modpacks.download),
+                    );
+                  },
+                ),
+            ],
+          ),
+        ],
       ),
     );
+    if (embedded) return content;
+    return PopScope<Instance>(
+      canPop: !submitting,
+      child: CreationKeys(child: _packPanel(context, content)),
+    );
   }
+}
 
-  Widget contents(PackReview pack) => CustomScrollView(
-    shrinkWrap: true,
-    slivers: [
-      SliverToBoxAdapter(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 12,
-          children: [
-            if (widget.onInstalling == null)
-              Text(
-                t.modpacks.importModpack,
-                style: AppTextStyle.headline.of(context),
+class PackContents extends StatefulWidget {
+  const PackContents({
+    super.key,
+    required this.pack,
+    required this.draft,
+    required this.selected,
+    required this.preview,
+  });
+  final PackReview pack;
+  final InstanceDraft draft;
+  final Set<String> selected;
+  final bool preview;
+  @override
+  State<PackContents> createState() => _PackContentsState();
+}
+
+class _PackContentsState extends State<PackContents> {
+  Set<String> get selected => widget.selected;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final pack = widget.pack;
+      final height = constraints.maxHeight;
+      // Reserve an independently scrollable manifest even at the minimum window
+      // size. The form itself only scrolls for unusually large type or tiny windows.
+      final reserved = (height * .27).clamp(68.0, 170.0);
+      final formHeight = (height - reserved - 12).clamp(0.0, 400.0);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 12,
+        children: [
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: formHeight),
+            child: CreationViewport(
+              child: InstanceIdentity(
+                draft: widget.draft,
+                preview: widget.preview,
+                iconHeight: (formHeight - 200).clamp(70.0, 182.0),
               ),
-            if (error != null) _problem(context, error!),
-            InstanceIdentity(draft: draft, preview: widget.preview),
-            Text('Minecraft ${pack.version} (${pack.loader})'),
-            Text(t.modpacks.installWarning),
-          ],
-        ),
-      ),
-      ...files(t.modpacks.optionalFiles, pack.optional, optional: true),
-      ...files(t.modpacks.requiredFiles, pack.requiredFiles),
-      ...files(t.modpacks.includedFiles, pack.overrides),
-    ],
+            ),
+          ),
+          Expanded(
+            child: FadedScroll(
+              child: CustomScrollView(
+                primary: false,
+                slivers: [
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        spacing: 10,
+                        children: [
+                          Text('Minecraft ${pack.version} (${pack.loader})'),
+                          Text(t.modpacks.installWarning),
+                        ],
+                      ),
+                    ),
+                  ),
+                  ...files(
+                    t.modpacks.optionalFiles,
+                    pack.optional,
+                    optional: true,
+                  ),
+                  ...files(t.modpacks.requiredFiles, pack.requiredFiles),
+                  ...files(t.modpacks.includedFiles, pack.overrides),
+                  const SliverToBoxAdapter(child: SizedBox(height: 12)),
+                ],
+              ),
+            ),
+          ),
+        ],
+      );
+    },
   );
 
   Iterable<Widget> files(

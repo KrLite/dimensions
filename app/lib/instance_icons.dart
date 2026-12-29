@@ -100,7 +100,12 @@ Future<Uint8List> prepareInstanceIcon(XFile file) async {
 enum _Category { blocks, items, animals }
 
 class _IconPicker extends StatefulWidget {
-  const _IconPicker({required this.draft, required this.onChanged});
+  const _IconPicker({
+    required this.draft,
+    required this.height,
+    required this.onChanged,
+  });
+  final double height;
   final InstanceDraft draft;
   final VoidCallback onChanged;
 
@@ -115,9 +120,11 @@ class _IconPickerState extends State<_IconPicker> {
       ? _Category.animals
       : _Category.blocks;
   bool picking = false;
+  int revision = 0;
   String? error;
 
   void select(String? id) {
+    revision++;
     widget.draft.preset = id;
     error = null;
     widget.onChanged();
@@ -125,6 +132,7 @@ class _IconPickerState extends State<_IconPicker> {
 
   Future<void> upload() async {
     if (picking) return;
+    final ticket = revision;
     setState(() => picking = true);
     try {
       final file = await openFile(
@@ -137,7 +145,7 @@ class _IconPickerState extends State<_IconPicker> {
       );
       if (!mounted || file == null) return;
       final png = await prepareInstanceIcon(file);
-      if (!mounted) return;
+      if (!mounted || ticket != revision) return;
       widget.draft.upload = png;
       select(null);
     } on PlatformException {
@@ -183,39 +191,42 @@ class _IconPickerState extends State<_IconPicker> {
           spacing: 8,
           children: [
             Expanded(
-              child: ConnectedButtonGroup(
-                children: [
-                  for (final (value, label) in [
-                    (_Category.blocks, labels.blocks),
-                    (_Category.items, labels.items),
-                    (_Category.animals, labels.animals),
-                  ])
-                    Expanded(
-                      child: ConnectedButton(
-                        first: value == _Category.blocks,
-                        last: value == _Category.animals,
-                        selected: category == value,
-                        semanticLabel: label,
-                        background: colors.choiceFill(false, solid: true),
-                        outer: 18,
-                        inner: 5,
-                        onTap: () => setState(() => category = value),
-                        builder: (color) => SizedBox(
-                          height: 36,
-                          child: Center(
-                            child: Text(
-                              label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: context.listSubtitleStyle.copyWith(
-                                color: color,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: ConnectedButtonGroup(
+                  children: [
+                    for (final (value, label) in [
+                      (_Category.blocks, labels.blocks),
+                      (_Category.items, labels.items),
+                      (_Category.animals, labels.animals),
+                    ])
+                      Expanded(
+                        child: ConnectedButton(
+                          first: value == _Category.blocks,
+                          last: value == _Category.animals,
+                          selected: category == value,
+                          semanticLabel: label,
+                          background: colors.choiceFill(false, solid: true),
+                          outer: 18,
+                          inner: 5,
+                          onTap: () => setState(() => category = value),
+                          builder: (color) => SizedBox(
+                            height: 36,
+                            child: Center(
+                              child: Text(
+                                label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: context.listSubtitleStyle.copyWith(
+                                  color: color,
+                                ),
                               ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
             if (draft.upload case final image?)
@@ -241,7 +252,7 @@ class _IconPickerState extends State<_IconPicker> {
             child: Text(message, style: TextStyle(color: colors.error)),
           ),
         SizedBox(
-          height: 182,
+          height: widget.height,
           child: FadedScroll(
             child: AnimatedSwitcher(
               duration: context.motionDuration(

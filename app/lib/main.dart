@@ -14,6 +14,10 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge.dart'
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import 'download_cards.dart';
+import 'download_flight.dart';
+import 'download_manager.dart';
+import 'pack_catalog.dart';
 import 'filtered_list.dart';
 import 'group_combo.dart';
 import 'home.dart';
@@ -142,6 +146,31 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   void showTool(_Tool? tool) {
     RawTooltip.dismissAllToolTips();
     setState(() => drawer = tool);
+  }
+
+  final downloadTarget = GlobalKey();
+  final catalog = PackCatalog();
+  DownloadJob? failedDownload;
+  late final transfers = DownloadManager(
+    preview: _preview,
+    onModInstalled: repaired,
+    onInstalled: (instance) async {
+      if (!mounted) return;
+      try {
+        await refresh();
+      } on Object catch (e) {
+        if (!_isBridgeError(e)) rethrow;
+        if (mounted) setState(() => error = _message(e));
+      }
+    },
+    onFailure: (job) {
+      if (mounted) setState(() => failedDownload = job);
+    },
+  );
+
+  void submitDownload(InstallRequest request, Rect source) {
+    transfers.enqueue(request);
+    flyToDownloads(context, source: source, target: downloadTarget);
   }
 
   final completed = <String>[];
@@ -279,6 +308,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     if (Platform.isMacOS) _titlebar.setMethodCallHandler(null);
     gameWatch?.cancel();
+    transfers.dispose();
     lifecycle.dispose();
     super.dispose();
   }
@@ -433,9 +463,13 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       _SourceAction.create => showFloatingDialog<Instance>(
         context: context,
         dismissible: false,
-        child: const _NewInstance(),
+        child: _NewInstance(submit: submitDownload, catalog: catalog),
       ),
-      _SourceAction.pack => modpack.importPack(context, _preview),
+      _SourceAction.pack => modpack.importPack(
+        context,
+        _preview,
+        submitDownload,
+      ),
     };
     if (created != null && mounted) {
       await refresh(created.id);
@@ -862,11 +896,15 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
             if (session.progress?.stage == Stage.running)
               Expanded(
                 child: _Logs(
-                  key: ValueKey((session, session.failure)),
+                  key: ValueKey((
+                    session,
+                    session.failure,
+                    modRevision[row.id],
+                  )),
                   row: row,
                   locked: busy || session.running,
                   live: session.running,
-                  onRepaired: repaired,
+                  submit: submitDownload,
                 ),
               ),
           ],
@@ -930,7 +968,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   Widget settings() => _PreferencesPanel(
     config: _preferences.value!,
     guard: guard,
-    locked: tabs.sessions.isNotEmpty,
+    locked: tabs.sessions.isNotEmpty || transfers.busy,
     mirror: mirror,
     onMirror: (value) => guard(() async {
       await setMirror(preview: _preview, enabled: value);
@@ -1028,7 +1066,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                             current: current,
                             modRevision: modRevision[current?.id] ?? 0,
                             visible: page == LauncherPage.library,
-                            onRepaired: repaired,
+                            submit: submitDownload,
                             locked:
                                 preparing ||
                                 session?.running == true ||
@@ -1072,6 +1110,8 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                       left: 0,
                       right: 0,
                       child: _TitleBar(
+                        downloadTarget: downloadTarget,
+                        transfers: transfers,
                         tabs: tabs,
                         go: go,
                         showTool: showTool,
@@ -1097,11 +1137,72 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
             ),
             _Tool.settings =>
               _preferences.value == null ? startupView() : settings(),
-            _Tool.downloads => downloads(),
+            _Tool.downloads => ListenableBuilder(
+              listenable: transfers,
+              builder: (_, _) => downloads(),
+            ),
             null => null,
           },
         ),
-        if (error != null || note != null)
+        if (failedDownload case final job?
+            when transfers.jobs.contains(job) && drawer != _Tool.downloads)
+          Positioned(
+            bottom: 10,
+            left: 16,
+            right: 16,
+            child: ListenableBuilder(
+              listenable: transfers,
+              builder: (_, _) {
+                if (!transfers.jobs.contains(job)) {
+                  return const SizedBox.shrink();
+                }
+                final message = '${job.request.name}: ${job.error}';
+                return Card(
+                  inert: true,
+                  isError: true,
+                  child: ListRow(
+                    title: Semantics(
+                      liveRegion: true,
+                      child: Tooltip(
+                        message: message,
+                        child: Text(
+                          message,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        TextButton(
+                          onPressed: () {
+                            setState(() => failedDownload = null);
+                            showTool(_Tool.downloads);
+                          },
+                          child: Text(t.common.details),
+                        ),
+                        TextButton(
+                          onPressed: () {
+                            setState(() => failedDownload = null);
+                            transfers.retry(job);
+                          },
+                          child: Text(t.common.retry),
+                        ),
+                        _DismissButton(
+                          label: t.common.close,
+                          color: context.colorScheme.onErrorContainer,
+                          onPressed: () =>
+                              setState(() => failedDownload = null),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          )
+        else if (error != null || note != null)
           Positioned(
             bottom: 10,
             left: 16,

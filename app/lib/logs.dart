@@ -73,14 +73,14 @@ class _Logs extends StatefulWidget {
     super.key,
     required this.row,
     required this.locked,
-    required this.onRepaired,
+    required this.submit,
     this.live = false,
   });
 
   final Instance row;
   final bool locked;
   final bool live;
-  final ValueChanged<String> onRepaired;
+  final void Function(ModInstall, Rect) submit;
 
   @override
   State<_Logs> createState() => _LogsState();
@@ -199,7 +199,7 @@ class _LogsState extends State<_Logs> {
     final row = widget.row;
     reviewing = true;
     try {
-      final result = await showFloatingDialog<bool>(
+      await showFloatingDialog<bool>(
         context: context,
         dismissible: false,
         child: Center(
@@ -212,6 +212,7 @@ class _LogsState extends State<_Logs> {
                 inert: true,
                 padding: const EdgeInsets.all(18),
                 child: ModsPanel(
+                  submit: widget.submit,
                   instance: row,
                   preview: _preview,
                   locked: false,
@@ -222,10 +223,6 @@ class _LogsState extends State<_Logs> {
           ),
         ),
       );
-      if (result == true && mounted && widget.row.id == row.id) {
-        setState(refresh);
-        widget.onRepaired(row.id);
-      }
     } finally {
       reviewing = false;
     }

@@ -149,7 +149,7 @@ extension _SessionControls on _WorkspaceState {
   }
 
   Widget downloads() {
-    if (tabs.sessions.isEmpty && completed.isEmpty) {
+    if (transfers.jobs.isEmpty && tabs.sessions.isEmpty && completed.isEmpty) {
       return Center(child: Text(t.transfers.noDownloads));
     }
     return Align(
@@ -159,6 +159,7 @@ extension _SessionControls on _WorkspaceState {
         child: ListView(
           padding: const EdgeInsets.all(20),
           children: [
+            if (transfers.jobs.isNotEmpty) PackDownloads(manager: transfers),
             for (final session in tabs.sessions.values)
               Padding(
                 key: ObjectKey(session),

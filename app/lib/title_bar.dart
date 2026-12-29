@@ -308,11 +308,15 @@ class _WorkspaceDeck extends StatelessWidget {
 
 class _TitleBar extends StatelessWidget {
   const _TitleBar({
+    required this.downloadTarget,
+    required this.transfers,
     required this.tabs,
     required this.go,
     required this.showTool,
     required this.overArtwork,
   });
+  final GlobalKey downloadTarget;
+  final DownloadManager transfers;
   final bool overArtwork;
   static final _frost = ImageFilter.blur(sigmaX: 10, sigmaY: 10);
   final ValueChanged<_Tool> showTool;
@@ -435,11 +439,38 @@ class _TitleBar extends StatelessWidget {
                         for (final tool in _Tool.values)
                           IconButton(
                             tooltip: tool.label,
-                            icon: GlyphIcon(switch (tool) {
-                              _Tool.accounts => _person,
-                              _Tool.downloads => downloadGlyph,
-                              _Tool.settings => _settings,
-                            }),
+                            icon: tool == _Tool.downloads
+                                ? ListenableBuilder(
+                                    key: downloadTarget,
+                                    listenable: transfers,
+                                    builder: (context, child) => Stack(
+                                      clipBehavior: Clip.none,
+                                      children: [
+                                        child!,
+                                        if (transfers.busy || tabs.preparing)
+                                          Positioned(
+                                            right: -2,
+                                            top: -1,
+                                            child: DecoratedBox(
+                                              decoration: BoxDecoration(
+                                                shape: BoxShape.circle,
+                                                color:
+                                                    context.colorScheme.primary,
+                                              ),
+                                              child: const SizedBox.square(
+                                                dimension: 6,
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                    child: const GlyphIcon(downloadGlyph),
+                                  )
+                                : GlyphIcon(
+                                    tool == _Tool.accounts
+                                        ? _person
+                                        : _settings,
+                                  ),
                             onPressed: () => showTool(tool),
                           ),
                       ],

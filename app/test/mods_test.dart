@@ -83,7 +83,12 @@ void main() {
           child: SizedBox(
             width: 490,
             height: 390,
-            child: ModsPanel(instance: row, preview: true, locked: false),
+            child: ModsPanel(
+              instance: row,
+              preview: true,
+              locked: false,
+              submit: (_, _) => fail('Unexpected installation'),
+            ),
           ),
         ),
       ),

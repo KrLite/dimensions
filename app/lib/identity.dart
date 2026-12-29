@@ -84,15 +84,39 @@ class CreationSheet extends StatefulWidget {
     required this.child,
     this.busy = false,
     this.wide = false,
+    this.tall = false,
   });
   final int step;
   final List<String> labels;
   final ValueChanged<int> onBack;
   final Widget child;
-  final bool busy, wide;
+  final bool busy, wide, tall;
 
   @override
   State<CreationSheet> createState() => _CreationSheetState();
+}
+
+class CreationViewport extends StatelessWidget {
+  const CreationViewport({super.key, required this.child});
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => ClipRect(
+    clipper: const _PageClip(),
+    child: SingleChildScrollView(
+      primary: false,
+      clipBehavior: Clip.none,
+      child: child,
+    ),
+  );
+}
+
+// Pressed connected buttons expand into the sheet gutter, not into layout.
+class _PageClip extends CustomClipper<Rect> {
+  const _PageClip();
+  @override
+  Rect getClip(Size size) => Rect.fromLTRB(-8, 0, size.width + 8, size.height);
+  @override
+  bool shouldReclip(_PageClip oldClipper) => false;
 }
 
 class _CreationSheetState extends State<CreationSheet> {
@@ -127,7 +151,7 @@ class _CreationSheetState extends State<CreationSheet> {
           child: Padding(
             padding: const EdgeInsets.all(20),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 560),
+              constraints: BoxConstraints(maxHeight: widget.tall ? 760 : 620),
               child: Surface(
                 color: context.colorScheme.surfaceContainerLow,
                 shape: AppShape.all(AppCorner.alert),
@@ -145,6 +169,7 @@ class _CreationSheetState extends State<CreationSheet> {
                           final distance =
                               (width(previousWide) + width(widget.wide)) / 2;
                           return ClipRect(
+                            clipper: const _PageClip(),
                             child: MotionSize(
                               duration: duration,
                               curve: Curves.easeInOutCubic,
@@ -360,7 +385,9 @@ class InstanceIdentity extends StatefulWidget {
     required this.draft,
     required this.preview,
     this.onSubmit,
+    this.iconHeight = 182,
   });
+  final double iconHeight;
   final VoidCallback? onSubmit;
   final InstanceDraft draft;
   final bool preview;
@@ -408,7 +435,11 @@ class _InstanceIdentityState extends State<InstanceIdentity> {
               hint: t.instances.optionalGroup,
             ),
           ),
-          _IconPicker(draft: draft, onChanged: () => setState(() {})),
+          _IconPicker(
+            draft: draft,
+            height: widget.iconHeight,
+            onChanged: () => setState(() {}),
+          ),
         ],
       ),
     );

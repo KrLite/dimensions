@@ -95,7 +95,7 @@ class _Library extends StatefulWidget {
     required this.rows,
     required this.modRevision,
     required this.visible,
-    required this.onRepaired,
+    required this.submit,
     required this.current,
     required this.profiles,
     required this.resources,
@@ -113,7 +113,7 @@ class _Library extends StatefulWidget {
   final List<Instance> rows;
   final int modRevision;
   final bool visible;
-  final ValueChanged<String> onRepaired;
+  final void Function(ModInstall, Rect) submit;
   final Instance? current;
   final List<Profile> profiles;
   Profile? get account => profiles.where((p) => p.selected).firstOrNull;
@@ -750,6 +750,7 @@ class _LibraryState extends State<_Library> {
               if (row.supportsMods)
                 ModsPanel(
                   key: ValueKey(('mods', row.id, widget.modRevision)),
+                  submit: widget.submit,
                   visible: widget.visible && tab == _Tab.mods,
                   instance: row,
                   preview: _preview,
@@ -759,10 +760,10 @@ class _LibraryState extends State<_Library> {
                 const SizedBox.shrink(),
               if (tab == _Tab.logs)
                 _Logs(
-                  key: ValueKey(row.id),
+                  key: ValueKey((row.id, widget.modRevision)),
                   row: row,
                   locked: widget.locked,
-                  onRepaired: widget.onRepaired,
+                  submit: widget.submit,
                 )
               else
                 const SizedBox.shrink(),

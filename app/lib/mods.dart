@@ -6,6 +6,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge.dart'
 import 'package:prism_ui/prism_ui.dart';
 
 import 'dependency_graph.dart';
+import 'download_manager.dart';
 import 'src/rust/api.dart';
 import 'strings.dart';
 
@@ -13,6 +14,7 @@ class ModsPanel extends StatefulWidget {
   const ModsPanel({
     super.key,
     required this.instance,
+    required this.submit,
     required this.preview,
     required this.locked,
     this.visible = true,
@@ -20,6 +22,7 @@ class ModsPanel extends StatefulWidget {
   });
 
   final Instance instance;
+  final void Function(ModInstall, Rect) submit;
   final bool preview;
   final bool locked;
   final bool visible;
@@ -258,25 +261,24 @@ class _ModsPanelState extends State<ModsPanel> {
     );
   }
 
-  void _install(_Review review) {
+  void _install(_Review review, BuildContext button) {
     if (!_canChange) return;
-    _run<void>(
-      '${t.mods.installing} ${review.project.title}',
-      () => installMod(
-        id: _id,
-        preview: widget.preview,
+    final box = button.findRenderObject()! as RenderBox;
+    widget.submit(
+      ModInstall(
+        target: _id,
+        name: review.project.title,
         project: review.project.id,
         digest: review.plan.digest,
         repair: widget.issue?.repair,
       ),
-      (_) {
-        if (widget.issue != null) {
-          Navigator.of(context).pop(true);
-        } else {
-          _showInstalled();
-        }
-      },
+      box.localToGlobal(Offset.zero) & box.size,
     );
+    if (widget.issue != null) {
+      Navigator.pop(context);
+    } else {
+      setState(_showInstalled);
+    }
   }
 
   Future<void> _restore() async {
@@ -558,14 +560,16 @@ class _ModsPanelState extends State<ModsPanel> {
                 onPressed: _busy ? null : cancel,
                 child: Text(t.common.cancel),
               ),
-              FilledButton(
-                onPressed: _canChange && review.plan.files.isNotEmpty
-                    ? () => _install(review)
-                    : null,
-                child: Text(
-                  review.plan.replacing == null
-                      ? t.common.install
-                      : t.mods.replace,
+              Builder(
+                builder: (button) => FilledButton(
+                  onPressed: _canChange && review.plan.files.isNotEmpty
+                      ? () => _install(review, button)
+                      : null,
+                  child: Text(
+                    review.plan.replacing == null
+                        ? t.common.install
+                        : t.mods.replace,
+                  ),
                 ),
               ),
             ],

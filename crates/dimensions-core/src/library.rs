@@ -10,8 +10,10 @@ use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 use uuid::Uuid;
 
+mod icon;
 mod launch;
 mod pin;
+pub use icon::{instance_icon_bytes, store_instance_icon};
 pub use launch::{JavaSettings, LaunchSettings, save_java, save_launch};
 
 pub(crate) const FABRIC_VERSION: &str = "0.20.1";
@@ -335,9 +337,9 @@ pub fn create(
 
 pub fn duplicate(root: &Path, id: &str, name: String) -> Result<Instance, String> {
     let source = load(root, id)?.instance;
-    create_configured(
+    create_record(
         root,
-        name,
+        Creation::new(name, source.icon, None)?,
         source.version,
         source.loader,
         source.memory_mb,
@@ -366,6 +368,7 @@ pub fn create_with_layout(
     group: Option<String>,
 ) -> Result<Instance, String> {
     let target = Creation::new(name, icon, group)?;
+    target.validate_icon(root.parent().ok_or("Invalid instance directory")?)?;
     create_record(
         root,
         target,
@@ -389,27 +392,24 @@ impl Creation {
         icon: Option<String>,
         group: Option<String>,
     ) -> Result<Self, String> {
-        const ICONS: [&str; 12] = [
-            "grass",
-            "stone",
-            "dirt",
-            "diamond",
-            "emerald",
-            "gold",
-            "redstone",
-            "book",
-            "apple",
-            "compass",
-            "ender_pearl",
-            "star",
-        ];
-        if icon.as_deref().is_some_and(|key| !ICONS.contains(&key)) {
-            return Err("Invalid instance icon".into());
-        }
         let mut group = group.unwrap_or_default();
         trim(&mut group);
         validate_group(&group)?;
         Ok(Self { name, icon, group })
+    }
+
+    pub(crate) fn validate_icon(&self, root: &Path) -> Result<(), String> {
+        if let Some(key) = self.icon.as_deref() {
+            if key.starts_with("custom:") {
+                instance_icon_bytes(root, key)?;
+            } else if !include_str!("../../../app/assets/instance_icons.txt")
+                .lines()
+                .any(|id| id == key)
+            {
+                return Err("Invalid instance icon".into());
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn create(
@@ -431,28 +431,7 @@ impl Creation {
     }
 }
 
-pub(crate) fn create_configured(
-    root: &Path,
-    name: String,
-    version: String,
-    loader: Loader,
-    memory_mb: u32,
-    (java, launch): (JavaSettings, LaunchSettings),
-    development: bool,
-) -> Result<Instance, String> {
-    let target = Creation::new(name, None, None)?;
-    create_record(
-        root,
-        target,
-        version,
-        loader,
-        memory_mb,
-        (java, launch),
-        development,
-    )
-}
-
-fn create_record(
+pub(crate) fn create_record(
     root: &Path,
     Creation { name, icon, group }: Creation,
     version: String,
@@ -841,20 +820,7 @@ mod tests {
         }
         assert!(!root.exists());
         let group = "界".repeat(80);
-        for icon in [
-            "grass",
-            "stone",
-            "dirt",
-            "diamond",
-            "emerald",
-            "gold",
-            "redstone",
-            "book",
-            "apple",
-            "compass",
-            "ender_pearl",
-            "star",
-        ] {
+        for icon in include_str!("../../../app/assets/instance_icons.txt").lines() {
             let row = create(icon, &format!("  {group}  ")).unwrap();
             assert_eq!(row.icon.as_deref(), Some(icon));
             assert_eq!(row.group, group);

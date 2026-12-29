@@ -103,9 +103,9 @@ fn preserves_explicit_java_and_rejects_development_players_missing_their_marker(
         args: vec!["-ea".into()],
     };
     for development in [false, true] {
-        let original = library::create_configured(
+        let original = library::create_record(
             &root.join("instances"),
-            "Player".into(),
+            library::Creation::new("Player".into(), None, None).unwrap(),
             "26.3".into(),
             Loader::Vanilla,
             4096,

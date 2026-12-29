@@ -689,9 +689,9 @@ fn copy_instance(
         &tree,
         image.as_ref(),
         |stage| {
-            library::create_configured(
+            library::create_record(
                 stage,
-                name,
+                library::Creation::new(name, original.icon.clone(), None)?,
                 version,
                 loader,
                 original.memory_mb,
@@ -793,9 +793,9 @@ pub fn develop(
     let mut guards = Vec::with_capacity(count as usize);
     for slot in 1..=count {
         let player = format!("Dev{slot}{:012x}", rand::random::<u64>() >> 16);
-        let row = library::create_configured(
+        let row = library::create_record(
             stage.path(),
-            player,
+            library::Creation::new(player, original.icon.clone(), None)?,
             original.version.clone(),
             original.loader.clone(),
             memory,
@@ -1223,9 +1223,9 @@ mod tests {
         )
         .unwrap();
         let instances = root.join("instances");
-        let row = library::create_configured(
+        let row = library::create_record(
             &instances,
-            "Base".into(),
+            library::Creation::new("Base".into(), Some("grass".into()), None).unwrap(),
             "1.21.11".into(),
             Loader::Fabric("0.16.14".into()),
             6144,
@@ -1296,6 +1296,7 @@ mod tests {
         assert_eq!(copy.memory_mb, original.memory_mb);
         assert_eq!(copy.java, original.java);
         assert_eq!(copy.launch, original.launch);
+        assert_eq!(copy.icon, original.icon);
         assert!(copy.group.is_empty() && !copy.template && !copy.archived && !copy.pinned);
         assert_eq!(copy.last_played, 0);
         assert_eq!(development(root, &copy).unwrap(), None);

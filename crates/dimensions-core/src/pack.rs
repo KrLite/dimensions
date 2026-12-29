@@ -236,6 +236,7 @@ fn install_with(
     progress: &dyn Fn(usize, usize),
     prepare: impl FnOnce(&Path, &str, &Loader) -> Result<(), String>,
 ) -> Result<Instance, String> {
+    target.validate_icon(root)?;
     let (bytes, actual) = snapshot(path, cancel).map_err(|e| e.to_string())?;
     if digest != actual {
         return Err("The modpack changed. Review it again before importing.".into());
@@ -995,6 +996,40 @@ mod tests {
             assert!(!game.join("server.txt").exists());
             entries.reverse();
         }
+    }
+
+    #[test]
+    fn custom_icon_survives_staged_pack_publication() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut png = Vec::new();
+        let encoder = png::Encoder::new(&mut png, 1, 1);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[1]).unwrap();
+        writer.finish().unwrap();
+        let icon = library::store_instance_icon(root, &png).unwrap();
+        let path = root.join("new.mrpack");
+        let mut manifest = index(vec![]);
+        manifest["dependencies"] = json!({"minecraft":"26.3"});
+        pack(&path, manifest, &[]);
+        let review = inspect(&path).unwrap();
+        let installed = crate::download::cache_only(true, || {
+            install_with_layout(
+                root,
+                &path,
+                &review.digest,
+                review.name,
+                vec![],
+                &AtomicBool::new(false),
+                &|_, _| {},
+                Some(icon.clone()),
+                Some("  Mixed Case  ".into()),
+            )
+        })
+        .unwrap();
+        assert_eq!(installed.group, "Mixed Case");
+        assert_eq!(installed.icon.as_ref(), Some(&icon));
+        assert_eq!(library::instance_icon_bytes(root, &icon).unwrap(), png);
     }
 
     #[test]

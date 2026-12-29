@@ -975,6 +975,14 @@ pub fn save_instance_java(
     )
 }
 
+pub fn store_instance_icon(preview: bool, png: Vec<u8>) -> Result<String, String> {
+    library::store_instance_icon(&data(preview)?, &png)
+}
+
+pub fn instance_icon_bytes(preview: bool, icon: String) -> Result<Vec<u8>, String> {
+    library::instance_icon_bytes(&data(preview)?, &icon)
+}
+
 pub fn create_instance(
     name: String,
     version: String,

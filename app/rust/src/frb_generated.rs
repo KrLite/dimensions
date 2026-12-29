@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 874294911;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 333199043;
 
 // Section: executor
 
@@ -1930,6 +1930,40 @@ fn wire__crate__api__install_pack_impl(
                             api_sink,
                         );
                     })?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__instance_icon_bytes_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "instance_icon_bytes",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_preview = <bool>::sse_decode(&mut deserializer);
+            let api_icon = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::instance_icon_bytes(api_preview, api_icon)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -3882,6 +3916,40 @@ fn wire__crate__api__start_gradle_impl(
         },
     )
 }
+fn wire__crate__api__store_instance_icon_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "store_instance_icon",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_preview = <bool>::sse_decode(&mut deserializer);
+            let api_png = <Vec<u8>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::store_instance_icon(api_preview, api_png)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__toggle_datapack_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -5441,68 +5509,70 @@ fn pde_ffi_dispatcher_primary_impl(
         49 => wire__crate__api__install_mod_impl(port, ptr, rust_vec_len, data_len),
         50 => wire__crate__api__install_mod_batch_impl(port, ptr, rust_vec_len, data_len),
         51 => wire__crate__api__install_pack_impl(port, ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__instance_java_impl(port, ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__instance_launch_settings_impl(port, ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__instance_layouts_impl(port, ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__java_runtime_major_impl(port, ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__launch_impl(port, ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__launcher_profiles_impl(port, ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__list_datapacks_impl(port, ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__list_instances_impl(port, ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__list_mods_impl(port, ptr, rust_vec_len, data_len),
-        61 => wire__crate__api__list_packs_impl(port, ptr, rust_vec_len, data_len),
-        62 => wire__crate__api__list_screenshots_impl(port, ptr, rust_vec_len, data_len),
-        63 => wire__crate__api__list_worlds_impl(port, ptr, rust_vec_len, data_len),
-        64 => wire__crate__api__loader_versions_impl(port, ptr, rust_vec_len, data_len),
-        65 => wire__crate__api__mirror_enabled_impl(port, ptr, rust_vec_len, data_len),
-        66 => wire__crate__api__modpack_details_impl(port, ptr, rust_vec_len, data_len),
-        67 => wire__crate__api__modpack_filters_impl(port, ptr, rust_vec_len, data_len),
-        68 => wire__crate__api__offline_skin_impl(port, ptr, rust_vec_len, data_len),
-        69 => wire__crate__api__open_folder_impl(port, ptr, rust_vec_len, data_len),
-        70 => wire__crate__api__open_packs_impl(port, ptr, rust_vec_len, data_len),
-        71 => wire__crate__api__pack_releases_impl(port, ptr, rust_vec_len, data_len),
-        72 => wire__crate__api__panorama_impl(port, ptr, rust_vec_len, data_len),
-        73 => wire__crate__api__physical_memory_mb_impl(port, ptr, rust_vec_len, data_len),
-        74 => wire__crate__api__plan_mod_impl(port, ptr, rust_vec_len, data_len),
-        75 => wire__crate__api__plan_mod_batch_impl(port, ptr, rust_vec_len, data_len),
-        76 => wire__crate__api__preview_instance_removal_impl(port, ptr, rust_vec_len, data_len),
-        77 => wire__crate__api__recent_play_impl(port, ptr, rust_vec_len, data_len),
-        78 => wire__crate__api__recent_projects_impl(port, ptr, rust_vec_len, data_len),
-        79 => wire__crate__api__refresh_library_worlds_impl(port, ptr, rust_vec_len, data_len),
-        80 => wire__crate__api__remember_project_impl(port, ptr, rust_vec_len, data_len),
-        81 => wire__crate__api__remove_library_server_impl(port, ptr, rust_vec_len, data_len),
-        82 => wire__crate__api__removed_instances_impl(port, ptr, rust_vec_len, data_len),
-        83 => wire__crate__api__resolve_library_server_impl(port, ptr, rust_vec_len, data_len),
-        84 => wire__crate__api__resolve_library_world_impl(port, ptr, rust_vec_len, data_len),
-        85 => wire__crate__api__resource_library_impl(port, ptr, rust_vec_len, data_len),
-        86 => wire__crate__api__restore_removed_instance_impl(port, ptr, rust_vec_len, data_len),
-        87 => wire__crate__api__restore_world_external_impl(port, ptr, rust_vec_len, data_len),
-        88 => wire__crate__api__running_games_impl(port, ptr, rust_vec_len, data_len),
-        89 => wire__crate__api__save_download_settings_impl(port, ptr, rust_vec_len, data_len),
-        90 => wire__crate__api__save_instance_java_impl(port, ptr, rust_vec_len, data_len),
-        91 => {
+        52 => wire__crate__api__instance_icon_bytes_impl(port, ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__instance_java_impl(port, ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__instance_launch_settings_impl(port, ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__instance_layouts_impl(port, ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__java_runtime_major_impl(port, ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__launch_impl(port, ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__launcher_profiles_impl(port, ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__list_datapacks_impl(port, ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__list_instances_impl(port, ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__list_mods_impl(port, ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__list_packs_impl(port, ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__list_screenshots_impl(port, ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__list_worlds_impl(port, ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__loader_versions_impl(port, ptr, rust_vec_len, data_len),
+        66 => wire__crate__api__mirror_enabled_impl(port, ptr, rust_vec_len, data_len),
+        67 => wire__crate__api__modpack_details_impl(port, ptr, rust_vec_len, data_len),
+        68 => wire__crate__api__modpack_filters_impl(port, ptr, rust_vec_len, data_len),
+        69 => wire__crate__api__offline_skin_impl(port, ptr, rust_vec_len, data_len),
+        70 => wire__crate__api__open_folder_impl(port, ptr, rust_vec_len, data_len),
+        71 => wire__crate__api__open_packs_impl(port, ptr, rust_vec_len, data_len),
+        72 => wire__crate__api__pack_releases_impl(port, ptr, rust_vec_len, data_len),
+        73 => wire__crate__api__panorama_impl(port, ptr, rust_vec_len, data_len),
+        74 => wire__crate__api__physical_memory_mb_impl(port, ptr, rust_vec_len, data_len),
+        75 => wire__crate__api__plan_mod_impl(port, ptr, rust_vec_len, data_len),
+        76 => wire__crate__api__plan_mod_batch_impl(port, ptr, rust_vec_len, data_len),
+        77 => wire__crate__api__preview_instance_removal_impl(port, ptr, rust_vec_len, data_len),
+        78 => wire__crate__api__recent_play_impl(port, ptr, rust_vec_len, data_len),
+        79 => wire__crate__api__recent_projects_impl(port, ptr, rust_vec_len, data_len),
+        80 => wire__crate__api__refresh_library_worlds_impl(port, ptr, rust_vec_len, data_len),
+        81 => wire__crate__api__remember_project_impl(port, ptr, rust_vec_len, data_len),
+        82 => wire__crate__api__remove_library_server_impl(port, ptr, rust_vec_len, data_len),
+        83 => wire__crate__api__removed_instances_impl(port, ptr, rust_vec_len, data_len),
+        84 => wire__crate__api__resolve_library_server_impl(port, ptr, rust_vec_len, data_len),
+        85 => wire__crate__api__resolve_library_world_impl(port, ptr, rust_vec_len, data_len),
+        86 => wire__crate__api__resource_library_impl(port, ptr, rust_vec_len, data_len),
+        87 => wire__crate__api__restore_removed_instance_impl(port, ptr, rust_vec_len, data_len),
+        88 => wire__crate__api__restore_world_external_impl(port, ptr, rust_vec_len, data_len),
+        89 => wire__crate__api__running_games_impl(port, ptr, rust_vec_len, data_len),
+        90 => wire__crate__api__save_download_settings_impl(port, ptr, rust_vec_len, data_len),
+        91 => wire__crate__api__save_instance_java_impl(port, ptr, rust_vec_len, data_len),
+        92 => {
             wire__crate__api__save_instance_launch_settings_impl(port, ptr, rust_vec_len, data_len)
         }
-        92 => wire__crate__api__save_library_server_impl(port, ptr, rust_vec_len, data_len),
-        93 => wire__crate__api__search_content_impl(port, ptr, rust_vec_len, data_len),
-        94 => wire__crate__api__search_curseforge_impl(port, ptr, rust_vec_len, data_len),
-        95 => wire__crate__api__search_modpacks_impl(port, ptr, rust_vec_len, data_len),
-        96 => wire__crate__api__search_mods_impl(port, ptr, rust_vec_len, data_len),
-        97 => wire__crate__api__session_log_impl(port, ptr, rust_vec_len, data_len),
-        98 => wire__crate__api__set_cover_impl(port, ptr, rust_vec_len, data_len),
-        99 => wire__crate__api__set_instance_template_impl(port, ptr, rust_vec_len, data_len),
-        100 => wire__crate__api__set_mirror_impl(port, ptr, rust_vec_len, data_len),
-        101 => wire__crate__api__set_offline_skin_impl(port, ptr, rust_vec_len, data_len),
-        102 => wire__crate__api__settings_get_impl(port, ptr, rust_vec_len, data_len),
-        103 => wire__crate__api__settings_save_impl(port, ptr, rust_vec_len, data_len),
-        104 => wire__crate__api__sign_in_impl(port, ptr, rust_vec_len, data_len),
-        105 => wire__crate__api__start_gradle_impl(port, ptr, rust_vec_len, data_len),
-        106 => wire__crate__api__toggle_datapack_impl(port, ptr, rust_vec_len, data_len),
-        107 => wire__crate__api__toggle_mod_impl(port, ptr, rust_vec_len, data_len),
-        108 => wire__crate__api__toggle_pack_impl(port, ptr, rust_vec_len, data_len),
-        109 => wire__crate__api__undo_instance_version_impl(port, ptr, rust_vec_len, data_len),
-        110 => wire__crate__api__undo_mod_impl(port, ptr, rust_vec_len, data_len),
-        111 => wire__crate__api__update_instance_impl(port, ptr, rust_vec_len, data_len),
+        93 => wire__crate__api__save_library_server_impl(port, ptr, rust_vec_len, data_len),
+        94 => wire__crate__api__search_content_impl(port, ptr, rust_vec_len, data_len),
+        95 => wire__crate__api__search_curseforge_impl(port, ptr, rust_vec_len, data_len),
+        96 => wire__crate__api__search_modpacks_impl(port, ptr, rust_vec_len, data_len),
+        97 => wire__crate__api__search_mods_impl(port, ptr, rust_vec_len, data_len),
+        98 => wire__crate__api__session_log_impl(port, ptr, rust_vec_len, data_len),
+        99 => wire__crate__api__set_cover_impl(port, ptr, rust_vec_len, data_len),
+        100 => wire__crate__api__set_instance_template_impl(port, ptr, rust_vec_len, data_len),
+        101 => wire__crate__api__set_mirror_impl(port, ptr, rust_vec_len, data_len),
+        102 => wire__crate__api__set_offline_skin_impl(port, ptr, rust_vec_len, data_len),
+        103 => wire__crate__api__settings_get_impl(port, ptr, rust_vec_len, data_len),
+        104 => wire__crate__api__settings_save_impl(port, ptr, rust_vec_len, data_len),
+        105 => wire__crate__api__sign_in_impl(port, ptr, rust_vec_len, data_len),
+        106 => wire__crate__api__start_gradle_impl(port, ptr, rust_vec_len, data_len),
+        107 => wire__crate__api__store_instance_icon_impl(port, ptr, rust_vec_len, data_len),
+        108 => wire__crate__api__toggle_datapack_impl(port, ptr, rust_vec_len, data_len),
+        109 => wire__crate__api__toggle_mod_impl(port, ptr, rust_vec_len, data_len),
+        110 => wire__crate__api__toggle_pack_impl(port, ptr, rust_vec_len, data_len),
+        111 => wire__crate__api__undo_instance_version_impl(port, ptr, rust_vec_len, data_len),
+        112 => wire__crate__api__undo_mod_impl(port, ptr, rust_vec_len, data_len),
+        113 => wire__crate__api__update_instance_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }

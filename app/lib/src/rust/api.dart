@@ -413,6 +413,20 @@ Future<void> saveInstanceJava({
   jvmArgs: jvmArgs,
 );
 
+Future<String> storeInstanceIcon({
+  required bool preview,
+  required List<int> png,
+}) =>
+    RustLib.instance.api.crateApiStoreInstanceIcon(preview: preview, png: png);
+
+Future<Uint8List> instanceIconBytes({
+  required bool preview,
+  required String icon,
+}) => RustLib.instance.api.crateApiInstanceIconBytes(
+  preview: preview,
+  icon: icon,
+);
+
 Future<Instance> createInstance({
   required String name,
   required String version,

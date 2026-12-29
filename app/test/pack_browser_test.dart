@@ -103,6 +103,7 @@ void main() {
                 body: List.generate(25, (i) => 'Paragraph $i').join('\n\n'),
                 links: const [
                   PackLink(label: 'Discord', url: 'https://discord.gg/example'),
+                  PackLink(label: 'Other', url: 'https://example.org/donate'),
                 ],
               ),
             ),
@@ -110,6 +111,11 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
+      final count = find.text('20.5M').first;
+      expect(
+        t.getCenter(count).dy,
+        greaterThan(t.getCenter(find.text('Author').first).dy),
+      );
       final author = find.text('Author').last;
       final before = t.getCenter(author);
       final body = find.byType(PackBody);
@@ -124,6 +130,12 @@ void main() {
       await t.pump();
       await t.tap(find.byTooltip(i18n.t.modpacks.projectLinks));
       await t.pumpAndSettle();
+      expect(find.text(i18n.t.modpacks.sponsor), findsOneWidget);
+      expect(find.text(i18n.t.modpacks.other), findsOneWidget);
+      expect(
+        t.getCenter(find.text(i18n.t.modpacks.sponsor)).dy,
+        lessThan(t.getCenter(find.text(i18n.t.modpacks.other)).dy),
+      );
       await t.tap(find.text('Discord'));
       await t.pumpAndSettle();
       expect(opened, [

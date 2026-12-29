@@ -92,6 +92,32 @@ See [![Guide](https://example.org/guide.png)](https://example.org/docs) or [FAQ]
   });
 
   testWidgets(
+    'Video previews route validated sources without embedding scripts',
+    (tester) async {
+      final opened = <String>[];
+      await tester.pumpWidget(
+        _description(
+          '''
+<iframe src="https://www.youtube-nocookie.com/embed/bb8G9X5Q_4I" title="Review"></iframe>
+<video title="Trailer"><source src="https://media.example.org/trailer.mp4"></video>
+<video title="Private" src="https://127.0.0.1/file"></video>
+<iframe title="Untrusted" src="https://other.example/embed/bb8G9X5Q_4I"></iframe>
+''',
+          opened,
+          curseforge: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('Trailer').hitTestable(), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Review'));
+      await tester.pump();
+      expect(find.bySemanticsLabel('Private'), findsNothing);
+      expect(find.bySemanticsLabel('Untrusted'), findsNothing);
+      expect(opened, ['https://www.youtube.com/watch?v=bb8G9X5Q_4I']);
+    },
+  );
+
+  testWidgets(
     'narrow descriptions wrap long text and keep the end below a wide table reachable',
     (tester) async {
       final opened = <String>[];

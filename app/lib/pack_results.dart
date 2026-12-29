@@ -44,8 +44,9 @@ String compactDownloads(BigInt count, String locale) {
 }
 
 class _Downloads extends StatelessWidget {
-  const _Downloads(this.count);
+  const _Downloads(this.count, {this.onCard = false});
   final BigInt count;
+  final bool onCard;
   @override
   Widget build(BuildContext context) {
     final colors = context.colorScheme;
@@ -53,7 +54,9 @@ class _Downloads extends StatelessWidget {
       message: t.modpacks.downloadCount(count: count),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: colors.surfaceContainerHighest,
+          color: onCard
+              ? colors.onSurface.withValues(alpha: .075)
+              : colors.surfaceContainerHighest,
           borderRadius: BorderRadius.circular(7),
         ),
         child: Padding(
@@ -160,26 +163,29 @@ class PackResults extends StatelessWidget {
               children: [
                 _icon(item, side),
                 Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: 4,
+                  child: Stack(
+                    fit: StackFit.expand,
                     children: [
-                      Text(
-                        item.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: titleStyle.copyWith(
-                          height: 1.2,
-                          color: active
-                              ? colors.onPrimaryContainer
-                              : colors.onSurface,
-                        ),
-                      ),
-                      Row(
-                        spacing: 6,
+                      Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: 4,
                         children: [
-                          Expanded(
+                          Text(
+                            item.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: titleStyle.copyWith(
+                              height: 1.2,
+                              color: active
+                                  ? colors.onPrimaryContainer
+                                  : colors.onSurface,
+                            ),
+                          ),
+                          Padding(
+                            padding: EdgeInsetsDirectional.only(
+                              end: scale.scale(64) + 16,
+                            ),
                             child: Text(
                               item.author,
                               maxLines: 1,
@@ -187,8 +193,11 @@ class PackResults extends StatelessWidget {
                               style: context.listSubtitleStyle,
                             ),
                           ),
-                          _Downloads(item.downloads),
                         ],
+                      ),
+                      Align(
+                        alignment: AlignmentDirectional.bottomEnd,
+                        child: _Downloads(item.downloads, onCard: true),
                       ),
                     ],
                   ),
@@ -311,6 +320,7 @@ class PackResults extends StatelessWidget {
       child: PressSurface(
         shape: AppShape.sm,
         fill: const Color(0x00000000),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         onPressed: () => open(url),
         child: label,
       ),
@@ -347,35 +357,29 @@ class _Links extends StatelessWidget {
   final List<PackLink> links;
   final ValueChanged<String> open;
 
-  (FaIconData, String) _display(PackLink link) {
+  (FaIconData, String, String?) _display(PackLink link) {
     final host = Uri.parse(link.url).host;
-    final name = link.label;
-    if (host == 'discord.gg' ||
-        host == 'discord.com' ||
-        host.endsWith('.discord.com')) {
-      return (FontAwesomeIcons.discord, 'Discord');
-    }
-    if (host == 'patreon.com' || host.endsWith('.patreon.com')) {
-      return (FontAwesomeIcons.patreon, 'Patreon');
-    }
-    if (host == 'paypal.me' ||
-        host == 'paypal.com' ||
-        host.endsWith('.paypal.com')) {
-      return (FontAwesomeIcons.paypal, 'PayPal');
-    }
+    final name = link.label.trim();
+    // The catalog labels the project links below explicitly; donations carry
+    // the platform name (including Modrinth's generic “Other”) instead.
     return switch (name.toLowerCase()) {
-      'issues' => (FontAwesomeIcons.bug, t.modpacks.issues),
-      'wiki' => (FontAwesomeIcons.book, 'Wiki'),
+      'discord' => (FontAwesomeIcons.discord, 'Discord', null),
+      'issues' => (FontAwesomeIcons.bug, t.modpacks.issues, null),
+      'wiki' => (FontAwesomeIcons.book, 'Wiki', null),
+      'website' => (FontAwesomeIcons.globe, t.modpacks.website, null),
       'source' || 'source code' => (
         host == 'github.com' ? FontAwesomeIcons.github : FontAwesomeIcons.code,
         t.modpacks.source,
+        null,
       ),
-      'donate' ||
-      'donation' ||
-      'sponsor' => (FontAwesomeIcons.heart, t.modpacks.sponsor),
       _ => (
-        host == 'github.com' ? FontAwesomeIcons.github : FontAwesomeIcons.globe,
-        name.isEmpty || name.contains('://') ? host : name,
+        FontAwesomeIcons.handHoldingHeart,
+        t.modpacks.sponsor,
+        switch (name.toLowerCase()) {
+          '' || 'donate' || 'donation' || 'sponsor' => host,
+          'other' => t.modpacks.other,
+          _ => name,
+        },
       ),
     };
   }
@@ -383,64 +387,80 @@ class _Links extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final label = t.modpacks.projectLinks;
-    return IconButton(
-      tooltip: label,
-      icon: const GlyphIcon(Glyphs.more, size: 18),
-      onPressed: () async {
-        final target = await Navigator.of(context).push(
-          AnchoredPopupRoute<String>(
-            barrierLabel: label,
-            placement: PopupPlacement.overAnchorEnd,
-            anchorOf: () {
-              if (!context.mounted) return null;
-              final box = context.findRenderObject()! as RenderBox;
-              return box.localToGlobal(Offset.zero) & box.size;
-            },
-            builder: (menu) => Surface(
-              shape: AppShape.lg,
-              color: SurfaceLevel.card.colorOf(menu.colorScheme),
-              clipBehavior: Clip.antiAlias,
-              child: SizedBox(
-                width: 220,
-                child: SingleChildScrollView(
-                  primary: false,
-                  padding: const EdgeInsets.all(6),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      for (final link in links)
-                        Builder(
-                          builder: (context) {
-                            final (icon, text) = _display(link);
-                            return PressSurface(
-                              shape: AppShape.md,
-                              fill: const Color(0x00000000),
-                              onPressed: () => Navigator.pop(menu, link.url),
-                              child: ListRow(
-                                leading: FaIcon(
-                                  icon,
-                                  size: 18,
-                                  color: context.colorScheme.onSurface,
+    return Tooltip(
+      message: label,
+      child: PressSurface(
+        fill: context.colorScheme.surfaceContainerHighest,
+        shape: AppShape.all(7),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+        child: GlyphIcon(
+          Glyphs.more,
+          size: 18,
+          color: context.colorScheme.onSurfaceVariant,
+        ),
+        onPressed: () async {
+          final target = await Navigator.of(context).push(
+            AnchoredPopupRoute<String>(
+              barrierLabel: label,
+              placement: PopupPlacement.overAnchorEnd,
+              anchorOf: () {
+                if (!context.mounted) return null;
+                final box = context.findRenderObject()! as RenderBox;
+                return box.localToGlobal(Offset.zero) & box.size;
+              },
+              builder: (menu) => Surface(
+                shape: AppShape.lg,
+                color: SurfaceLevel.card.colorOf(menu.colorScheme),
+                clipBehavior: Clip.antiAlias,
+                child: SizedBox(
+                  width: 220,
+                  child: SingleChildScrollView(
+                    primary: false,
+                    padding: const EdgeInsets.all(6),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (final link in links)
+                          Builder(
+                            builder: (context) {
+                              final (icon, text, subtitle) = _display(link);
+                              return PressSurface(
+                                shape: AppShape.md,
+                                fill: const Color(0x00000000),
+                                onPressed: () => Navigator.pop(menu, link.url),
+                                child: ListRow(
+                                  leading: FaIcon(
+                                    icon,
+                                    size: 18,
+                                    color: context.colorScheme.onSurface,
+                                  ),
+                                  title: Text(
+                                    text,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  subtitle: subtitle == null
+                                      ? null
+                                      : Text(
+                                          subtitle,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                  minHeight: subtitle == null ? 42 : 56,
                                 ),
-                                title: Text(
-                                  text,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                minHeight: 42,
-                              ),
-                            );
-                          },
-                        ),
-                    ],
+                              );
+                            },
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        );
-        if (context.mounted && target != null) open(target);
-      },
+          );
+          if (context.mounted && target != null) open(target);
+        },
+      ),
     );
   }
 }

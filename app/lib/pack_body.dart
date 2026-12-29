@@ -1,13 +1,17 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:markdown/markdown.dart' as md;
 import 'package:prism_ui/prism_ui.dart';
+import 'package:video_player/video_player.dart';
 
 import 'strings.dart';
 
@@ -149,7 +153,6 @@ class _BodyFactory extends WidgetFactory {
     switch (element.localName) {
       case 'script' ||
           'style' ||
-          'iframe' ||
           'object' ||
           'embed' ||
           'svg' ||
@@ -158,6 +161,8 @@ class _BodyFactory extends WidgetFactory {
           'title' ||
           'head':
         return const SizedBox.shrink();
+      case 'iframe' || 'video':
+        return _video(element);
       case 'img':
         return InlineCustomWidget(child: _image(element));
       case 'input' when attrs['type'] == 'checkbox':
@@ -208,9 +213,53 @@ class _BodyFactory extends WidgetFactory {
     return null;
   }
 
+  // Render a preview, never an executable iframe from a project description.
+  Widget _video(dom.Element element) {
+    final attrs = element.attributes;
+    final source = _https(
+      attrs['src'] ?? element.querySelector('source[src]')?.attributes['src'],
+    );
+    if (source == null) return const SizedBox.shrink();
+    var target = source;
+    var poster = _https(attrs['poster']);
+    if (element.localName == 'iframe') {
+      final parts = source.pathSegments;
+      final youtube = const {
+        'youtube.com',
+        'www.youtube.com',
+        'www.youtube-nocookie.com',
+        'youtube-nocookie.com',
+      };
+      if (youtube.contains(source.host) &&
+          parts.length == 2 &&
+          parts.first == 'embed' &&
+          RegExp(r'^[\w-]{11}$').hasMatch(parts.last)) {
+        target = Uri.https('www.youtube.com', '/watch', {'v': parts.last});
+        poster = Uri.https('i.ytimg.com', '/vi/${parts.last}/hqdefault.jpg');
+      } else if (source.host == 'player.vimeo.com' &&
+          parts.length == 2 &&
+          parts.first == 'video' &&
+          int.tryParse(parts.last) != null) {
+        target = Uri.https('vimeo.com', '/${parts.last}');
+      } else {
+        return const SizedBox.shrink();
+      }
+    }
+    return _Video(
+      source: element.localName == 'video' ? target : null,
+      title: attrs['title'] ?? t.modpacks.playVideo,
+      open: () => onTapUrl(target.toString()),
+      poster: poster == null
+          ? null
+          : _image(
+              dom.Element.tag('img')..attributes['src'] = poster.toString(),
+            ),
+    );
+  }
+
   Widget _image(dom.Element element) {
     final attrs = element.attributes;
-    final uri = _https(attrs['src']);
+    final uri = _https(attrs['src'] ?? attrs['data-src']);
     final alt = attrs['alt']?.trim();
     String? label = alt != null && alt.isNotEmpty ? alt : attrs['title'];
     for (
@@ -305,6 +354,111 @@ class _BodyFactory extends WidgetFactory {
   }
 }
 
+// Hosted embeds open their watch page. Direct video sources opt in to the
+// platform player only after a click, never while browsing project results.
+class _Video extends StatefulWidget {
+  const _Video({
+    required this.source,
+    required this.title,
+    required this.poster,
+    required this.open,
+  });
+  final Uri? source;
+  final String title;
+  final Widget? poster;
+  final VoidCallback open;
+  @override
+  State<_Video> createState() => _VideoState();
+}
+
+class _VideoState extends State<_Video> {
+  VideoPlayerController? player;
+  bool failed = false;
+
+  @override
+  void dispose() {
+    player?.dispose();
+    super.dispose();
+  }
+
+  Future<void> toggle() async {
+    final uri = widget.source;
+    if (uri == null || failed || player?.value.hasError == true) {
+      widget.open();
+      return;
+    }
+    try {
+      final current = player;
+      if (current != null) {
+        if (!current.value.isInitialized) return;
+        return current.value.isPlaying
+            ? await current.pause()
+            : await current.play();
+      }
+      final next = VideoPlayerController.networkUrl(uri);
+      setState(() => player = next);
+      await next.initialize().timeout(const Duration(seconds: 20));
+      if (mounted) await next.play();
+    } on PlatformException {
+      if (mounted) setState(() => failed = true);
+    } on TimeoutException {
+      if (mounted) setState(() => failed = true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = player;
+    if (controller == null) return surface(null);
+    return ValueListenableBuilder(
+      valueListenable: controller,
+      builder: (_, value, _) => surface(value),
+    );
+  }
+
+  Widget surface(VideoPlayerValue? value) {
+    final external = failed || value?.hasError == true;
+    final ready = !external && value?.isInitialized == true;
+    final playing = ready && value!.isPlaying;
+    final loading = !external && value != null && !ready;
+    return Semantics(
+      label: playing ? t.common.pause : widget.title,
+      button: true,
+      child: PressSurface(
+        shape: AppShape.md,
+        clipsChild: true,
+        fill: const Color(0xff202124),
+        onPressed: toggle,
+        child: AspectRatio(
+          aspectRatio: 16 / 9,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              if (ready)
+                AspectRatio(
+                  aspectRatio: value!.aspectRatio,
+                  child: VideoPlayer(player!),
+                )
+              else if (widget.poster case final poster?)
+                Positioned.fill(child: poster),
+              if (loading)
+                ActivityIndicator(semanticLabel: widget.title)
+              else if (!playing)
+                FaIcon(
+                  external
+                      ? FontAwesomeIcons.arrowUpRightFromSquare
+                      : FontAwesomeIcons.solidCirclePlay,
+                  size: 36,
+                  color: const Color(0xffffffff),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 // Pin the validated address for the connection, but keep the DNS name for TLS.
 Future<ConnectionTask<Socket>> _connect(Uri uri, String? _, int? _) async {
   final addresses = await InternetAddress.lookup(uri.host);
@@ -318,8 +472,11 @@ Future<ConnectionTask<Socket>> _connect(Uri uri, String? _, int? _) async {
       (169, 254) ||
       (192, 168) ||
       (100, >= 64 && <= 127) ||
-      (172, >= 16 && <= 31) ||
-      (198, 18 || 19) => false,
+      (172, >= 16 && <= 31) => false,
+      // TUN proxies use the benchmarking range for synthetic DNS answers.
+      // Only a normal HTTPS connection authenticated for the original host
+      // may use that route. Literal IPs remain ineligible in _https.
+      (198, 18 || 19) => uri.port == 443,
       _ => true,
     };
   }).firstOrNull;

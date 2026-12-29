@@ -23,6 +23,7 @@ magma_block
 observer
 concrete
 blue_ice
+barrel
 bee_nest
 honey_block
 ancient_debris
@@ -35,6 +36,12 @@ crafter
 copper_grate
 pale_oak_log
 creaking_heart
+sulfur
+cinnabar
+poplar_log
+red_poplar_leaves
+chiseled_packed_ice
+chiseled_soulshale
 diamond
 emerald
 gold

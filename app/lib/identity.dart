@@ -1,14 +1,23 @@
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:file_selector/file_selector.dart';
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import 'filtered_list.dart';
+import 'group_combo.dart';
 import 'motion.dart';
 import 'selection.dart';
 import 'src/rust/api.dart';
 import 'strings.dart';
 import 'step_indicator.dart';
+
+part 'instance_icons.dart';
 
 class CreationKeys extends StatelessWidget {
   const CreationKeys({super.key, required this.child, this.back});
@@ -38,25 +47,6 @@ class CreationKeys extends StatelessWidget {
     },
     child: FocusScope(autofocus: true, child: child),
   );
-}
-
-class InstanceIcon extends StatelessWidget {
-  const InstanceIcon(this.icon, {super.key, this.size = 34});
-  final String icon;
-  final double size;
-  @override
-  Widget build(BuildContext context) {
-    return Image.asset(
-      'assets/icons/$icon.png',
-      width: size,
-      height: size,
-      fit: BoxFit.contain,
-      excludeFromSemantics: true,
-      filterQuality: icon == 'grass'
-          ? FilterQuality.medium
-          : FilterQuality.none,
-    );
-  }
 }
 
 class CreationActions extends StatelessWidget {
@@ -352,7 +342,12 @@ class SelectionSurface extends StatelessWidget {
 class InstanceDraft {
   final name = TextEditingController();
   final group = TextEditingController();
-  String icon = 'grass';
+  String? preset = 'grass';
+  Uint8List? upload;
+
+  Future<String> resolveIcon(bool preview) async =>
+      preset ?? await storeInstanceIcon(preview: preview, png: upload!);
+
   void dispose() {
     name.dispose();
     group.dispose();
@@ -379,114 +374,41 @@ class _InstanceIdentityState extends State<InstanceIdentity> {
   Widget build(BuildContext context) {
     final draft = widget.draft;
     final colors = context.colorScheme;
-    final icons = {
-      'grass': t.instances.grassBlock,
-      'stone': t.instances.stone,
-      'dirt': t.instances.dirt,
-      'diamond': t.instances.diamond,
-      'emerald': t.instances.emerald,
-      'gold': t.instances.gold,
-      'redstone': t.instances.redstone,
-      'book': t.instances.book,
-      'apple': t.instances.apple,
-      'compass': t.instances.compass,
-      'ender_pearl': t.instances.enderPearl,
-      'star': t.instances.netherStar,
-    };
     return FilledInputTheme(
       fillColor: colors.surfaceContainerHighest,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 12,
         children: [
-          TextField(
-            controller: draft.name,
-            autofocus: true,
-            textInputAction: TextInputAction.next,
-            decoration: InputDecoration(hintText: t.common.instanceName),
-          ),
           Row(
-            spacing: 6,
+            spacing: 12,
             children: [
+              SizedBox.square(
+                dimension: 44,
+                child: draft.preset == null
+                    ? Image.memory(draft.upload!, fit: BoxFit.contain)
+                    : InstanceIcon(draft.preset!, size: 44),
+              ),
               Expanded(
                 child: TextField(
-                  controller: draft.group,
-                  onSubmitted: (_) => widget.onSubmit?.call(),
-                  decoration: InputDecoration(
-                    hintText: t.instances.optionalGroup,
-                  ),
+                  controller: draft.name,
+                  autofocus: true,
+                  textInputAction: TextInputAction.next,
+                  decoration: InputDecoration(hintText: t.common.instanceName),
                 ),
-              ),
-              FutureBuilder<List<InstanceLayout>>(
-                future: layouts,
-                builder: (context, snapshot) {
-                  final groups =
-                      snapshot.data
-                          ?.map((r) => r.group)
-                          .where((g) => g.isNotEmpty)
-                          .toSet()
-                          .toList() ??
-                      [];
-                  if (groups.isEmpty) return const SizedBox.shrink();
-                  groups.sort();
-                  return PopupAnchor(
-                    targetBuilder: (open) => IconButton(
-                      icon: const GlyphIcon(Glyphs.chevronDown),
-                      onPressed: open,
-                      tooltip: t.instances.chooseGroup,
-                    ),
-                    popupBuilder: (_) => PopupMenu(
-                      items: [
-                        for (final group in groups)
-                          PopupMenuItem(
-                            label: group,
-                            checked: draft.group.text == group,
-                            onPressed: () {
-                              if (mounted) draft.group.text = group;
-                            },
-                          ),
-                      ],
-                    ),
-                  );
-                },
               ),
             ],
           ),
-          LayoutBuilder(
-            builder: (context, box) {
-              final width = (box.maxWidth - 30) / 6;
-              return Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final icon in icons.entries)
-                    Tooltip(
-                      message: icon.value,
-                      child: Semantics(
-                        label: icon.value,
-                        child: ChoiceSurface(
-                          selected: draft.icon == icon.key,
-                          shape: AppShape.all(12),
-                          fill: colors.choiceFill(draft.icon == icon.key),
-                          onPressed: () =>
-                              setState(() => draft.icon = icon.key),
-                          child: SizedBox(
-                            width: width,
-                            height: width.clamp(42.0, 64.0),
-                            child: Center(
-                              child: InstanceIcon(
-                                icon.key,
-                                size: width.clamp(18.0, 32.0),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              );
-            },
+          FutureBuilder<List<InstanceLayout>>(
+            future: layouts,
+            builder: (context, snapshot) => GroupCombo(
+              controller: draft.group,
+              groups: snapshot.data?.map((row) => row.group) ?? const [],
+              onSubmit: widget.onSubmit,
+              hint: t.instances.optionalGroup,
+            ),
           ),
+          _IconPicker(draft: draft, onChanged: () => setState(() {})),
         ],
       ),
     );

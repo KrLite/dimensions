@@ -656,38 +656,8 @@ class Translations$instances$en {
 
   // Translations
 
-  /// en: 'Apple'
-  String get apple => 'Apple';
-
-  /// en: 'Book'
-  String get book => 'Book';
-
   /// en: 'Choose group'
   String get chooseGroup => 'Choose group';
-
-  /// en: 'Compass'
-  String get compass => 'Compass';
-
-  /// en: 'Diamond'
-  String get diamond => 'Diamond';
-
-  /// en: 'Dirt'
-  String get dirt => 'Dirt';
-
-  /// en: 'Emerald'
-  String get emerald => 'Emerald';
-
-  /// en: 'Ender pearl'
-  String get enderPearl => 'Ender pearl';
-
-  /// en: 'Gold'
-  String get gold => 'Gold';
-
-  /// en: 'Grass block'
-  String get grassBlock => 'Grass block';
-
-  /// en: 'Nether star'
-  String get netherStar => 'Nether star';
 
   /// en: 'Group (optional)'
   String get optionalGroup => 'Group (optional)';
@@ -695,11 +665,120 @@ class Translations$instances$en {
   /// en: 'Previous'
   String get previous => 'Previous';
 
-  /// en: 'Redstone'
-  String get redstone => 'Redstone';
+  /// en: 'Blocks'
+  String get blocks => 'Blocks';
 
-  /// en: 'Stone'
-  String get stone => 'Stone';
+  /// en: 'Items'
+  String get items => 'Items';
+
+  /// en: 'Animals'
+  String get animals => 'Animals';
+
+  /// en: 'Import icon'
+  String get importIcon => 'Import icon';
+
+  /// en: 'Choose a PNG, JPEG or WebP image up to 16 MB and 4096 × 4096 pixels.'
+  String get invalidIcon =>
+      'Choose a PNG, JPEG or WebP image up to 16 MB and 4096 × 4096 pixels.';
+
+  Map<String, String> get blockNames => {
+    'grass': 'Grass Block',
+    'stone': 'Stone',
+    'dirt': 'Dirt',
+    'oak_log': 'Oak Log',
+    'bricks': 'Bricks',
+    'bookshelf': 'Bookshelf',
+    'pumpkin': 'Carved Pumpkin',
+    'tnt': 'TNT',
+    'obsidian': 'Obsidian',
+    'netherrack': 'Netherrack',
+    'diamond_block': 'Block of Diamond',
+    'end_stone': 'End Stone',
+    'redstone_lamp': 'Redstone Lamp',
+    'emerald_block': 'Block of Emerald',
+    'command_block': 'Command Block',
+    'quartz_block': 'Block of Quartz',
+    'hay_block': 'Hay Bale',
+    'packed_ice': 'Packed Ice',
+    'prismarine': 'Prismarine',
+    'sea_lantern': 'Sea Lantern',
+    'purpur_block': 'Purpur Block',
+    'magma_block': 'Magma Block',
+    'observer': 'Observer',
+    'concrete': 'Yellow Concrete',
+    'blue_ice': 'Blue Ice',
+    'barrel': 'Barrel',
+    'bee_nest': 'Bee Nest',
+    'honey_block': 'Honey Block',
+    'ancient_debris': 'Ancient Debris',
+    'amethyst_block': 'Block of Amethyst',
+    'copper_block': 'Block of Copper',
+    'deepslate': 'Deepslate',
+    'sculk': 'Sculk',
+    'cherry_log': 'Cherry Log',
+    'crafter': 'Crafter',
+    'copper_grate': 'Copper Grate',
+    'pale_oak_log': 'Pale Oak Log',
+    'creaking_heart': 'Creaking Heart',
+    'sulfur': 'Sulfur',
+    'cinnabar': 'Cinnabar',
+    'poplar_log': 'Poplar Log',
+    'red_poplar_leaves': 'Red Poplar Leaves',
+    'chiseled_packed_ice': 'Chiseled Packed Ice',
+    'chiseled_soulshale': 'Chiseled Soulshale',
+  };
+  Map<String, String> get itemNames => {
+    'diamond': 'Diamond',
+    'emerald': 'Emerald',
+    'gold': 'Gold Ingot',
+    'redstone': 'Redstone Dust',
+    'book': 'Book',
+    'apple': 'Apple',
+    'compass': 'Compass',
+    'ender_pearl': 'Ender Pearl',
+    'star': 'Nether Star',
+    'diamond_sword': 'Diamond Sword',
+    'diamond_pickaxe': 'Diamond Pickaxe',
+    'diamond_axe': 'Diamond Axe',
+    'diamond_chestplate': 'Diamond Chestplate',
+    'netherite_sword': 'Netherite Sword',
+    'bow': 'Bow',
+    'trident': 'Trident',
+    'elytra': 'Elytra',
+    'totem_of_undying': 'Totem of Undying',
+    'ender_eye': 'Eye of Ender',
+    'blaze_rod': 'Blaze Rod',
+    'golden_apple': 'Golden Apple',
+    'enchanted_book': 'Enchanted Book',
+    'experience_bottle': 'Bottle o’ Enchanting',
+    'heart_of_the_sea': 'Heart of the Sea',
+    'amethyst_shard': 'Amethyst Shard',
+    'echo_shard': 'Echo Shard',
+    'netherite_ingot': 'Netherite Ingot',
+    'iron_ingot': 'Iron Ingot',
+    'carrot': 'Carrot',
+    'cake': 'Cake',
+    'cookie': 'Cookie',
+    'honey_bottle': 'Honey Bottle',
+    'firework_rocket': 'Firework Rocket',
+    'mace': 'Mace',
+    'wind_charge': 'Wind Charge',
+    'nautilus_shell': 'Nautilus Shell',
+  };
+  Map<String, String> get animalNames => {
+    'pig': 'Pig',
+    'sheep': 'Sheep',
+    'cow': 'Cow',
+    'chicken': 'Chicken',
+    'bee': 'Bee',
+    'panda': 'Panda',
+    'baby_pig': 'Piglet',
+    'baby_sheep': 'Lamb',
+    'baby_cow': 'Calf',
+    'baby_chicken': 'Chick',
+    'baby_bee': 'Baby Bee',
+    'baby_panda': 'Panda Cub',
+  };
 }
 
 // Path: library
@@ -1114,6 +1193,15 @@ class Translations$modpacks$en {
 
   /// en: 'Sponsor'
   String get sponsor => 'Sponsor';
+
+  /// en: 'Other'
+  String get other => 'Other';
+
+  /// en: 'Website'
+  String get website => 'Website';
+
+  /// en: 'Play video'
+  String get playVideo => 'Play video';
 
   /// en: 'Applies to the version list'
   String get versionListHint => 'Applies to the version list';

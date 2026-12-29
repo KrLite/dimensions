@@ -771,7 +771,7 @@ class _PackDialogState extends State<_PackDialog> {
         path: widget.path,
         digest: review!.digest,
         name: instanceName,
-        icon: draft.icon,
+        icon: await draft.resolveIcon(widget.preview),
         group: draft.group.text.trim(),
         selected: selected.toList(growable: false),
       );

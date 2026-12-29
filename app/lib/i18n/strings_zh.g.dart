@@ -521,35 +521,123 @@ class _Translations$instances$zh implements Translations$instances$en {
 
   // Translations
   @override
-  String get apple => '苹果';
-  @override
-  String get book => '书';
-  @override
   String get chooseGroup => '选择分组';
-  @override
-  String get compass => '指南针';
-  @override
-  String get diamond => '钻石';
-  @override
-  String get dirt => '泥土';
-  @override
-  String get emerald => '绿宝石';
-  @override
-  String get enderPearl => '末影珍珠';
-  @override
-  String get gold => '金锭';
-  @override
-  String get grassBlock => '草方块';
-  @override
-  String get netherStar => '下界之星';
   @override
   String get optionalGroup => '分组（可选）';
   @override
   String get previous => '上一步';
   @override
-  String get redstone => '红石';
+  String get blocks => '方块';
   @override
-  String get stone => '石头';
+  String get items => '物品';
+  @override
+  String get animals => '动物';
+  @override
+  String get importIcon => '导入图标';
+  @override
+  String get invalidIcon =>
+      '请选择不超过 16 MB、尺寸在 4096 × 4096 以内的 PNG、JPEG 或 WebP 图片。';
+  @override
+  Map<String, String> get blockNames => {
+    'grass': '草方块',
+    'stone': '石头',
+    'dirt': '泥土',
+    'oak_log': '橡木原木',
+    'bricks': '红砖块',
+    'bookshelf': '书架',
+    'pumpkin': '雕刻南瓜',
+    'tnt': 'TNT',
+    'obsidian': '黑曜石',
+    'netherrack': '下界岩',
+    'diamond_block': '钻石块',
+    'end_stone': '末地石',
+    'redstone_lamp': '红石灯',
+    'emerald_block': '绿宝石块',
+    'command_block': '命令方块',
+    'quartz_block': '石英块',
+    'hay_block': '干草捆',
+    'packed_ice': '浮冰',
+    'prismarine': '海晶石',
+    'sea_lantern': '海晶灯',
+    'purpur_block': '紫珀块',
+    'magma_block': '岩浆块',
+    'observer': '侦测器',
+    'concrete': '黄色混凝土',
+    'blue_ice': '蓝冰',
+    'barrel': '木桶',
+    'bee_nest': '蜂巢',
+    'honey_block': '蜂蜜块',
+    'ancient_debris': '远古残骸',
+    'amethyst_block': '紫水晶块',
+    'copper_block': '铜块',
+    'deepslate': '深板岩',
+    'sculk': '幽匿块',
+    'cherry_log': '樱花原木',
+    'crafter': '合成器',
+    'copper_grate': '铜格栅',
+    'pale_oak_log': '苍白橡木原木',
+    'creaking_heart': '嘎枝之心',
+    'sulfur': '硫黄',
+    'cinnabar': '朱砂',
+    'poplar_log': '杨木原木',
+    'red_poplar_leaves': '红色杨树树叶',
+    'chiseled_packed_ice': '雕纹浮冰',
+    'chiseled_soulshale': '雕纹灵魂页岩',
+  };
+  @override
+  Map<String, String> get itemNames => {
+    'diamond': '钻石',
+    'emerald': '绿宝石',
+    'gold': '金锭',
+    'redstone': '红石粉',
+    'book': '书',
+    'apple': '苹果',
+    'compass': '指南针',
+    'ender_pearl': '末影珍珠',
+    'star': '下界之星',
+    'diamond_sword': '钻石剑',
+    'diamond_pickaxe': '钻石镐',
+    'diamond_axe': '钻石斧',
+    'diamond_chestplate': '钻石胸甲',
+    'netherite_sword': '下界合金剑',
+    'bow': '弓',
+    'trident': '三叉戟',
+    'elytra': '鞘翅',
+    'totem_of_undying': '不死图腾',
+    'ender_eye': '末影之眼',
+    'blaze_rod': '烈焰棒',
+    'golden_apple': '金苹果',
+    'enchanted_book': '附魔书',
+    'experience_bottle': '附魔之瓶',
+    'heart_of_the_sea': '海洋之心',
+    'amethyst_shard': '紫水晶碎片',
+    'echo_shard': '回响碎片',
+    'netherite_ingot': '下界合金锭',
+    'iron_ingot': '铁锭',
+    'carrot': '胡萝卜',
+    'cake': '蛋糕',
+    'cookie': '曲奇',
+    'honey_bottle': '蜂蜜瓶',
+    'firework_rocket': '烟花火箭',
+    'mace': '重锤',
+    'wind_charge': '风弹',
+    'nautilus_shell': '鹦鹉螺壳',
+  };
+  @override
+  Map<String, String> get animalNames => {
+    'pig': '猪',
+    'sheep': '绵羊',
+    'cow': '牛',
+    'chicken': '鸡',
+    'bee': '蜜蜂',
+    'panda': '熊猫',
+    'baby_pig': '小猪',
+    'baby_sheep': '小羊',
+    'baby_cow': '小牛',
+    'baby_chicken': '小鸡',
+    'baby_bee': '幼年蜜蜂',
+    'baby_panda': '熊猫幼崽',
+  };
 }
 
 // Path: library
@@ -827,6 +915,12 @@ class _Translations$modpacks$zh implements Translations$modpacks$en {
   String get source => '源代码';
   @override
   String get sponsor => '赞助';
+  @override
+  String get other => '其他';
+  @override
+  String get website => '官网';
+  @override
+  String get playVideo => '播放视频';
   @override
   String get versionListHint => '用于筛选整合包版本';
 }

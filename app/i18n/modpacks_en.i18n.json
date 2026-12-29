@@ -59,5 +59,8 @@
   "sortBy": "Sort by ${field: String}",
   "source": "Source",
   "sponsor": "Sponsor",
+  "other": "Other",
+  "website": "Website",
+  "playVideo": "Play video",
   "versionListHint": "Applies to the version list"
 }

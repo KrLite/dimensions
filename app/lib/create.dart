@@ -135,7 +135,7 @@ class _NewInstanceState extends State<_NewInstance> {
       final row = await createInstance(
         name: draft.name.text.trim(),
         group: draft.group.text.trim(),
-        icon: draft.icon,
+        icon: await draft.resolveIcon(_preview),
         version: game!.id,
         loader: loader,
         loaderVersion: loaderVersion,
@@ -371,7 +371,17 @@ class _NewInstanceState extends State<_NewInstance> {
               'Minecraft ${game!.id} (${loaderVersion == null ? t.common.vanilla : '$loader $loaderVersion'})',
               style: context.listSubtitleStyle,
             ),
-            InstanceIdentity(draft: draft, preview: _preview, onSubmit: submit),
+            ExcludeFocus(
+              excluding: busy,
+              child: IgnorePointer(
+                ignoring: busy,
+                child: InstanceIdentity(
+                  draft: draft,
+                  preview: _preview,
+                  onSubmit: submit,
+                ),
+              ),
+            ),
           ],
         ),
       ),

@@ -15,6 +15,7 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import 'filtered_list.dart';
+import 'group_combo.dart';
 import 'home.dart';
 import 'identity.dart';
 import 'instance.dart';

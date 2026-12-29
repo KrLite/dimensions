@@ -51,7 +51,8 @@ class _AddActions extends StatelessWidget {
 }
 
 class _GroupDialog extends StatefulWidget {
-  const _GroupDialog();
+  const _GroupDialog(this.groups);
+  final Iterable<String> groups;
   @override
   State<_GroupDialog> createState() => _GroupDialogState();
 }
@@ -76,11 +77,12 @@ class _GroupDialogState extends State<_GroupDialog> {
       ),
       TextButton(onPressed: save, child: Text(t.common.save)),
     ],
-    child: TextField(
+    child: GroupCombo(
       controller: controller,
       autofocus: true,
-      onSubmitted: (_) => save(),
-      decoration: InputDecoration(hintText: t.library.leaveEmptyToUngroup),
+      groups: widget.groups,
+      onSubmit: save,
+      hint: t.library.leaveEmptyToUngroup,
     ),
   );
 }
@@ -475,6 +477,7 @@ class _LibraryState extends State<_Library> {
                         child: ListRow(
                           leading: InstanceIcon(
                             layouts[row.id]?.icon ?? 'grass',
+                            preview: _preview,
                           ),
                           title: Text(
                             row.name,
@@ -555,7 +558,7 @@ class _LibraryState extends State<_Library> {
   Future<void> assignGroup(List<String> ids) async {
     final value = await showFloatingDialog<String>(
       context: context,
-      child: const _GroupDialog(),
+      child: _GroupDialog(layouts.values.map((item) => item.group)),
     );
     if (!mounted || value == null) return;
     await run(() async {

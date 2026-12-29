@@ -59,5 +59,8 @@
   "sortBy": "按${field: String}排序",
   "source": "源代码",
   "sponsor": "赞助",
+  "other": "其他",
+  "website": "官网",
+  "playVideo": "播放视频",
   "versionListHint": "用于筛选整合包版本"
 }

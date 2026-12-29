@@ -170,6 +170,62 @@ void main() {
     },
   );
 
+  testWidgets('Loader version grows between loader and details and reverses', (
+    tester,
+  ) async {
+    var extra = false;
+    late StateSetter change;
+    await tester.pumpWidget(
+      PrismApp(
+        localizationsDelegates: const [PrismStrings()],
+        home: Center(
+          child: SizedBox(
+            width: 420,
+            child: StatefulBuilder(
+              builder: (_, setState) {
+                change = setState;
+                return StepIndicator(
+                  labels: [
+                    'New',
+                    'Game',
+                    'Loader',
+                    if (extra) 'Fabric version',
+                    'Details',
+                  ],
+                  current: extra ? 3 : 2,
+                  onBack: null,
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    double second() => tester.getCenter(find.text('2')).dx;
+    final start = second();
+    final end = tester.getCenter(find.text('4')).dx;
+    change(() => extra = true);
+    await tester.pump();
+    expect(second(), closeTo(start, .1));
+    await tester.pump(const Duration(milliseconds: 140));
+    final halfway = second();
+    expect(halfway, lessThan(start));
+    expect(tester.getCenter(find.text('5')).dx, closeTo(end, .1));
+    await tester.pumpAndSettle();
+    final expanded = second();
+    expect(expanded, lessThan(halfway));
+    expect(find.text('Fabric version'), findsOneWidget);
+    change(() => extra = false);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 140));
+    expect(second(), greaterThan(expanded));
+    expect(second(), lessThan(start));
+    await tester.pumpAndSettle();
+    expect(second(), closeTo(start, .1));
+    expect(find.text('5'), findsNothing);
+  });
+
   for (final extra in [false, true]) {
     testWidgets(
       'Only completed steps allow jumps (${extra ? 5 : 4} steps), with motion off',

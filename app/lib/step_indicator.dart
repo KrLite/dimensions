@@ -42,43 +42,79 @@ class StepIndicator extends StatelessWidget {
             naturalWidth,
             width - (count - 1) * (dot + math.min(14.0, dot / 3)),
           );
-          // The sheet is already animating its width. Flex the tracks at the
-          // current width instead of retargeting every node on every frame.
-          return Row(
-            children: [
-              for (var i = 0; i < count; i++) ...[
-                if (i > 0)
-                  Expanded(
-                    child: TweenAnimationBuilder<double>(
-                      tween: Tween(end: i <= current ? 1 : 0),
-                      duration: duration,
-                      curve: Curves.easeInOutCubic,
-                      builder: (_, fraction, _) => CustomPaint(
-                        size: const Size.fromHeight(8),
-                        painter: _Track(
-                          fraction,
-                          colors.primary,
-                          colors.outlineVariant,
+          // The last node always represents instance details. Split its
+          // incoming track in two when the optional loader version appears.
+          return TweenAnimationBuilder<double>(
+            tween: Tween(end: count.toDouble()),
+            duration: duration,
+            curve: Curves.easeInOutCubic,
+            builder: (context, length, _) {
+              final slots = math.max(count, length.ceil());
+              final reveal = (length - slots + 1).clamp(0.0, 1.0);
+              final children = <Widget>[];
+              for (var slot = 0; slot < slots; slot++) {
+                final last = slot == slots - 1;
+                final extra = slot == slots - 2;
+                final i = last ? count - 1 : slot;
+                final leaving = !last && i == count - 1;
+                final id = last ? -1 : slot;
+                if (slot > 0) {
+                  children.add(
+                    Expanded(
+                      key: ValueKey(('line', id)),
+                      flex: last || extra ? (500 * (1 + reveal)).round() : 1000,
+                      child: TweenAnimationBuilder<double>(
+                        tween: Tween(end: !leaving && i <= current ? 1 : 0),
+                        duration: duration,
+                        curve: Curves.easeInOutCubic,
+                        builder: (_, fraction, _) => CustomPaint(
+                          size: const Size.fromHeight(8),
+                          painter: _Track(
+                            extra ? fraction * reveal : fraction,
+                            colors.primary,
+                            colors.outlineVariant,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                _Step(
-                  key: ValueKey(i),
+                  );
+                }
+                final step = _Step(
                   dot: dot,
                   capsule: capsule,
-                  label: labels[i],
+                  label: leaving ? '' : labels[i],
                   index: i,
                   count: count,
-                  current: current,
+                  number: last && slots > count && reveal > .5 ? slots : i + 1,
+                  current: leaving ? i - 1 : current,
                   duration: duration,
                   style: style,
                   onPressed: i < current && onBack != null
                       ? () => onBack!(i)
                       : null,
-                ),
-              ],
-            ],
+                );
+                final progress = extra ? reveal : 1.0;
+                children.add(
+                  ExcludeSemantics(
+                    key: ValueKey(id),
+                    excluding: leaving,
+                    child: ClipRect(
+                      clipBehavior: progress == 1 ? Clip.none : Clip.hardEdge,
+                      child: Align(
+                        widthFactor: progress,
+                        child: Opacity(
+                          opacity: leaving
+                              ? (2 * progress - 1).clamp(0.0, 1.0)
+                              : progress,
+                          child: step,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }
+              return Row(children: children);
+            },
           );
         },
       ),
@@ -88,20 +124,20 @@ class StepIndicator extends StatelessWidget {
 
 class _Step extends StatelessWidget {
   const _Step({
-    super.key,
     required this.dot,
     required this.capsule,
     required this.label,
     required this.index,
     required this.current,
     required this.count,
+    required this.number,
     required this.duration,
     required this.style,
     required this.onPressed,
   });
   final String label;
   final double dot, capsule;
-  final int index, current, count;
+  final int index, current, count, number;
   final Duration duration;
   final TextStyle style;
   final VoidCallback? onPressed;
@@ -127,7 +163,6 @@ class _Step extends StatelessWidget {
     final colors = context.colorScheme;
     final reached = index <= current;
     final active = current == index;
-    final number = index + 1;
     final child = AnimatedContainer(
       width: active ? capsule : dot,
       height: dot,
@@ -155,7 +190,7 @@ class _Step extends StatelessWidget {
               )
             : Text(
                 '$number',
-                key: const ValueKey(false),
+                key: ValueKey(number),
                 maxLines: 1,
                 style: style.copyWith(
                   color: reached ? colors.onPrimary : colors.onSurfaceVariant,
@@ -164,7 +199,11 @@ class _Step extends StatelessWidget {
       ),
     );
     return Semantics(
-      label: t.common.stepProgress(number: number, count: count, label: label),
+      label: t.common.stepProgress(
+        number: index + 1,
+        count: count,
+        label: label,
+      ),
       liveRegion: active,
       header: active,
       button: onPressed != null,

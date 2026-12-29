@@ -194,6 +194,21 @@ fn unlisted_approved_project_still_requires_an_authorized_file() {
 }
 
 #[test]
+fn approved_release_pages_keep_order_and_do_not_fetch_past_the_last_record() {
+    let rows = releases_with(&|path,_| {
+        if path=="mods/7" {return Ok(body(project(MOD)));}
+        let start=match path {"mods/7/files?index=0&pageSize=50"=>0,"mods/7/files?index=50&pageSize=50"=>50,"mods/7/files?index=100&pageSize=50"=>100,_=>panic!("unexpected {path}")};
+        let data: Vec<_>=(start..(start+50).min(101)).map(|n|{let mut row=file();row["id"]=json!(n+1);row}).collect();
+        Ok(Body::builder().data(json!({"data":data,"pagination":{"index":start,"resultCount":data.len(),"totalCount":101}}).to_string()))
+    }, MOD,7).unwrap();
+    assert!(
+        rows.iter()
+            .map(|r| r.id.parse::<usize>().unwrap())
+            .eq(1..=101)
+    );
+}
+
+#[test]
 fn denied_projects_and_files_block_even_a_cached_download() {
     let cache = tempfile::tempdir().unwrap();
     let path = fetch_with(

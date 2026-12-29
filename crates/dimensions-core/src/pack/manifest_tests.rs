@@ -64,7 +64,7 @@ fn offline_review_preserves_pins_and_installs_only_declared_overrides() {
         Creation::new(review.name, Some("emerald".into()), Some(" Snow ".into())).unwrap(),
         vec![],
         &AtomicBool::new(false),
-        &|_, _| {},
+        &|_| {},
         |_, game, loader| {
             assert_eq!(game, review.version);
             assert_eq!(loader, &review.loader);
@@ -125,7 +125,7 @@ fn forge_coordinates_include_the_game_version() {
     assert_eq!(plan.loader, Loader::Forge("1.20.1-47.4.32".into()));
 }
 
-fn publish(root: &Path, entries: &[&str], request: &Request<'_>) -> io::Result<Instance> {
+fn publish(root: &Path, entries: &[&str], request: &payload::Get<'_>) -> io::Result<Instance> {
     let cancel = AtomicBool::new(false);
     let bytes = archive(index(), entries);
     let (plan, Files::CurseForge { files, .. }) = plan(&bytes, &cancel)? else {
@@ -137,8 +137,8 @@ fn publish(root: &Path, entries: &[&str], request: &Request<'_>) -> io::Result<I
         Creation::new("Snow".into(), None, None).unwrap(),
         (downloads, request),
         &cancel,
-        &|done, total| {
-            assert!(done <= total);
+        &|progress| {
+            assert!(progress.done <= progress.total);
             assert!(library::list(&root.join("instances")).unwrap().is_empty());
         },
         |_, _, _| Ok(()),

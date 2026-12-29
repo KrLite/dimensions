@@ -1,9 +1,11 @@
 use std::{
     cell::RefCell,
+    collections::VecDeque,
     fs,
     io::{self, ErrorKind},
-    path::Path,
-    time::Duration,
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
@@ -48,6 +50,7 @@ enum Routing {
 
 #[derive(Default)]
 struct Policy {
+    root: PathBuf,
     routing: Routing,
     offline: bool,
 }
@@ -60,6 +63,7 @@ impl Settings {
             value => Routing::Explicit(proxy(value).ok_or(INVALID_PROXY)?),
         };
         Ok(Policy {
+            root: PathBuf::new(),
             routing,
             offline: self.offline,
         })
@@ -126,7 +130,7 @@ pub fn save(root: &Path, value: Settings) -> Result<(), String> {
 
 thread_local! {
     static CURRENT: RefCell<Policy> = const {
-        RefCell::new(Policy { routing: Routing::System, offline: false })
+        RefCell::new(Policy { root: PathBuf::new(), routing: Routing::System, offline: false })
     };
 }
 
@@ -142,7 +146,8 @@ pub fn with_settings<T>(
         }
     }
 
-    let (_, policy) = read(root)?;
+    let (_, mut policy) = read(root)?;
+    policy.root = root.to_owned();
     let _restore = Restore(CURRENT.replace(policy));
     action()
 }
@@ -169,12 +174,130 @@ pub(crate) fn builder() -> ConfigBuilder<AgentScope> {
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Client {
+    Metadata,
+    Content,
+}
+
+struct Pool {
+    root: PathBuf,
+    client: Client,
+    agent: Agent,
+}
+
+// FRB uses different workers for successive calls. Keep the TLS/HTTP pool, not
+// response bodies or authorization headers. Never hold this lock during I/O.
+static POOLS: Mutex<VecDeque<Pool>> = Mutex::new(VecDeque::new());
+
+pub(crate) fn pooled(client: Client) -> Agent {
+    let timeout = Some(Duration::from_secs(10));
+    let config = builder()
+        .timeout_connect(timeout)
+        .timeout_resolve(timeout)
+        .timeout_per_write(timeout)
+        .timeout_per_read(Some(Duration::from_secs(30)))
+        .timeout_recv_response(Some(Duration::from_secs(30)))
+        .timeout_global((client == Client::Metadata).then_some(Duration::from_secs(20)))
+        .max_idle_age(Duration::from_secs(45))
+        .build();
+    if crate::download::offline() {
+        return Agent::new_with_config(config);
+    }
+    CURRENT.with_borrow(|policy| {
+        let mut pools = POOLS.lock().unwrap();
+        let pool = if let Some(i) = pools.iter().position(|p| {
+            p.root == policy.root
+                && p.client == client
+                && p.agent.config().proxy() == config.proxy()
+        }) {
+            pools.remove(i).unwrap()
+        } else {
+            if pools.len() >= 8 {
+                pools.pop_back();
+            }
+            Pool {
+                root: policy.root.clone(),
+                client,
+                agent: Agent::new_with_config(config),
+            }
+        };
+        let agent = pool.agent.clone();
+        pools.push_front(pool);
+        agent
+    })
+}
+
 pub(crate) fn metadata_agent() -> Agent {
-    Agent::new_with_config(
-        builder()
-            .timeout_global(Some(Duration::from_secs(20)))
-            .build(),
-    )
+    pooled(Client::Metadata)
+}
+
+// Bound API stalls separately from archive transfers. Retrying only the GET
+// handshake handles sockets a provider closed while idle, without replaying POSTs.
+pub(crate) fn catalog_get(
+    mut get: impl FnMut() -> Result<Response<Body>, ureq::Error>,
+) -> Result<Response<Body>, ureq::Error> {
+    let start = Instant::now();
+    match get() {
+        Err(e) if transient(&e) && start.elapsed() < Duration::from_secs(15) => get(),
+        result => result,
+    }
+}
+
+pub(crate) fn content_get(agent: &Agent, url: &str) -> Result<Response<Body>, ureq::Error> {
+    let request = || {
+        agent.get(url).header(
+            "User-Agent",
+            concat!(
+                "deltaiota/Dimensions/",
+                env!("CARGO_PKG_VERSION"),
+                " (https://github.com/deltaiota/Dimensions)"
+            ),
+        )
+    };
+    if url.starts_with("https://api.modrinth.com/") {
+        catalog_get(|| {
+            request()
+                .config()
+                .timeout_per_read(Some(Duration::from_secs(12)))
+                .timeout_global(Some(Duration::from_secs(25)))
+                .build()
+                .call()
+        })
+    } else {
+        request().header("Accept-Encoding", "identity").call()
+    }
+}
+
+pub(crate) fn catalog_response<T: serde::de::DeserializeOwned>(
+    provider: &str,
+    invalid: &str,
+    limit: u64,
+    mut get: impl FnMut() -> Result<Body, String>,
+) -> Result<T, String> {
+    let started = Instant::now();
+    let read = |mut body: Body| body.with_config().limit(limit).read_to_vec();
+    let bytes = match read(get()?) {
+        Err(e) if transient(&e) && started.elapsed() < Duration::from_secs(15) => read(get()?),
+        result => result,
+    }
+    .map_err(|e| format!("{provider} response read failed: {e}"))?;
+    serde_json::from_slice(&bytes).map_err(|_| invalid.into())
+}
+
+pub(crate) fn transient(e: &ureq::Error) -> bool {
+    match e {
+        ureq::Error::Timeout(_) | ureq::Error::ConnectionFailed => true,
+        ureq::Error::Io(e) => matches!(
+            e.kind(),
+            ErrorKind::ConnectionReset
+                | ErrorKind::ConnectionAborted
+                | ErrorKind::BrokenPipe
+                | ErrorKind::UnexpectedEof
+                | ErrorKind::TimedOut
+        ),
+        _ => false,
+    }
 }
 
 pub fn cache_size(root: &Path) -> Result<u64, String> {

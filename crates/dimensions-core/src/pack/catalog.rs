@@ -130,7 +130,18 @@ pub fn modpack_filters() -> Result<PackOptions, String> {
         version: String,
         major: bool,
     }
-    let all: Vec<Loader> = api(&request, "tag/loader", &[])?;
+    #[derive(Deserialize)]
+    struct Tag {
+        project_type: String,
+        name: String,
+    }
+    let (all, games, tags) = std::thread::scope(|scope| {
+        let games = scope.spawn(|| api::<Vec<Game>>(&request, "tag/game_version", &[]));
+        let tags = scope.spawn(|| api::<Vec<Tag>>(&request, "tag/category", &[]));
+        let loaders = api::<Vec<Loader>>(&request, "tag/loader", &[]);
+        (loaders, games.join().unwrap(), tags.join().unwrap())
+    });
+    let (all, games, tags) = (all?, games?, tags?);
     let loaders = all
         .into_iter()
         .filter(|l| l.supported_project_types.iter().any(|v| v == "modpack"))
@@ -139,7 +150,6 @@ pub fn modpack_filters() -> Result<PackOptions, String> {
             name: l.name,
         })
         .collect();
-    let games: Vec<Game> = api(&request, "tag/game_version", &[])?;
     let major_versions = games
         .iter()
         .filter(|v| v.major)
@@ -152,12 +162,6 @@ pub fn modpack_filters() -> Result<PackOptions, String> {
             name: v.version,
         })
         .collect();
-    #[derive(Deserialize)]
-    struct Tag {
-        project_type: String,
-        name: String,
-    }
-    let tags: Vec<Tag> = api(&request, "tag/category", &[])?;
     Ok(PackOptions {
         loaders,
         versions,
@@ -207,12 +211,7 @@ fn api<T: DeserializeOwned>(
     if !params.is_empty() {
         url.query_pairs_mut().extend_pairs(params);
     }
-    request(url.as_str())?
-        .with_config()
-        .limit(8 * MIB)
-        .read_to_vec()
-        .map_err(|e| format!("Modrinth response read failed: {e}"))
-        .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|_| INVALID.into()))
+    crate::network::catalog_response("Modrinth", INVALID, 8 * MIB, || request(url.as_str()))
 }
 
 fn search_with(

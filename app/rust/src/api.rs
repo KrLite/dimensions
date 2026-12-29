@@ -2120,6 +2120,9 @@ pub struct PackReview {
     pub digest: String,
 }
 pub struct PackEvent {
+    pub file: Option<String>,
+    pub file_done: u32,
+    pub file_total: u32,
     pub done: u32,
     pub total: u32,
     pub instance: Option<Instance>,
@@ -2163,6 +2166,19 @@ pub fn install_pack(
         return;
     };
     PACK_CANCEL.store(false, Ordering::Release);
+    if sink
+        .add(PackEvent {
+            done: 0,
+            total: 0,
+            file: None,
+            file_done: 0,
+            file_total: 0,
+            instance: None,
+        })
+        .is_err()
+    {
+        return;
+    }
     let result = data(preview).and_then(|root| {
         let _stable = storage(&root, false)?;
         network::with_settings(&root, || {
@@ -2173,11 +2189,14 @@ pub fn install_pack(
                 name,
                 selected,
                 &PACK_CANCEL,
-                &|done, total| {
+                &|progress| {
                     if sink
                         .add(PackEvent {
-                            done: done as u32,
-                            total: total as u32,
+                            file: progress.file.map(str::to_owned),
+                            file_done: progress.file_done,
+                            file_total: progress.file_total,
+                            done: progress.done as u32,
+                            total: progress.total as u32,
                             instance: None,
                         })
                         .is_err()
@@ -2194,15 +2213,18 @@ pub fn install_pack(
     match result {
         Ok(row) => {
             let _ = sink.add(PackEvent {
+                file: None,
+                file_done: 0,
+                file_total: 0,
                 done: 1,
                 total: 1,
                 instance: Some(row),
             });
         }
-        Err(e) if !PACK_CANCEL.load(Ordering::Acquire) => {
+        Err(e) if PACK_CANCEL.load(Ordering::Acquire) && e == "Import cancelled" => (),
+        Err(e) => {
             let _ = sink.add_error(e);
         }
-        Err(_) => (),
     }
 }
 

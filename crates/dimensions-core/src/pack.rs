@@ -1,10 +1,9 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs::{self, File},
-    io::{self, Cursor, Read, Seek, Write},
+    io::{self, Cursor, Read, Write},
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
 };
 
 use serde::Deserialize;
@@ -20,6 +19,8 @@ use crate::library;
 use crate::library::{Creation, Instance, Loader};
 
 mod catalog;
+mod payload;
+pub use payload::Progress;
 mod manifest;
 #[cfg(test)]
 mod manifest_tests;
@@ -151,7 +152,9 @@ enum Files {
 pub(crate) trait Payload {
     fn path(&self) -> &str;
     fn size(&self) -> u64;
-    fn fetch(&self, get: &Request<'_>, output: File, cancel: &AtomicBool) -> io::Result<()>;
+    fn key(&self) -> String;
+    fn urls(&self) -> &[String];
+    fn verify(&self, input: impl Read, output: impl Write, cancel: &AtomicBool) -> io::Result<()>;
 }
 
 pub fn inspect(path: &Path) -> Result<Review, String> {
@@ -200,7 +203,15 @@ pub fn install(
     progress: &dyn Fn(usize, usize),
 ) -> Result<Instance, String> {
     install_with_layout(
-        root, path, digest, name, selected, cancel, progress, None, None,
+        root,
+        path,
+        digest,
+        name,
+        selected,
+        cancel,
+        &|p| progress(p.done, p.total),
+        None,
+        None,
     )
 }
 
@@ -212,7 +223,7 @@ pub fn install_with_layout(
     name: String,
     selected: Vec<String>,
     cancel: &AtomicBool,
-    progress: &dyn Fn(usize, usize),
+    progress: &dyn Fn(Progress<'_>),
     icon: Option<String>,
     group: Option<String>,
 ) -> Result<Instance, String> {
@@ -233,7 +244,7 @@ fn install_with(
     target: Creation,
     selected: Vec<String>,
     cancel: &AtomicBool,
-    progress: &dyn Fn(usize, usize),
+    progress: &dyn Fn(Progress<'_>),
     prepare: impl FnOnce(&Path, &str, &Loader) -> Result<(), String>,
 ) -> Result<Instance, String> {
     target.validate_icon(root)?;
@@ -249,7 +260,7 @@ fn install_with(
             plan.publish(
                 root,
                 target,
-                (files, &client("Modrinth")),
+                (files, &payload::client("Modrinth", allowed)),
                 cancel,
                 progress,
                 prepare,
@@ -261,7 +272,10 @@ fn install_with(
             plan.publish(
                 root,
                 target,
-                (downloads, &client("CurseForge")),
+                (
+                    downloads,
+                    &payload::client("CurseForge", curseforge::allowed),
+                ),
                 cancel,
                 progress,
                 prepare,
@@ -273,7 +287,10 @@ fn install_with(
 
 pub(crate) fn check(cancel: &AtomicBool) -> io::Result<()> {
     if cancel.load(Ordering::Relaxed) {
-        return Err(io::Error::other("Import cancelled"));
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "Import cancelled",
+        ));
     }
     Ok(())
 }
@@ -286,6 +303,7 @@ pub(crate) fn transfer(
     mut consume: impl FnMut(&[u8]) -> io::Result<()>,
 ) -> io::Result<()> {
     let mut buffer = [0; 64 * 1024];
+    let expected = remaining;
     loop {
         check(cancel)?;
         let count = input.read(&mut buffer).map_err(|err| {
@@ -304,7 +322,18 @@ pub(crate) fn transfer(
             return Ok(());
         }
         if count == 0 || count as u64 > remaining {
-            return Err(io::Error::other("Unexpected modpack file size"));
+            return Err(io::Error::new(
+                if count == 0 {
+                    io::ErrorKind::UnexpectedEof
+                } else {
+                    io::ErrorKind::InvalidData
+                },
+                format!(
+                    "length mismatch: expected {expected} bytes, received {}{}",
+                    if count == 0 { "" } else { "at least " },
+                    expected - remaining + count as u64
+                ),
+            ));
         }
         remaining -= count as u64;
         consume(&buffer[..count])?;
@@ -612,20 +641,10 @@ pub(crate) fn hex(s: &str, len: usize) -> bool {
 pub(crate) type Request<'a> = dyn Fn(&str) -> Result<Body, String> + 'a;
 
 pub(crate) fn agent() -> Agent {
-    let timeout = Some(Duration::from_secs(10));
-    Agent::new_with_config(
-        crate::network::builder()
-            .timeout_resolve(timeout)
-            .timeout_connect(timeout)
-            // Like game downloads, limit stalls, not the size of a progressing archive.
-            .timeout_per_read(Some(Duration::from_secs(30)))
-            .timeout_per_write(timeout)
-            .timeout_recv_response(Some(Duration::from_secs(30)))
-            .build(),
-    )
+    crate::network::pooled(crate::network::Client::Content)
 }
 
-fn request_error(provider: &str, error: ureq::Error) -> String {
+pub(crate) fn request_error(provider: &str, error: ureq::Error) -> String {
     use ureq::{Error, Timeout};
     match error {
         Error::StatusCode(code) => format!("{provider} request failed (HTTP {code})"),
@@ -645,19 +664,8 @@ fn request_error(provider: &str, error: ureq::Error) -> String {
 pub(crate) fn client(provider: &'static str) -> impl Fn(&str) -> Result<Body, String> {
     let agent = agent();
     move |url| {
-        let response = agent
-            .get(url)
-            .header("Accept-Encoding", "identity")
-            .header(
-                "User-Agent",
-                concat!(
-                    "deltaiota/Dimensions/",
-                    env!("CARGO_PKG_VERSION"),
-                    " (https://github.com/deltaiota/Dimensions)"
-                ),
-            )
-            .call()
-            .map_err(|e| request_error(provider, e))?;
+        let response =
+            crate::network::content_get(&agent, url).map_err(|e| request_error(provider, e))?;
         if response.status() != 200 {
             return Err(format!(
                 "{provider} request failed (HTTP {})",
@@ -687,6 +695,21 @@ impl Download {
         }
         Ok(())
     }
+}
+
+impl Payload for Download {
+    fn path(&self) -> &str {
+        &self.path
+    }
+    fn size(&self) -> u64 {
+        self.file_size
+    }
+    fn key(&self) -> String {
+        self.hashes.sha512.to_ascii_lowercase()
+    }
+    fn urls(&self) -> &[String] {
+        &self.downloads
+    }
 
     fn verify(
         &self,
@@ -705,46 +728,23 @@ impl Download {
             .hashes
             .sha512
             .eq_ignore_ascii_case(&format!("{:x}", sha512.finalize()))
-            || !self
-                .hashes
-                .sha1
-                .eq_ignore_ascii_case(&format!("{:x}", sha1.finalize()))
         {
-            return Err(io::Error::other("Modpack download checksum mismatch"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "SHA-512 checksum mismatch",
+            ));
+        }
+        if !self
+            .hashes
+            .sha1
+            .eq_ignore_ascii_case(&format!("{:x}", sha1.finalize()))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "SHA-1 checksum mismatch",
+            ));
         }
         Ok(())
-    }
-}
-
-impl Payload for Download {
-    fn path(&self) -> &str {
-        &self.path
-    }
-    fn size(&self) -> u64 {
-        self.file_size
-    }
-
-    fn fetch(
-        &self,
-        request: &Request<'_>,
-        mut output: File,
-        cancel: &AtomicBool,
-    ) -> io::Result<()> {
-        for url in &self.downloads {
-            check(cancel)?;
-            let Ok(body) = request(url) else {
-                continue;
-            };
-            output.rewind()?;
-            if self.verify(body.into_reader(), &mut output, cancel).is_ok() {
-                return Ok(());
-            }
-        }
-        check(cancel)?;
-        Err(io::Error::other(format!(
-            "Could not download and verify {}",
-            self.path
-        )))
     }
 }
 
@@ -774,6 +774,13 @@ pub(crate) fn directory(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+fn file_error(path: &str, error: io::Error) -> io::Error {
+    if error.kind() == io::ErrorKind::Interrupted {
+        return error;
+    }
+    io::Error::new(error.kind(), format!("{path}: {error}"))
+}
+
 fn output(root: &Path, path: &str) -> io::Result<File> {
     let mut target = root.to_path_buf();
     for part in path.split('/') {
@@ -788,9 +795,9 @@ impl Plan<'_> {
         mut self,
         root: &Path,
         target: Creation,
-        (files, request): (Vec<impl Payload>, &Request<'_>),
+        (files, request): (Vec<impl Payload>, &payload::Get<'_>),
         cancel: &AtomicBool,
-        progress: &dyn Fn(usize, usize),
+        progress: &dyn Fn(Progress<'_>),
         prepare: impl FnOnce(&Path, &str, &Loader) -> Result<(), String>,
     ) -> io::Result<Instance> {
         check(cancel)?;
@@ -827,22 +834,30 @@ impl Plan<'_> {
             .rand_bytes(0)
             .tempdir_in(&games)?;
         let total = files.len() + self.overrides.len();
-        progress(0, total);
-        let mut done = 0;
+        let mut meter = payload::Meter::new(total, progress);
         for file in files {
             check(cancel)?;
-            file.fetch(request, output(game.path(), file.path())?, cancel)?;
-            done += 1;
-            progress(done, total);
+            payload::install(&file, request, &cache, game.path(), cancel, &mut meter)
+                .map_err(|e| file_error(file.path(), e))?;
+            meter.complete(file.path(), file.size());
         }
         for (path, i) in self.overrides {
             check(cancel)?;
-            let entry = self.archive.by_index(i)?;
+            let entry = self
+                .archive
+                .by_index(i)
+                .map_err(|e| io::Error::other(format!("{path}: extract: {e}")))?;
             let size = entry.size();
-            let mut file = output(game.path(), path)?;
-            transfer(entry, size, cancel, |chunk| file.write_all(chunk))?;
-            done += 1;
-            progress(done, total);
+            let mut file = output(game.path(), path)
+                .map_err(|e| io::Error::other(format!("{path}: create: {}", e.kind())))?;
+            meter.start(path, size);
+            transfer(entry, size, cancel, |chunk| {
+                file.write_all(chunk)?;
+                meter.advance(path, size, chunk.len());
+                Ok(())
+            })
+            .map_err(|e| file_error(path, e))?;
+            meter.complete(path, size);
         }
         check(cancel)?;
         record
@@ -972,7 +987,7 @@ mod tests {
                 .unwrap(),
                 vec![],
                 &AtomicBool::new(false),
-                &|_, _| {
+                &|_| {
                     assert!(library::list(&instances).unwrap().is_empty());
                     fs::write(&path, b"changed").unwrap();
                 },
@@ -1021,7 +1036,7 @@ mod tests {
                 review.name,
                 vec![],
                 &AtomicBool::new(false),
-                &|_, _| {},
+                &|_| {},
                 Some(icon.clone()),
                 Some("  Mixed Case  ".into()),
             )
@@ -1047,7 +1062,7 @@ mod tests {
                 "New".into(),
                 vec![],
                 &AtomicBool::new(false),
-                &|_, _| panic!("extraction started"),
+                &|_| panic!("extraction started"),
                 Some(icon.into()),
                 Some(group.into()),
             );
@@ -1072,7 +1087,7 @@ mod tests {
                 Creation::new("New".into(), Some("star".into()), Some("Group".into())).unwrap(),
                 vec![],
                 &cancel,
-                &|done, _| cancel.store(done == 1, Ordering::Relaxed),
+                &|event| cancel.store(event.done == 1, Ordering::Relaxed),
                 |_, _, _| Ok(()),
             )
         };
@@ -1135,8 +1150,8 @@ mod tests {
             Creation::new("New".into(), None, None).unwrap(),
             vec![],
             &AtomicBool::new(false),
-            &|done, total| {
-                if done == total {
+            &|progress| {
+                if progress.done == progress.total {
                     let game = fs::read_dir(&games)
                         .unwrap()
                         .next()
@@ -1309,7 +1324,7 @@ mod tests {
                 Creation::new(review.name, None, None).unwrap(),
                 vec![],
                 &AtomicBool::new(false),
-                &|_, _| {},
+                &|_| {},
                 |cache, game, loader| {
                     assert_eq!(cache, root.join("runtime"));
                     assert_eq!(game, "1.21.1");
@@ -1341,7 +1356,7 @@ mod tests {
             Creation::new(review.name, Some("stone".into()), Some("Group".into())).unwrap(),
             vec![],
             &AtomicBool::new(false),
-            &|_, _| panic!("extraction started"),
+            &|_| panic!("extraction started"),
             |_, _, _| Err("runtime unavailable".into()),
         )
         .unwrap_err();
@@ -1349,6 +1364,140 @@ mod tests {
         for folder in ["instances", "games"] {
             assert!(fs::read_dir(root.join(folder)).unwrap().next().is_none());
         }
+    }
+
+    #[test]
+    fn failed_install_reuses_only_verified_files_and_reports_progress() {
+        use std::cell::{Cell, RefCell};
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let path = root.join("recovery.mrpack");
+        let mut second = download("mods/b.jar", "required");
+        second["downloads"] = json!(["https://cdn.modrinth.com/b?private"]);
+        second["hashes"] = json!({"sha1":format!("{:x}",Sha1::digest(b"def")),"sha512":format!("{:x}",Sha512::digest(b"def"))});
+        pack(
+            &path,
+            index(vec![download("mods/a.jar", "required"), second]),
+            &[],
+        );
+        let bytes = fs::read(path).unwrap();
+        let cancel = AtomicBool::new(false);
+        let calls = Cell::new(0);
+        let events = RefCell::new(Vec::new());
+        let run = |get: &payload::Get<'_>| {
+            let (plan, Files::Modrinth(files)) = plan(&bytes, &cancel).unwrap() else {
+                unreachable!()
+            };
+            plan.publish(
+                root,
+                Creation::new("Demo".into(), None, None).unwrap(),
+                (files, get),
+                &cancel,
+                &|p| {
+                    events.borrow_mut().push((
+                        p.file.map(str::to_owned),
+                        p.file_done,
+                        p.file_total,
+                        p.done,
+                    ))
+                },
+                |_, _, _| Ok(()),
+            )
+        };
+        let error = run(&|url| {
+            if url.ends_with("item") {
+                return Ok(Body::builder().data(b"abc"));
+            }
+            calls.set(calls.get() + 1);
+            Err(io::Error::other(
+                "request: Modrinth request failed (HTTP 404)",
+            ))
+        })
+        .unwrap_err()
+        .to_string();
+        assert_eq!(calls.get(), 1);
+        assert!(
+            error.contains("mods/b.jar")
+                && error.contains("HTTP 404")
+                && !error.contains("private")
+        );
+        assert!(library::list(&root.join("instances")).unwrap().is_empty());
+        assert_eq!(fs::read_dir(root.join("games")).unwrap().count(), 0);
+        let row = run(&|url| {
+            assert!(!url.ends_with("item"));
+            calls.set(calls.get() + 1);
+            if calls.get() == 2 {
+                return Ok(Body::builder().data(b"x"));
+            }
+            Ok(Body::builder().data(b"def"))
+        })
+        .unwrap();
+        assert_eq!(calls.get(), 3);
+        let game = root.join("games").join(row.id);
+        assert_eq!(fs::read(game.join("mods/b.jar")).unwrap(), b"def");
+        assert_eq!(
+            events.borrow().last().unwrap(),
+            &(Some("mods/b.jar".into()), 3, 3, 2)
+        );
+        fs::write(game.join("mods/a.jar"), b"xyz").unwrap();
+        let offline = crate::download::cache_only(true, || run(&|_| panic!("cache miss"))).unwrap();
+        assert_eq!(
+            fs::read(root.join("games").join(offline.id).join("mods/a.jar")).unwrap(),
+            b"abc"
+        );
+        let corrupt = root
+            .join("runtime/pack-files")
+            .join(format!("{:x}", Sha512::digest(b"abc")));
+        fs::write(&corrupt, b"xyz").unwrap();
+        let error = run(&|_| Ok(Body::builder().data(b"bad")))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("mods/a.jar") && error.contains("SHA-512"));
+        assert_eq!(fs::read(&corrupt).unwrap(), b"xyz");
+        let err = run(&|_| {
+            cancel.store(true, Ordering::Release);
+            Ok(Body::builder().data(b"abc"))
+        })
+        .unwrap_err();
+        assert_eq!(err.to_string(), "Import cancelled");
+        assert_eq!(library::list(&root.join("instances")).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn transient_reads_stop_after_three_attempts_without_leaking_the_request() {
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::new(
+                    io::ErrorKind::ConnectionReset,
+                    "https://cdn.modrinth.com/item?secret",
+                ))
+            }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let calls = std::cell::Cell::new(0);
+        let file: Download = serde_json::from_value(download("mods/Item.jar", "required")).unwrap();
+        let error = payload::install(
+            &file,
+            &|_| {
+                calls.set(calls.get() + 1);
+                Ok(Body::builder().reader(Broken))
+            },
+            tmp.path(),
+            tmp.path(),
+            &AtomicBool::new(false),
+            &mut payload::Meter::new(1, &|_| {}),
+        )
+        .unwrap_err()
+        .to_string();
+        assert_eq!(calls.get(), 3);
+        assert!(
+            error.contains("transfer") && error.contains("attempt 3") && !error.contains("secret")
+        );
+        assert_eq!(
+            fs::read_dir(tmp.path().join("pack-files")).unwrap().count(),
+            0
+        );
     }
 
     #[test]

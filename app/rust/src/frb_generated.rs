@@ -5043,10 +5043,16 @@ impl SseDecode for crate::api::PackDetails {
 impl SseDecode for crate::api::PackEvent {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_file = <Option<String>>::sse_decode(deserializer);
+        let mut var_fileDone = <u32>::sse_decode(deserializer);
+        let mut var_fileTotal = <u32>::sse_decode(deserializer);
         let mut var_done = <u32>::sse_decode(deserializer);
         let mut var_total = <u32>::sse_decode(deserializer);
         let mut var_instance = <Option<crate::api::Instance>>::sse_decode(deserializer);
         return crate::api::PackEvent {
+            file: var_file,
+            file_done: var_fileDone,
+            file_total: var_fileTotal,
             done: var_done,
             total: var_total,
             instance: var_instance,
@@ -6049,6 +6055,9 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::PackDetails> for crate::api::
 impl flutter_rust_bridge::IntoDart for crate::api::PackEvent {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.file.into_into_dart().into_dart(),
+            self.file_done.into_into_dart().into_dart(),
+            self.file_total.into_into_dart().into_dart(),
             self.done.into_into_dart().into_dart(),
             self.total.into_into_dart().into_dart(),
             self.instance.into_into_dart().into_dart(),
@@ -7113,6 +7122,9 @@ impl SseEncode for crate::api::PackDetails {
 impl SseEncode for crate::api::PackEvent {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<String>>::sse_encode(self.file, serializer);
+        <u32>::sse_encode(self.file_done, serializer);
+        <u32>::sse_encode(self.file_total, serializer);
         <u32>::sse_encode(self.done, serializer);
         <u32>::sse_encode(self.total, serializer);
         <Option<crate::api::Instance>>::sse_encode(self.instance, serializer);

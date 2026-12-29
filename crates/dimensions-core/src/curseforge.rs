@@ -4,6 +4,7 @@ use std::{
     io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
+    time::Duration,
 };
 
 use serde::{Deserialize, de::DeserializeOwned};
@@ -57,7 +58,7 @@ pub fn configured() -> bool {
     credential(std::env::var(KEY).ok()).is_ok()
 }
 
-type Api<'a> = dyn Fn(&str, Option<&Value>) -> Result<Body, String> + 'a;
+type Api<'a> = dyn Fn(&str, Option<&Value>) -> Result<Body, String> + Sync + 'a;
 
 fn api() -> Result<impl Fn(&str, Option<&Value>) -> Result<Body, String>, String> {
     let key = credential(std::env::var(KEY).ok())?;
@@ -70,7 +71,16 @@ fn api() -> Result<impl Fn(&str, Option<&Value>) -> Result<Body, String>, String
                 .post(&url)
                 .header("x-api-key", key.clone())
                 .send_json(data),
-            None => agent.get(&url).header("x-api-key", key.clone()).call(),
+            None => crate::network::catalog_get(|| {
+                agent
+                    .get(&url)
+                    .header("x-api-key", key.clone())
+                    .config()
+                    .timeout_per_read(Some(Duration::from_secs(12)))
+                    .timeout_global(Some(Duration::from_secs(25)))
+                    .build()
+                    .call()
+            }),
         };
         match result {
             Ok(response) if response.status() == 200 => Ok(response.into_body()),
@@ -85,7 +95,11 @@ fn api() -> Result<impl Fn(&str, Option<&Value>) -> Result<Body, String>, String
             Err(ureq::Error::StatusCode(code)) => {
                 Err(format!("CurseForge request failed (HTTP {code})"))
             }
-            _ => Err("Could not reach the CurseForge API".into()),
+            Err(e) => Err(pack::request_error("CurseForge", e)),
+            Ok(response) => Err(format!(
+                "CurseForge request failed (HTTP {})",
+                response.status()
+            )),
         }
     })
 }
@@ -108,6 +122,11 @@ fn request<T: DeserializeOwned>(
     path: &str,
     body: Option<&Value>,
 ) -> Result<Response<T>, String> {
+    if body.is_none() {
+        return crate::network::catalog_response("CurseForge", INVALID, 16 * MIB, || {
+            api(path, None)
+        });
+    }
     api(path, body)?
         .with_config()
         .limit(16 * MIB)
@@ -199,7 +218,23 @@ fn filters_with(api: &Api<'_>) -> Result<pack::PackOptions, String> {
     struct Loader {
         r#type: u32,
     }
-    let games: Vec<Game> = request(api, "minecraft/version?sortDescending=true", None)?.data;
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Tag {
+        id: u32,
+        game_id: u32,
+        class_id: Option<u32>,
+        name: String,
+    }
+    let (games, rows, tags) = std::thread::scope(|scope| {
+        let games = scope
+            .spawn(|| request::<Vec<Game>>(api, "minecraft/version?sortDescending=true", None));
+        let tags =
+            scope.spawn(|| request::<Vec<Tag>>(api, "categories?gameId=432&classId=4471", None));
+        let rows = request::<Vec<Loader>>(api, "minecraft/modloader", None);
+        (games.join().unwrap(), rows, tags.join().unwrap())
+    });
+    let (games, rows, tags) = (games?.data, rows?.data, tags?.data);
     let versions = games
         .into_iter()
         .filter(|v| v.approved)
@@ -208,7 +243,6 @@ fn filters_with(api: &Api<'_>) -> Result<pack::PackOptions, String> {
             name: v.version_string,
         })
         .collect();
-    let rows: Vec<Loader> = request(api, "minecraft/modloader", None)?.data;
     let loaders = [
         (1, "Forge"),
         (2, "Cauldron"),
@@ -224,15 +258,6 @@ fn filters_with(api: &Api<'_>) -> Result<pack::PackOptions, String> {
         name: name.into(),
     })
     .collect();
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Tag {
-        id: u32,
-        game_id: u32,
-        class_id: Option<u32>,
-        name: String,
-    }
-    let tags: Vec<Tag> = request(api, "categories?gameId=432&classId=4471", None)?.data;
     Ok(pack::PackOptions {
         loaders,
         versions,
@@ -424,7 +449,7 @@ struct Hash {
     value: String,
 }
 
-fn allowed(url: &str) -> bool {
+pub(crate) fn allowed(url: &str) -> bool {
     let Some((host, path)) = url.strip_prefix("https://").and_then(|s| s.split_once('/')) else {
         return false;
     };
@@ -500,9 +525,29 @@ fn releases_with(api: &Api<'_>, class: u32, project: u32) -> Result<Vec<PackRele
     let mut releases = Vec::new();
     let mut seen = HashSet::new();
     let mut blocked = None;
+    let load = |at| {
+        request::<Vec<Record>>(
+            api,
+            &format!("mods/{project}/files?index={at}&pageSize=50"),
+            None,
+        )
+    };
+    let mut next = None;
+    let mut count_hint = 0;
     loop {
-        let path = format!("mods/{project}/files?index={index}&pageSize=50");
-        let page: Response<Vec<Record>> = request(api, &path, None)?;
+        let page = if let Some(prefetched) = next.take() {
+            prefetched?
+        } else if index + 50 < count_hint && index <= 9900 {
+            // At most two authorized pages in flight. Consume in provider order.
+            std::thread::scope(|scope| {
+                let second = scope.spawn(|| load(index + 50));
+                let first = load(index);
+                next = Some(second.join().unwrap());
+                first
+            })?
+        } else {
+            load(index)?
+        };
         if page.data.len() > 50 || page.pagination.as_ref().is_some_and(|p| p.index != index) {
             return Err(INVALID.into());
         }
@@ -540,7 +585,8 @@ fn releases_with(api: &Api<'_>, class: u32, project: u32) -> Result<Vec<PackRele
             });
         }
         index += count;
-        if count < 50 || index > 9950 || page.pagination.is_none_or(|p| index >= p.total_count) {
+        count_hint = page.pagination.map_or(0, |p| p.total_count);
+        if count < 50 || index > 9950 || index >= count_hint {
             break;
         }
     }
@@ -599,7 +645,10 @@ impl Artifact {
             output.write_all(chunk)
         })?;
         if format!("{:x}", hash.finalize()) != self.sha1 {
-            return Err(io::Error::other("CurseForge download checksum mismatch"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "CurseForge SHA-1 checksum mismatch",
+            ));
         }
         Ok(())
     }
@@ -643,9 +692,14 @@ impl pack::Payload for Artifact {
     fn size(&self) -> u64 {
         self.size
     }
-    fn fetch(&self, get: &Request<'_>, output: File, cancel: &AtomicBool) -> io::Result<()> {
-        let body = get(&self.url).map_err(io::Error::other)?;
-        self.verify(body.into_reader(), output, cancel)
+    fn key(&self) -> String {
+        self.sha1.clone()
+    }
+    fn urls(&self) -> &[String] {
+        std::slice::from_ref(&self.url)
+    }
+    fn verify(&self, input: impl Read, output: impl Write, cancel: &AtomicBool) -> io::Result<()> {
+        self.verify(input, output, cancel)
     }
 }
 

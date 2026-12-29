@@ -5368,12 +5368,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PackEvent dco_decode_pack_event(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return PackEvent(
-      done: dco_decode_u_32(arr[0]),
-      total: dco_decode_u_32(arr[1]),
-      instance: dco_decode_opt_box_autoadd_instance(arr[2]),
+      file: dco_decode_opt_String(arr[0]),
+      fileDone: dco_decode_u_32(arr[1]),
+      fileTotal: dco_decode_u_32(arr[2]),
+      done: dco_decode_u_32(arr[3]),
+      total: dco_decode_u_32(arr[4]),
+      instance: dco_decode_opt_box_autoadd_instance(arr[5]),
     );
   }
 
@@ -6609,10 +6612,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   PackEvent sse_decode_pack_event(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_file = sse_decode_opt_String(deserializer);
+    var var_fileDone = sse_decode_u_32(deserializer);
+    var var_fileTotal = sse_decode_u_32(deserializer);
     var var_done = sse_decode_u_32(deserializer);
     var var_total = sse_decode_u_32(deserializer);
     var var_instance = sse_decode_opt_box_autoadd_instance(deserializer);
-    return PackEvent(done: var_done, total: var_total, instance: var_instance);
+    return PackEvent(
+      file: var_file,
+      fileDone: var_fileDone,
+      fileTotal: var_fileTotal,
+      done: var_done,
+      total: var_total,
+      instance: var_instance,
+    );
   }
 
   @protected
@@ -7738,6 +7751,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_pack_event(PackEvent self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_String(self.file, serializer);
+    sse_encode_u_32(self.fileDone, serializer);
+    sse_encode_u_32(self.fileTotal, serializer);
     sse_encode_u_32(self.done, serializer);
     sse_encode_u_32(self.total, serializer);
     sse_encode_opt_box_autoadd_instance(self.instance, serializer);

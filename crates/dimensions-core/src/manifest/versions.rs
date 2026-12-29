@@ -219,7 +219,7 @@ fn entries(bytes: &[u8]) -> Result<Vec<Entry<'_>>, String> {
 
 fn metadata_request() -> impl Fn(&str) -> Result<Response<Body>, ureq::Error> {
     let agent = network::metadata_agent();
-    move |url| agent.get(url).header("Accept-Encoding", "identity").call()
+    move |url| agent.get(url).call()
 }
 
 fn read_metadata(

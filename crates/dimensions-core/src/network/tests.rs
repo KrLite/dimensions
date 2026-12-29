@@ -182,6 +182,101 @@ fn offline_uses_verified_cache_even_on_refresh_and_blocks_provider_requests() {
 }
 
 #[test]
+fn bounded_json_retries_a_stalled_body_but_not_invalid_json_or_http_denial() {
+    struct Stalled;
+    impl io::Read for Stalled {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(io::ErrorKind::TimedOut.into())
+        }
+    }
+    let mut calls = 0;
+    let value: u32 = catalog_response("test", "invalid", 64, || {
+        calls += 1;
+        Ok(if calls == 1 {
+            Body::builder().reader(Stalled)
+        } else {
+            Body::builder().data(b"21")
+        })
+    })
+    .unwrap();
+    assert_eq!((value, calls), (21, 2));
+    calls = 0;
+    assert_eq!(
+        catalog_response::<u32>("test", "invalid", 64, || {
+            calls += 1;
+            Ok(Body::builder().data(b"broken"))
+        })
+        .unwrap_err(),
+        "invalid"
+    );
+    assert_eq!(calls, 1);
+    calls = 0;
+    assert!(matches!(
+        catalog_get(|| {
+            calls += 1;
+            Err(ureq::Error::StatusCode(403))
+        }),
+        Err(ureq::Error::StatusCode(403))
+    ));
+    assert_eq!(calls, 1);
+}
+
+#[test]
+fn fresh_clients_share_one_connection_across_threads_only_for_the_same_root() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    let tmp = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        for expected in [2, 1] {
+            let (mut conn, _) = listener.accept().unwrap();
+            conn.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            for _ in 0..expected {
+                let mut lines = BufReader::new(&conn).lines();
+                assert_eq!(lines.next().unwrap().unwrap(), "GET / HTTP/1.1");
+                let headers = lines
+                    .map(Result::unwrap)
+                    .take_while(|line| !line.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                assert!(headers.contains("gzip"));
+                conn.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n42")
+                    .unwrap();
+            }
+        }
+    });
+    for name in ["preview", "preview", "release"] {
+        let root = tmp.path().join(name);
+        save(&root, settings("direct", false)).unwrap();
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    with_settings(&root, || {
+                        let n = pack::agent()
+                            .get(&url)
+                            .config()
+                            .https_only(false)
+                            .timeout_global(Some(Duration::from_secs(3)))
+                            .build()
+                            .call()
+                            .unwrap()
+                            .body_mut()
+                            .read_to_string()
+                            .unwrap();
+                        assert_eq!(n, "42");
+                        Ok(())
+                    })
+                })
+                .join()
+                .unwrap()
+                .unwrap()
+        });
+    }
+    server.join().unwrap();
+}
+
+#[test]
 fn counts_only_regular_runtime_files_without_following_links() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

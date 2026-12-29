@@ -1722,20 +1722,39 @@ class PackDetails {
 }
 
 class PackEvent {
+  final String? file;
+  final int fileDone;
+  final int fileTotal;
   final int done;
   final int total;
   final Instance? instance;
 
-  const PackEvent({required this.done, required this.total, this.instance});
+  const PackEvent({
+    this.file,
+    required this.fileDone,
+    required this.fileTotal,
+    required this.done,
+    required this.total,
+    this.instance,
+  });
 
   @override
-  int get hashCode => done.hashCode ^ total.hashCode ^ instance.hashCode;
+  int get hashCode =>
+      file.hashCode ^
+      fileDone.hashCode ^
+      fileTotal.hashCode ^
+      done.hashCode ^
+      total.hashCode ^
+      instance.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is PackEvent &&
           runtimeType == other.runtimeType &&
+          file == other.file &&
+          fileDone == other.fileDone &&
+          fileTotal == other.fileTotal &&
           done == other.done &&
           total == other.total &&
           instance == other.instance;

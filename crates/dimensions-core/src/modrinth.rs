@@ -4,7 +4,6 @@ use std::{
     io::{self, BufReader, ErrorKind, Read, Write},
     path::{Path, PathBuf},
     rc::Rc,
-    time::Duration,
 };
 
 use crate::requirements::{self, Requirement};
@@ -13,7 +12,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
 use sha2::{Digest, Sha256, Sha512};
 use tempfile::NamedTempFile;
-use ureq::{Agent, Body, http::Response};
+use ureq::{Body, http::Response};
 use url::Url;
 use zip::ZipArchive;
 
@@ -151,37 +150,12 @@ fn constraints(
 type Request<'a> = dyn Fn(&str) -> Result<Response<Body>, ureq::Error> + 'a;
 
 fn client() -> impl Fn(&str) -> Result<Response<Body>, ureq::Error> {
-    let timeout = Some(Duration::from_secs(15));
-    let agent = Agent::new_with_config(
-        crate::network::builder()
-            .timeout_resolve(timeout)
-            .timeout_connect(timeout)
-            .timeout_per_read(Some(Duration::from_secs(60)))
-            .timeout_per_write(timeout)
-            .timeout_global(Some(Duration::from_secs(300)))
-            .build(),
-    );
-    move |url| {
-        agent
-            .get(url)
-            .header("Accept-Encoding", "identity")
-            .header(
-                "User-Agent",
-                concat!(
-                    "deltaiota/Dimensions/",
-                    env!("CARGO_PKG_VERSION"),
-                    " (https://github.com/deltaiota/Dimensions)"
-                ),
-            )
-            .call()
-    }
+    let agent = crate::pack::agent();
+    move |url| crate::network::content_get(&agent, url)
 }
 
 fn get(request: &Request<'_>, url: &str) -> Result<Body, String> {
-    let response = request(url).map_err(|e| match e {
-        ureq::Error::StatusCode(code) => format!("Modrinth request failed (HTTP {code})"),
-        _ => "Could not reach Modrinth".into(),
-    })?;
+    let response = request(url).map_err(|e| crate::pack::request_error("Modrinth", e))?;
     if response.status() != 200 {
         return Err(format!(
             "Modrinth request failed (HTTP {})",
@@ -204,11 +178,9 @@ fn api<T: DeserializeOwned>(
     if !params.is_empty() {
         url.query_pairs_mut().extend_pairs(params);
     }
-    get(request, url.as_str())?
-        .with_config()
-        .limit(8 * 1024 * 1024)
-        .read_json()
-        .map_err(|_| INVALID.into())
+    crate::network::catalog_response("Modrinth", INVALID, 8 * 1024 * 1024, || {
+        get(request, url.as_str())
+    })
 }
 
 fn valid_id(id: &str) -> bool {
@@ -1461,10 +1433,10 @@ mod tests {
                 )
             };
             if other.is_none() {
-                let offline = || ureq::Error::Io(io::Error::other("offline"));
+                let offline = || ureq::Error::Timeout(ureq::Timeout::Connect);
                 assert_eq!(
                     apply(&|_| Err(offline())).unwrap_err(),
-                    "Could not reach Modrinth"
+                    "Modrinth connection timed out"
                 );
                 let interrupted = |url: &str| {
                     if url.ends_with("/Second.jar") {
@@ -1474,7 +1446,7 @@ mod tests {
                 };
                 assert_eq!(
                     apply(&interrupted).unwrap_err(),
-                    "Second.jar: Could not reach Modrinth"
+                    "Second.jar: Modrinth connection timed out"
                 );
             } else {
                 assert!(apply(&request).is_err());

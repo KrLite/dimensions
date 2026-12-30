@@ -1,4 +1,5 @@
-import 'package:dimensions/main.dart' show Workspace;
+import 'package:dimensions/app_material.dart';
+import 'package:dimensions/main.dart' show DimensionsApp, Workspace;
 import 'package:dimensions/motion.dart';
 import 'package:dimensions/src/rust/api.dart';
 import 'package:dimensions/src/rust/frb_generated.dart';
@@ -193,6 +194,123 @@ void main() {
     await tester.pumpAndSettle();
     await tap(tester, find.text('Library'));
     await tap(tester, find.text(section));
+  }
+
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'material preview keeps the live library and menus in ${brightness.name}',
+      (tester) async {
+        api.motion = 'off';
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(1080, 720);
+        tester.platformDispatcher.platformBrightnessTestValue = brightness;
+        addTearDown(() {
+          tester.platformDispatcher.clearPlatformBrightnessTestValue();
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+        await tester.pumpWidget(
+          TranslationProvider(child: const DimensionsApp()),
+        );
+        await tester.pumpAndSettle();
+        final workspace = tester.element(find.byType(Workspace));
+        await tester.runAsync(
+          () => precacheImage(
+            const AssetImage('assets/icons/grass.png'),
+            workspace,
+          ),
+        );
+
+        Future<void> cycle() async {
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.keyM);
+          await tester.sendKeyRepeatEvent(LogicalKeyboardKey.keyM);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.keyM);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+          await tester.pumpAndSettle();
+        }
+
+        Future<void> preview(String scene, void Function(bool) check) async {
+          for (final style in AppMaterial.values) {
+            final glass = style == AppMaterial.ultra;
+            expect(AppMaterial.of(workspace), style);
+            expect(LiquidGlassScope.of(workspace), glass);
+            if (glass) {
+              expect(
+                LiquidGlassScope.qualityOf(workspace),
+                LiquidGlassQuality.ultra,
+              );
+            } else {
+              expect(find.byType(LiquidGlass), findsNothing);
+              expect(find.byType(BackdropFilter), findsNothing);
+            }
+            check(glass);
+            await plyCheckpoint('${style.name} $scene');
+            await cycle();
+          }
+          expect(AppMaterial.of(workspace), AppMaterial.ultra);
+        }
+
+        await preview('home', (glass) {
+          expect(
+            find.byType(BackdropFilter),
+            glass ? findsOneWidget : findsNothing,
+          );
+          expect(
+            find.byTooltip(t.common.settings).hitTestable(),
+            findsOneWidget,
+          );
+        });
+        await tap(tester, find.text(t.navigation.instanceLibrary));
+        await tap(tester, find.text('Forest'));
+        final name = find.byWidgetPredicate(
+          (w) => w is EditableText && w.controller.text == 'Forest',
+        );
+        await tester.enterText(name, 'Forest draft');
+        await tester.pumpAndSettle();
+        await tap(tester, find.byTooltip(t.library.importAction));
+        await preview('inspector menu', (glass) {
+          expect(find.text('Forest draft'), findsOneWidget);
+          expect(
+            find.text(t.library.chooseModpack).hitTestable(),
+            findsOneWidget,
+          );
+          final card = tester.widget<PopupMenuCard>(find.byType(PopupMenuCard));
+          expect(card.glass != null, glass);
+          expect(
+            find.descendant(
+              of: find.byType(FloatingPane),
+              matching: find.byType(LiquidGlass),
+            ),
+            glass ? findsNWidgets(2) : findsNothing,
+          );
+        });
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        await tap(tester, find.byTooltip(t.library.searchInstances));
+        final search = find.descendant(
+          of: find.byType(SearchField),
+          matching: find.byType(EditableText),
+        );
+        await tester.enterText(search, 'For');
+        await tester.pumpAndSettle();
+        await preview('search', (glass) {
+          expect(
+            tester.widget<GooSurface>(find.byType(GooSurface)).glass != null,
+            glass,
+          );
+          expect(
+            tester.widget<EditableText>(search).focusNode.hasFocus,
+            isTrue,
+          );
+          expect(find.text('For'), findsOneWidget);
+          expect(find.text('Desert'), findsNothing);
+        });
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
   }
 
   testWidgets('grid eases within a column count and wraps on resize', (

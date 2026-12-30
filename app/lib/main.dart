@@ -23,6 +23,7 @@ import 'package:prism_ui/prism_ui.dart';
 
 import 'accent.dart';
 import 'app_icon.dart';
+import 'app_material.dart';
 import 'app_theme.dart';
 import 'edge_fade.dart';
 import 'empty_state.dart';
@@ -99,8 +100,21 @@ Future<void> main() async {
   runApp(TranslationProvider(child: const DimensionsApp()));
 }
 
-class DimensionsApp extends StatelessWidget {
+class DimensionsApp extends StatefulWidget {
   const DimensionsApp({super.key});
+
+  @override
+  State<DimensionsApp> createState() => _DimensionsAppState();
+}
+
+class _DimensionsAppState extends State<DimensionsApp> {
+  AppMaterial material = AppMaterial.forPlatform(defaultTargetPlatform);
+
+  void cycleMaterial() {
+    final styles = AppMaterial.values;
+    setState(() => material = styles[(material.index + 1) % styles.length]);
+    debugPrint('Dimensions material: ${material.name}');
+  }
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<AppSettings?>(
@@ -122,10 +136,18 @@ class DimensionsApp extends StatelessWidget {
               child: Motion(
                 reduced: mode == 'reduced',
                 child: PrismApp(
-                  liquidGlass: LiquidGlassQuality.standard,
+                  liquidGlass: material.glass,
                   locale: locale.flutterLocale,
-                  theme: appTheme(Brightness.light, seed: seed),
-                  darkTheme: appTheme(Brightness.dark, seed: seed),
+                  theme: appTheme(
+                    Brightness.light,
+                    seed: seed,
+                    material: material,
+                  ),
+                  darkTheme: appTheme(
+                    Brightness.dark,
+                    seed: seed,
+                    material: material,
+                  ),
                   themeMode: ThemeMode.values.byName(
                     config?.appearance ?? 'system',
                   ),
@@ -137,10 +159,25 @@ class DimensionsApp extends StatelessWidget {
                     GlobalWidgetsLocalizations.delegate,
                   ],
                   builder: (context, child) {
-                    return ViewScope(
-                      size: MediaQuery.sizeOf(context),
-                      isMobile: false,
-                      child: AccentPreview(child: child!),
+                    final view = MaterialScope(
+                      material: material,
+                      child: ViewScope(
+                        size: MediaQuery.sizeOf(context),
+                        isMobile: false,
+                        child: AccentPreview(child: child!),
+                      ),
+                    );
+                    if (!kDebugMode) return view;
+                    return CallbackShortcuts(
+                      bindings: {
+                        const SingleActivator(
+                          LogicalKeyboardKey.keyM,
+                          shift: true,
+                          control: true,
+                          includeRepeats: false,
+                        ): cycleMaterial,
+                      },
+                      child: view,
                     );
                   },
                   home: workspace,
@@ -169,7 +206,11 @@ class AccentPreview extends StatelessWidget {
       return Theme(
         data: hue == null
             ? base
-            : appTheme(base.brightness, seed: accentAt(hue)),
+            : appTheme(
+                base.brightness,
+                seed: accentAt(hue),
+                material: AppMaterial.of(context),
+              ),
         child: body!,
       );
     },

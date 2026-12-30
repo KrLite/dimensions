@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui' show AppExitResponse;
 
+import 'package:dimensions/app_material.dart';
 import 'package:dimensions/home.dart';
 import 'package:dimensions/identity.dart';
 import 'package:dimensions/main.dart' show Workspace;
@@ -529,7 +530,7 @@ void main() {
       final old = find.text('Old Realm');
       final add = find.text(t.common.newInstance);
       final pane = find
-          .ancestor(of: add, matching: find.byType(LiquidGlass))
+          .ancestor(of: add, matching: find.byType(FloatingPane))
           .first;
       final initial = tester.getRect(pane);
       final origin = tester.getCenter(active);
@@ -856,7 +857,7 @@ void main() {
       final dock = find
           .ancestor(
             of: find.text(t.common.newInstance),
-            matching: find.byType(LiquidGlass),
+            matching: find.byType(FloatingPane),
           )
           .first;
       final old = tester.getRect(dock);
@@ -866,7 +867,7 @@ void main() {
       final selectionDock = find
           .ancestor(
             of: find.text(t.library.selectVisible),
-            matching: find.byType(LiquidGlass),
+            matching: find.byType(FloatingPane),
           )
           .first;
       final mid = tester.getRect(selectionDock);

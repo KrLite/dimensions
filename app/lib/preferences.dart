@@ -914,12 +914,16 @@ class _Appearance extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.colorScheme;
     final seed = _currentSeed(_preferences.value);
-    final light = colors.brightness == Brightness.light
+    ColorScheme palette(Brightness brightness) =>
+        colors.brightness == brightness
         ? colors
-        : appTheme(Brightness.light, seed: seed).colorScheme;
-    final dark = colors.brightness == Brightness.dark
-        ? colors
-        : appTheme(Brightness.dark, seed: seed).colorScheme;
+        : appTheme(
+            brightness,
+            seed: seed,
+            material: AppMaterial.of(context),
+          ).colorScheme;
+    final light = palette(Brightness.light);
+    final dark = palette(Brightness.dark);
     return Padding(
       padding: const EdgeInsets.all(12),
       child: Row(

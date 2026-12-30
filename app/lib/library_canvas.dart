@@ -238,7 +238,6 @@ class _ActionDock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.colorScheme;
     final duration = _libraryDuration(context);
     final fade = Motion.fadesOnly(context);
     final controls = AnimatedSwitcher(
@@ -282,21 +281,16 @@ class _ActionDock extends StatelessWidget {
         child: Padding(padding: const EdgeInsets.all(6), child: actions),
       ),
     );
-    return LiquidGlass(
-      style: LiquidGlassStyle.regular(colors),
-      shadows: menuShadows(colors),
-      borderRadius: BorderRadius.circular(26),
-      child: ClipRSuperellipse(
-        borderRadius: BorderRadius.circular(26),
-        child: duration == Duration.zero || fade
-            ? controls
-            : AnimatedSize(
-                alignment: Alignment.centerRight,
-                duration: duration,
-                curve: Curves.easeInOutCubic,
-                child: controls,
-              ),
-      ),
+    return FloatingPane(
+      radius: const BorderRadius.all(Radius.circular(26)),
+      child: duration == Duration.zero || fade
+          ? controls
+          : AnimatedSize(
+              alignment: Alignment.centerRight,
+              duration: duration,
+              curve: Curves.easeInOutCubic,
+              child: controls,
+            ),
     );
   }
 }
@@ -476,10 +470,7 @@ class _LibraryCanvasState extends State<_LibraryCanvas>
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.colorScheme;
     final reduced = Motion.fadesOnly(context);
-    final shadows = menuShadows(colors);
-    final glass = LiquidGlassStyle.regular(colors);
     final body = Stack(
       fit: StackFit.expand,
       children: [
@@ -544,10 +535,8 @@ class _LibraryCanvasState extends State<_LibraryCanvas>
                   ignoring: widget.inspector == null,
                   child: LiquidGlassFade(
                     opacity: reduced ? split : kAlwaysCompleteAnimation,
-                    child: LiquidGlass(
-                      style: glass,
-                      shadows: shadows,
-                      borderRadius: BorderRadius.circular(24),
+                    child: FloatingPane(
+                      radius: AppRadius.xl,
                       child: RepaintBoundary(
                         child: SizedBox(
                           width: panel,

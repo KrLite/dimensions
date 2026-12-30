@@ -125,11 +125,11 @@ class _ToolDrawer extends StatelessWidget {
         ],
       ),
     );
-    final settings = current == _Tool.settings;
+    final glass = current == _Tool.settings && LiquidGlassScope.of(context);
     final body = LiquidGlassScope(
-      enabled: settings,
-      quality: LiquidGlassQuality.standard,
-      child: LiquidGlassHost(enabled: settings, child: child!),
+      enabled: glass,
+      quality: LiquidGlassScope.qualityOf(context),
+      child: LiquidGlassHost(enabled: glass, child: child!),
     );
     if (current == _Tool.accounts) {
       return Column(
@@ -428,7 +428,10 @@ class _TitleBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final navigation = overArtwork
+    final glass = LiquidGlassScope.of(context);
+    final frost = overArtwork && glass;
+    final fluent = AppMaterial.of(context) == AppMaterial.fluent;
+    final navigation = frost
         ? theme.copyWith(
             colorScheme: colors.copyWith(
               primary: Color.lerp(
@@ -469,9 +472,9 @@ class _TitleBar extends StatelessWidget {
                     selected: tabs.page == page,
                     first: page == pages.first.$1,
                     last: page == pages.last.$1,
-                    outer: 19,
-                    inner: 6,
-                    background: overArtwork
+                    outer: fluent ? 8 : 19,
+                    inner: fluent ? 4 : 6,
+                    background: frost
                         ? const Color(0x00000000)
                         : colors.choiceFill(false, solid: true),
                     semanticLabel: label,
@@ -506,7 +509,7 @@ class _TitleBar extends StatelessWidget {
                       );
                       // Filter inside the raised button's animated clip, after
                       // the adjacent button and its text have been painted.
-                      if (!overArtwork || tabs.page == page) {
+                      if (!frost || tabs.page == page) {
                         return content;
                       }
                       return BackdropFilter(
@@ -530,7 +533,7 @@ class _TitleBar extends StatelessWidget {
               library: library,
               search: search,
               child: TonalButtonTheme(
-                glass: true,
+                glass: glass,
                 size: TonalButtonSize.section,
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -941,7 +944,9 @@ class _TitleSearchField extends StatelessWidget {
       },
       child: TextFieldTapRegion(
         child: GooSurface(
-          glass: LiquidGlassStyle.regular(colors),
+          glass: LiquidGlassScope.of(context)
+              ? LiquidGlassStyle.regular(colors)
+              : null,
           color: SurfaceLevel.floatingOf(colors).colorOf(colors),
           child: Stack(
             clipBehavior: Clip.none,

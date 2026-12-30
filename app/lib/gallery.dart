@@ -48,8 +48,12 @@ class _GalleryState extends State<_Gallery> {
     late final _PhotoRoute route;
     route = _PhotoRoute(
       duration: _photoDuration(context),
-      pageBuilder: (_, _, _) => Theme(
-        data: appTheme(Brightness.dark, seed: _currentSeed(_preferences.value)),
+      pageBuilder: (context, _, _) => Theme(
+        data: appTheme(
+          Brightness.dark,
+          seed: _currentSeed(_preferences.value),
+          material: AppMaterial.of(context),
+        ),
         child: _PhotoViewer(
           paths: paths,
           initial: index,

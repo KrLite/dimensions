@@ -179,6 +179,37 @@ void main() {
     }
   }
 
+  testWidgets(
+    'material preview follows the settings drawer without writing preferences',
+    (tester) async {
+      await open(
+        tester,
+        const Size(1000, 675),
+        ThemeMode.system,
+        liveTheme: true,
+      );
+      await tester.tap(find.byTooltip(t.common.settings));
+      await tester.pumpAndSettle();
+      final accent = find.byTooltip(t.preferences.accentPurple);
+      for (var i = 0; i < 3; i++) {
+        final root = tester.element(find.byType(Workspace));
+        final control = tester.element(accent);
+        expect(LiquidGlassScope.of(control), LiquidGlassScope.of(root));
+        expect(
+          LiquidGlassScope.qualityOf(control),
+          LiquidGlassScope.qualityOf(root),
+        );
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyM);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+      }
+      expect(bridge.patches, isEmpty);
+    },
+  );
+
   for (final theme in [ThemeMode.light, ThemeMode.dark]) {
     testWidgets('accent ${theme.name} writes only the chosen hue', (
       tester,

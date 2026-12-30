@@ -2,6 +2,7 @@ part of 'main.dart';
 
 class _InspectorSummary extends StatefulWidget {
   const _InspectorSummary({
+    super.key,
     required this.row,
     required this.tab,
     required this.revision,

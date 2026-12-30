@@ -83,12 +83,33 @@ extension _LibraryWorkspace on _LibraryState {
   }
 }
 
+// Keep the moving list out of the translucent inspector, but let controls
+// and shadows paint through the padding up to the window edge.
+class _DeckClip extends CustomClipper<Rect> {
+  const _DeckClip();
+
+  @override
+  Rect getClip(Size size) =>
+      Rect.fromLTRB(-16, -8, size.width + 16, size.height);
+
+  @override
+  Rect getApproximateClipRect(Size size) => getClip(size);
+
+  @override
+  bool shouldReclip(_DeckClip oldClipper) => false;
+}
+
 // Retain the library tree (including folded groups and precise scroll offsets)
 // but stop its animations, semantics and input while the work surface is open.
 class _InspectorDeck extends StatefulWidget {
-  const _InspectorDeck({required this.library, required this.page});
+  const _InspectorDeck({
+    required this.library,
+    required this.page,
+    required this.pageWidth,
+  });
   final Widget library;
   final Widget? page;
+  final double pageWidth;
 
   @override
   State<_InspectorDeck> createState() => _InspectorDeckState();
@@ -139,29 +160,34 @@ class _InspectorDeckState extends State<_InspectorDeck>
   @override
   Widget build(BuildContext context) {
     final fade = Motion.fadesOnly(context);
+    final open = widget.page != null;
     Widget layer(Widget child, bool front) {
-      final enabled = front == (widget.page != null);
+      final inactive = front != open;
       return AnimatedBuilder(
         animation: controller,
-        child: IgnorePointer(
-          ignoring: !enabled,
-          child: ExcludeFocus(excluding: !enabled, child: child),
+        child: ExcludeSemantics(
+          excluding: inactive,
+          child: IgnorePointer(
+            ignoring: inactive,
+            child: ExcludeFocus(
+              excluding: inactive,
+              child: RepaintBoundary(child: child),
+            ),
+          ),
         ),
         builder: (context, body) {
           final progress = Curves.easeInOutCubic.transform(controller.value);
-          final offstage = front
-              ? controller.isDismissed
-              : controller.isCompleted;
+          final amount = front ? progress : 1 - progress;
+          // Travel past the window gutter. The outgoing page keeps its original
+          // width even when the inspector and workspace close together.
+          final distance = (widget.pageWidth + 16) * (front ? 1 : -1);
           return Offstage(
-            offstage: offstage,
+            offstage: amount == 0,
             child: TickerMode(
-              enabled: !offstage,
-              child: FractionalTranslation(
-                translation: Offset(fade ? 0 : (front ? 1 : 0) - progress, 0),
-                child: Opacity(
-                  opacity: fade ? (front ? progress : 1 - progress) : 1,
-                  child: body,
-                ),
+              enabled: amount > 0,
+              child: Transform.translate(
+                offset: Offset(fade ? 0 : distance * (1 - amount), 0),
+                child: Opacity(opacity: fade ? amount : 1, child: body),
               ),
             ),
           );
@@ -169,13 +195,24 @@ class _InspectorDeckState extends State<_InspectorDeck>
       );
     }
 
-    return Stack(
-      fit: StackFit.expand,
-      clipBehavior: Clip.none,
-      children: [
-        layer(widget.library, false),
-        if (page case final content?) layer(_LibrarySwap(child: content), true),
-      ],
+    return ClipRect(
+      clipper: const _DeckClip(),
+      clipBehavior: page == null ? Clip.none : Clip.hardEdge,
+      child: Stack(
+        fit: StackFit.expand,
+        clipBehavior: Clip.none,
+        children: [
+          layer(widget.library, false),
+          if (page case final content?)
+            Positioned(
+              right: 0,
+              top: 0,
+              bottom: 0,
+              width: widget.pageWidth,
+              child: layer(_LibrarySwap(child: content), true),
+            ),
+        ],
+      ),
     );
   }
 }

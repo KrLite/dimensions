@@ -308,7 +308,10 @@ class _InspectorPagesState extends State<_InspectorPages> {
   @override
   Widget build(BuildContext context) {
     final row = widget.row;
-    final editor = widget.editor(editorKey);
+    final editor = KeyedSubtree(
+      key: const ValueKey(_Tab.settings),
+      child: widget.editor(editorKey),
+    );
     final mods = row.supportsMods;
     final resources = mods && widget.tab != _Tab.packs ? _Tab.mods : _Tab.packs;
     final active = widget.tab == _Tab.mods ? resources : widget.tab;
@@ -353,30 +356,43 @@ class _InspectorPagesState extends State<_InspectorPages> {
               ),
           ],
         ),
-        if (mods && active == resources)
-          SegmentedControl<_Tab>(
-            segments: [
-              (_Tab.mods, t.library.mods),
-              (_Tab.packs, t.library.packs),
-            ],
-            value: resources,
-            onChanged: widget.onChanged,
-          ),
         Expanded(
-          child: IndexedStack(
-            index: active == _Tab.settings ? 0 : 1,
-            children: [
-              editor,
-              if (active != _Tab.settings)
-                _InspectorSummary(
-                  row: row,
-                  tab: active,
-                  revision: widget.revision,
-                  expanded: widget.workspace == active,
-                  expand: () =>
-                      widget.expand(widget.workspace == active ? null : active),
-                ),
-            ],
+          child: _LibrarySwap(
+            order: tabs.indexWhere((tab) => tab.$1 == active),
+            retain: editor,
+            child: active == _Tab.settings
+                ? editor
+                : Column(
+                    key: ValueKey(active == resources ? _Tab.packs : active),
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 10,
+                    children: [
+                      if (mods && active == resources)
+                        SegmentedControl<_Tab>(
+                          segments: [
+                            (_Tab.mods, t.library.mods),
+                            (_Tab.packs, t.library.packs),
+                          ],
+                          value: resources,
+                          onChanged: widget.onChanged,
+                        ),
+                      Expanded(
+                        child: _LibrarySwap(
+                          order: active == _Tab.packs ? 1 : 0,
+                          child: _InspectorSummary(
+                            key: ValueKey(active),
+                            row: row,
+                            tab: active,
+                            revision: widget.revision,
+                            expanded: widget.workspace == active,
+                            expand: () => widget.expand(
+                              widget.workspace == active ? null : active,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
           ),
         ),
       ],

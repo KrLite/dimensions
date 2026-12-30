@@ -121,7 +121,11 @@ class _LibrarySwap extends StatefulWidget {
     required this.child,
     this.backward = false,
     this.section,
+    this.order,
+    this.retain,
   });
+  final int? order;
+  final Widget? retain;
   final Widget child;
   final bool backward;
   final ResourceKind? section;
@@ -135,6 +139,7 @@ class _LibrarySwapState extends State<_LibrarySwap>
   late final progress = AnimationController(vsync: this, value: 1);
   Widget? outgoing;
   double push = 0;
+  bool backwards = false;
 
   @override
   void didChangeDependencies() {
@@ -160,6 +165,9 @@ class _LibrarySwapState extends State<_LibrarySwap>
     push = widget.section == oldWidget.section
         ? 0
         : (widget.section!.index - oldWidget.section!.index).sign.toDouble();
+    backwards = widget.order == null
+        ? widget.backward
+        : widget.order! < oldWidget.order!;
     outgoing = oldWidget.child;
     progress.duration = duration;
     progress.forward(from: reversing ? 1 - progress.value : 0).whenComplete(() {
@@ -177,7 +185,7 @@ class _LibrarySwapState extends State<_LibrarySwap>
   Widget build(BuildContext context) {
     final distance = Motion.fadesOnly(context)
         ? 0.0
-        : widget.backward
+        : backwards
         ? -24.0
         : 24.0;
     final sliding = push != 0 && !Motion.fadesOnly(context);
@@ -185,10 +193,9 @@ class _LibrarySwapState extends State<_LibrarySwap>
         ? MediaQuery.sizeOf(context).width *
               (Directionality.of(context) == TextDirection.rtl ? -push : push)
         : 0.0;
-    Widget page(Widget child, bool leaving) {
+    Widget page(Widget child, bool leaving, {bool hidden = false}) {
       final amount = leaving ? ReverseAnimation(progress) : progress;
-      return ExcludeSemantics(
-        key: child.key,
+      final result = ExcludeSemantics(
         excluding: leaving,
         child: ExcludeFocus(
           excluding: leaving,
@@ -222,20 +229,32 @@ class _LibrarySwapState extends State<_LibrarySwap>
           ),
         ),
       );
+      return KeyedSubtree(
+        key: child.key,
+        child: widget.retain == null
+            ? result
+            : Offstage(
+                offstage: hidden,
+                child: TickerMode(enabled: !hidden, child: result),
+              ),
+      );
     }
 
+    final retained = widget.retain;
     // The inspector's rounded pane owns its clip, outside the content padding.
     // Only the archive transition needs to stay inside the list viewport.
     final clipArchive = widget.section != null && !sliding && outgoing != null;
-    return ClipRect(
+    return Stack(
       clipBehavior: clipArchive ? Clip.hardEdge : Clip.none,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          if (outgoing case final old?) page(old, true),
-          page(widget.child, false),
-        ],
-      ),
+      fit: StackFit.expand,
+      children: [
+        if (retained != null &&
+            retained.key != widget.child.key &&
+            retained.key != outgoing?.key)
+          page(retained, true, hidden: true),
+        if (outgoing case final old?) page(old, true),
+        page(widget.child, false),
+      ],
     );
   }
 }
@@ -562,7 +581,11 @@ class _LibraryCanvasState extends State<_LibraryCanvas>
               );
         return AnimatedBuilder(
           animation: split,
-          child: _InspectorDeck(library: body, page: widget.workspace),
+          child: _InspectorDeck(
+            library: body,
+            page: widget.workspace,
+            pageWidth: narrow ? width : width - panel - 16,
+          ),
           builder: (context, child) {
             final inset = reduced
                 ? (widget.inspector == null ? 0.0 : 1.0)
@@ -577,11 +600,17 @@ class _LibraryCanvasState extends State<_LibraryCanvas>
                   top: 0,
                   bottom: 0,
                   child: ExcludeFocus(
-                    excluding: narrow && widget.inspector != null,
+                    excluding:
+                        narrow &&
+                        widget.inspector != null &&
+                        widget.workspace == null,
                     child: IgnorePointer(
-                      ignoring: narrow && widget.inspector != null,
+                      ignoring:
+                          narrow &&
+                          widget.inspector != null &&
+                          widget.workspace == null,
                       child: Opacity(
-                        opacity: narrow
+                        opacity: narrow && widget.workspace == null
                             ? 1 - (reduced ? split.value : inset)
                             : 1,
                         child: _GridResize(

@@ -38,4 +38,11 @@ test {
     systemProperty 'java.awt.headless', 'true'
     def activation = providers.gradleProperty('t1Activation')
     if (activation.isPresent()) systemProperty 't1.activation', file(activation.get()).absolutePath
+    def host = providers.gradleProperty('t1Host')
+    if (host.isPresent()) {
+        dependsOn remapJar
+        inputs.files(file(host.get()), remapJar.archiveFile, file(host.get()).parentFile.toPath().resolve('libT1Activation.dylib'))
+        systemProperty 't1.host', file(host.get()).absolutePath
+        systemProperty 't1.component', files(sourceSets.test.output.classesDirs, remapJar.archiveFile).asPath
+    }
 }

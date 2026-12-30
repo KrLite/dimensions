@@ -3,8 +3,13 @@
 #import <time.h>
 #import <unistd.h>
 
+static BOOL currentParent(jint host) {
+    return host > 1 && getppid() == host;
+}
+
 // Use the same system-wide clock as the host; Java nanoTime has no shared epoch.
-JNIEXPORT jlong JNICALL Java_kr_dimensions_t1_WorkspacePeer_activationTime(JNIEnv *env, jclass type) {
+JNIEXPORT jlong JNICALL Java_kr_dimensions_t1_WorkspacePeer_parentActivationTime(JNIEnv *env, jclass type, jint host) {
+    if (!currentParent(host)) return 0;
     if (@available(macOS 14.0, *)) return clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
     return 0;
 }
@@ -15,7 +20,7 @@ JNIEXPORT jboolean JNICALL Java_kr_dimensions_t1_WorkspacePeer_yieldToParent(JNI
     __block BOOL yielded = NO;
     void (^handoff)(void) = ^{
         if (@available(macOS 14.0, *)) {
-            if (getppid() != host || !NSApp.isActive || !NSApp.keyWindow ||
+            if (!currentParent(host) || !NSApp.isActive || !NSApp.keyWindow ||
                 NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier != getpid()) return;
             NSRunningApplication *parent = [NSRunningApplication runningApplicationWithProcessIdentifier:host];
             uint64_t now = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);

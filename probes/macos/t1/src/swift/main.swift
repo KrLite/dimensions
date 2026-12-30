@@ -257,6 +257,9 @@ func runRegression(configuration: Configuration) -> Int32 {
         fputs("HOST REGRESSION FAIL server: \(error)\n", stderr)
         return 1
     }
+    if let scenario = ProcessInfo.processInfo.environment["T1_FABRIC_REGRESSION"] {
+        return runFabricRegression(configuration, session, server, attempt, nonce, scenario)
+    }
     let activationLock = NSLock()
     var activations: [String] = []
     session.onExplicitPeerSelection = { snapshot, _ in
@@ -328,6 +331,44 @@ func runRegression(configuration: Configuration) -> Int32 {
         return 1
     }
     print("HOST REGRESSION PASS \(metrics)")
+    return 0
+}
+
+// Only the headless fixture follows the host out. Real game windows stay independent.
+private func runFabricRegression(_ config: Configuration, _ session: HostSession, _ server: HostServer,
+                                 _ attempt: String, _ nonce: String, _ scenario: String) -> Int32 {
+    guard ["connected", "wrongParent", "missingLibrary"].contains(scenario) else { return 2 }
+    let parent = scenario == "wrongParent" ? getppid() : getpid()
+    let library = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+        .appendingPathComponent(scenario == "missingLibrary" ? "absent.dylib" : "libT1Activation.dylib")
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: config.java)
+    process.arguments = ["-Djava.awt.headless=true", "--enable-native-access=ALL-UNNAMED",
+                         "-Dt1.hostPID=\(parent)", "-Dt1.activation=\(library.path)",
+                         "-Dt1.port=\(server.port)", "-Dt1.attempt=\(attempt)", "-Dt1.nonce=\(nonce)",
+                         "-cp", config.classes, "kr.dimensions.t1.fabric.HeadlessNavigation"]
+    let complete = DispatchSemaphore(value: 0)
+    let returns: UInt64 = scenario == "connected" ? 1 : 0
+    session.onSnapshot = { snapshot in
+        if snapshot.confirmed && snapshot.generation == returns { complete.signal() }
+    }
+    do {
+        try process.run()
+    } catch {
+        fputs("Fabric regression JVM launch failed\n", stderr)
+        return 1
+    }
+    print("Fabric JVM pid=\(process.processIdentifier)")
+    fflush(stdout)
+    session.bindLaunchedProcess(pid: process.processIdentifier) { [weak process] in process?.isRunning == true }
+    server.start()
+    guard complete.wait(timeout: .now() + 8) == .success,
+          session.metrics().acceptedSelections == Int(returns), process.isRunning else {
+        if process.isRunning { process.terminate() }
+        process.waitUntilExit()
+        return 1
+    }
+    // Exit with the channel live so the child observes a real parent loss, not a synthetic message.
     return 0
 }
 

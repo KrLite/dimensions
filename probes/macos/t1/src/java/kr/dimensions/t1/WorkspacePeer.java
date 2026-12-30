@@ -25,7 +25,7 @@ public abstract class WorkspacePeer implements AutoCloseable {
     private final int hostPID = Integer.getInteger("t1.hostPID", -1);
     private volatile boolean bridge;
 
-    private static native long activationTime();
+    private static native long parentActivationTime(int hostPID);
     private static native boolean yieldToParent(int hostPID, long click);
 
     private final Object outputLock = new Object();
@@ -57,7 +57,7 @@ public abstract class WorkspacePeer implements AutoCloseable {
         if (library != null && hostPID > 1) {
             try {
                 System.load(library);
-                bridge = activationTime() != 0;
+                bridge = parentActivationTime(hostPID) != 0;
             } catch (UnsatisfiedLinkError | SecurityException unavailable) {
                 System.err.println("Cooperative activation unavailable; use the native windows.");
             }
@@ -73,7 +73,7 @@ public abstract class WorkspacePeer implements AutoCloseable {
         String request = UUID.randomUUID().toString();
         String window = incarnation.get();
         pendingClick.set(bridge && direct && !target.equals("game")
-                ? new Click(request, window, base + 1, activationTime()) : null);
+                ? new Click(request, window, base + 1, parentActivationTime(hostPID)) : null);
         send("SELECT", attempt, window, request, Long.toString(base), target);
         setStatus("Waiting for workspace confirmation…");
     }

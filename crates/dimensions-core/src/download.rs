@@ -29,6 +29,10 @@ pub(crate) fn offline() -> bool {
     CACHE_ONLY.get() || crate::network::offline()
 }
 
+pub(crate) fn missing(message: impl Into<String>) -> String {
+    crate::operation::fail("missing_files", message)
+}
+
 pub(crate) fn cache_only<T>(offline: bool, f: impl FnOnce() -> T) -> T {
     struct Restore(bool);
 
@@ -264,10 +268,10 @@ fn fetch_with(
             .iter()
             .min_by_key(|job| std::ptr::from_ref(job.file))
     {
-        return Err(format!(
+        return Err(missing(format!(
             "{} is missing or corrupt. Go online and verify the installation before playing offline.",
             first.file.path.display()
-        ));
+        )));
     }
     progress(cached, files.len(), 0, needed);
 
@@ -635,6 +639,57 @@ mod tests {
         });
         assert_eq!(fs::read(root.join("corrupt")).unwrap(), b"bad");
         assert!(!root.join("missing").exists());
+    }
+
+    #[test]
+    fn consent_only_repairs_missing_or_invalid_files_and_does_not_survive_failure() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let cache = root.join("cache");
+        fs::create_dir(&cache).unwrap();
+        fs::write(cache.join("good"), b"abc").unwrap();
+        fs::write(cache.join("broken"), b"bad").unwrap();
+        let files = [artifact("good"), artifact("broken"), artifact("missing")];
+        let calls = AtomicUsize::new(0);
+        let cancel = AtomicBool::new(false);
+        let run = |repair, files: &[Artifact], body: &'static str| {
+            crate::network::with_installation_policy(root, repair, || {
+                cache_only(!repair, || {
+                    fetch_with(
+                        &cache,
+                        files,
+                        &cancel,
+                        &|_, _, _, _| {},
+                        Policy::Game { mirror: false },
+                        &|_| {
+                            calls.fetch_add(1, Ordering::Relaxed);
+                            Ok(Response::new(Body::builder().data(body)))
+                        },
+                    )
+                })
+            })
+        };
+        assert!(run(false, &files, "abc").is_err());
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        crate::network::save(
+            root,
+            crate::network::Settings {
+                proxy: "direct".into(),
+                offline: true,
+            },
+        )
+        .unwrap();
+        assert!(run(true, &files[1..2], "bad").is_err());
+        assert_eq!(fs::read(cache.join("broken")).unwrap(), b"bad");
+        assert!(run(false, &files, "abc").is_err());
+        cancel.store(true, Ordering::Release);
+        assert!(run(true, &files, "abc").is_err());
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        cancel.store(false, Ordering::Release);
+        run(true, &files, "abc").unwrap();
+        run(false, &files, "abc").unwrap();
+        assert_eq!(calls.into_inner(), 3);
+        assert!(crate::network::load(root).unwrap().offline);
     }
 
     #[test]

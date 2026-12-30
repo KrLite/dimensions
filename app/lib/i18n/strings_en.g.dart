@@ -1987,6 +1987,20 @@ class Translations$sessions$en {
   /// en: 'Libraries'
   String get libraries => 'Libraries';
 
+  /// en: 'Game files missing or damaged'
+  String get missingFiles => 'Game files missing or damaged';
+
+  /// en: 'Download files'
+  String get repairFiles => 'Download files';
+
+  /// en: 'Go online just this once to download the required files and continue.'
+  String get repairOnce =>
+      'Go online just this once to download the required files and continue.';
+
+  /// en: 'Go online just this once to download the required files, then launch offline.'
+  String get repairOffline =>
+      'Go online just this once to download the required files, then launch offline.';
+
   /// en: 'Paused'
   String get paused => 'Paused';
 

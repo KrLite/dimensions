@@ -58,6 +58,7 @@ struct Policy {
     routing: Routing,
     route: String,
     offline: bool,
+    repair: bool,
 }
 
 #[derive(Clone)]
@@ -65,6 +66,7 @@ struct Snapshot {
     root: PathBuf,
     route: String,
     offline: bool,
+    repair: bool,
 }
 
 impl Middleware for Snapshot {
@@ -90,6 +92,7 @@ impl Settings {
             routing,
             route: self.proxy.clone(),
             offline: self.offline,
+            repair: false,
         })
     }
 }
@@ -159,6 +162,7 @@ thread_local! {
             routing: Routing::System,
             route: String::new(),
             offline: false,
+            repair: false,
         })
     };
 }
@@ -200,6 +204,7 @@ pub(crate) fn refresh() -> Result<(), String> {
         return Ok(());
     };
     let (_, mut policy) = read(&root)?;
+    policy.repair = policy.offline && CURRENT.with_borrow(|old| old.repair);
     policy.root = root;
     CURRENT.set(policy);
     Ok(())
@@ -207,6 +212,16 @@ pub(crate) fn refresh() -> Result<(), String> {
 
 pub fn with_settings<T>(
     root: &Path,
+    action: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    with_installation_policy(root, false, action)
+}
+
+// One explicit repair can use the network for this installation only. The
+// persisted policy and unrelated requests (including other workers) stay intact.
+pub(crate) fn with_installation_policy<T>(
+    root: &Path,
+    repair: bool,
     action: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
     struct Restore(Policy);
@@ -219,12 +234,13 @@ pub fn with_settings<T>(
 
     let (_, mut policy) = read(root)?;
     policy.root = root.to_owned();
+    policy.repair = repair && policy.offline;
     let _restore = Restore(CURRENT.replace(policy));
     action()
 }
 
 pub(crate) fn offline() -> bool {
-    CURRENT.with_borrow(|policy| policy.offline)
+    CURRENT.with_borrow(|policy| policy.offline && !policy.repair)
 }
 
 fn policy_error(message: &str) -> ureq::Error {
@@ -244,7 +260,10 @@ fn validate_snapshot(snapshot: &Snapshot) -> Result<(), ureq::Error> {
         };
     }
     let (settings, _) = read(&snapshot.root).map_err(|e| policy_error(&e))?;
-    if settings.offline {
+    if settings.offline
+        && !(snapshot.repair
+            && CURRENT.with_borrow(|policy| policy.repair && policy.root == snapshot.root))
+    {
         return Err(policy_error("Downloads are offline"));
     }
     if snapshot.offline || settings.proxy != snapshot.route {
@@ -260,6 +279,7 @@ pub(crate) fn builder() -> ConfigBuilder<AgentScope> {
             root: policy.root.clone(),
             route: policy.route.clone(),
             offline: crate::download::offline(),
+            repair: policy.repair,
         };
         let offline = snapshot.offline;
         let builder = builder.middleware(snapshot);
@@ -370,7 +390,8 @@ pub(crate) fn pooled(client: Client) -> Agent {
         .timeout_global((client == Client::Metadata).then_some(Duration::from_secs(20)))
         .max_idle_age(Duration::from_secs(45))
         .build();
-    if crate::download::offline() {
+    // Never cache an agent whose middleware carries one-shot permission.
+    if crate::download::offline() || CURRENT.with_borrow(|policy| policy.repair) {
         return Agent::new_with_config(config);
     }
     CURRENT.with_borrow(|policy| {

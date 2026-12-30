@@ -12,6 +12,7 @@ final class _WorkspaceSessionRuntime implements SessionRuntime {
     account: session.account?.id,
     demo: session.demo,
     offline: session.offline,
+    repair: session._repair,
     mirror: session.mirror,
     server: session.server,
     worldId: session.world?.worldId,

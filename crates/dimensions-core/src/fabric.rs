@@ -262,9 +262,9 @@ pub fn resolve(cache: &Path, game: &str, loader: &str) -> Result<Vec<Artifact>, 
         return Ok(profile.files(target, loader));
     }
     if download::offline() {
-        return Err(format!(
+        return Err(download::missing(format!(
             "Fabric {loader} for Minecraft {game} is not cached"
-        ));
+        )));
     }
     let bytes = get(&format!("{META}/{game}/{loader}"), MAX_PROFILE)?;
     let meta = Meta::parse(&bytes, target, loader)?;

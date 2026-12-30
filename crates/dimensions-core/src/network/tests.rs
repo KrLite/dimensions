@@ -251,6 +251,39 @@ fn offline_policy_and_launch_restrictions_are_independent_and_unwind_safe() {
 }
 
 #[test]
+fn one_installation_cannot_grant_permission_to_another_request() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let saved = settings("direct", true);
+    save(root, saved.clone()).unwrap();
+    let snapshot = Snapshot {
+        root: root.into(),
+        route: saved.proxy.clone(),
+        offline: false,
+        repair: true,
+    };
+    with_settings(root, || {
+        assert!(request_allowed().is_err());
+        with_installation_policy(root, true, || {
+            request_allowed().unwrap();
+            validate_snapshot(&snapshot).unwrap();
+            with_settings(root, || {
+                assert!(request_allowed().is_err());
+                assert!(validate_snapshot(&snapshot).is_err());
+                Ok(())
+            })?;
+            assert_eq!(load(root)?, saved);
+            Ok(())
+        })?;
+        assert!(request_allowed().is_err());
+        assert!(validate_snapshot(&snapshot).is_err());
+        assert_eq!(load(root)?, saved);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
 fn offline_uses_verified_cache_even_on_refresh_and_blocks_provider_requests() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

@@ -2410,6 +2410,7 @@ fn wire__crate__api__launch_impl(
             let api_account = <Option<String>>::sse_decode(&mut deserializer);
             let api_demo = <bool>::sse_decode(&mut deserializer);
             let api_offline = <bool>::sse_decode(&mut deserializer);
+            let api_repair = <bool>::sse_decode(&mut deserializer);
             let api_mirror = <bool>::sse_decode(&mut deserializer);
             let api_server = <Option<String>>::sse_decode(&mut deserializer);
             let api_world_id = <Option<String>>::sse_decode(&mut deserializer);
@@ -2427,6 +2428,7 @@ fn wire__crate__api__launch_impl(
                             api_account,
                             api_demo,
                             api_offline,
+                            api_repair,
                             api_mirror,
                             api_server,
                             api_world_id,
@@ -6406,6 +6408,7 @@ impl SseDecode for crate::api::Stage {
             4 => crate::api::Stage::Authorizing,
             5 => crate::api::Stage::Starting,
             6 => crate::api::Stage::Running,
+            7 => crate::api::Stage::MissingFiles,
             _ => unreachable!("Invalid variant for Stage: {}", inner),
         };
     }
@@ -7859,6 +7862,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::Stage {
             Self::Authorizing => 4.into_dart(),
             Self::Starting => 5.into_dart(),
             Self::Running => 6.into_dart(),
+            Self::MissingFiles => 7.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -9132,6 +9136,7 @@ impl SseEncode for crate::api::Stage {
                 crate::api::Stage::Authorizing => 4,
                 crate::api::Stage::Starting => 5,
                 crate::api::Stage::Running => 6,
+                crate::api::Stage::MissingFiles => 7,
                 _ => {
                     unimplemented!("");
                 }

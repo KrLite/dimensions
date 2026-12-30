@@ -74,6 +74,8 @@ class _Bridge extends Fake implements RustLibApi {
   Completer<List<SessionProbe>>? pendingProbe;
   int probeCount = 0;
   StreamController<Progress>? launchEvents;
+  final requests =
+      <({String id, String? account, bool offline, bool repair})>[];
 
   @override
   Stream<Progress> crateApiLaunch({
@@ -82,11 +84,13 @@ class _Bridge extends Fake implements RustLibApi {
     String? account,
     required bool demo,
     required bool offline,
+    required bool repair,
     required bool mirror,
     String? server,
     String? worldId,
   }) {
     launchCalls++;
+    requests.add((id: id, account: account, offline: offline, repair: repair));
     return (launchEvents ??= StreamController<Progress>()).stream;
   }
 
@@ -1375,6 +1379,94 @@ void main() {
       expect(windowCalls, isEmpty);
     },
   );
+
+  for (final consent in [false, true]) {
+    testWidgets(
+      'offline file prompt preserves the branch and account: consent=$consent',
+      (tester) async {
+        bridge.instances = const [
+          Instance(
+            id: 'branch',
+            name: 'Test branch',
+            version: '1.21.11',
+            loader: 'Vanilla',
+            archived: false,
+            pinned: false,
+            memoryMb: 2048,
+            lastPlayed: 0,
+          ),
+        ];
+        bridge.recovery = const [];
+        final original = bridge.requests.length;
+        final first = bridge.launchEvents = StreamController<Progress>();
+        addTearDown(() {
+          bridge.instances = [];
+          bridge.recovery = null;
+          bridge.launchEvents = null;
+        });
+        await open(tester);
+        await tap(tester, find.text('Library'));
+        await tap(tester, find.text('Test branch').hitTestable().first);
+        await tap(tester, find.byTooltip(t.library.launchOptions));
+        await tester.tap(find.text(t.library.playOffline));
+        await tester.pump();
+        first.add(
+          const Progress(
+            stage: Stage.missingFiles,
+            verified: 0,
+            total: 0,
+            pid: 0,
+            remaining: 0,
+            speed: 0,
+          ),
+        );
+        unawaited(first.close());
+        await tester.pumpAndSettle();
+        expect(find.text(t.sessions.missingFiles), findsWidgets);
+        expect(find.text(t.sessions.repairOffline), findsOneWidget);
+        expect(bridge.requests.skip(original), [
+          (id: 'branch', account: 'local', offline: true, repair: false),
+        ]);
+        final cancel = find.text(t.common.cancel).hitTestable();
+        final download = find.text(t.sessions.repairFiles).hitTestable();
+        expect(download, findsOneWidget);
+        expect(cancel, findsOneWidget);
+        await plyCheckpoint('offline repair');
+        if (!consent) {
+          await tap(tester, cancel);
+          expect(bridge.requests.length, original + 1);
+          expect(find.text(t.sessions.repairFiles), findsNothing);
+          return;
+        }
+        final second = bridge.launchEvents = StreamController<Progress>();
+        await tester.tap(download);
+        await tester.pump();
+        expect(bridge.requests.last, (
+          id: 'branch',
+          account: 'local',
+          offline: true,
+          repair: true,
+        ));
+        second.add(
+          const Progress(
+            stage: Stage.running,
+            attempt: 'repaired',
+            verified: 0,
+            total: 0,
+            pid: 10,
+            remaining: 0,
+            speed: 0,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text(t.sessions.running), findsWidgets);
+        expect(find.text(t.sessions.repairFiles), findsNothing);
+        expect(bridge.requests.length, original + 2);
+        unawaited(second.close());
+        await tester.pumpAndSettle();
+      },
+    );
+  }
 
   testWidgets(
     'returning from a running game restores instance query and search focus',

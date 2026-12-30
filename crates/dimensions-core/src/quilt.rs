@@ -136,7 +136,9 @@ pub fn resolve(cache: &Path, game: &str, loader: &str) -> Result<Vec<Artifact>, 
         return Ok(files);
     }
     if download::offline() {
-        return Err(format!("Quilt {loader} for Minecraft {game} is not cached"));
+        return Err(download::missing(format!(
+            "Quilt {loader} for Minecraft {game} is not cached"
+        )));
     }
     // The selected loader endpoint includes checksums and works even when
     // Quilt has not published a launcher /profile/json for the game yet.

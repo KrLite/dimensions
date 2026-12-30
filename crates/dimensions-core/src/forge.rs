@@ -117,9 +117,11 @@ fn installer(
     let (bytes, transferred) =
         match cache::read(root, &path, MAX_INSTALLER).map_err(|e| e.to_string())? {
             Some(bytes) if matches(&bytes) => (bytes, 0),
-            Some(_) if download::offline() => return Err(mismatch.into()),
+            Some(_) if download::offline() => return Err(download::missing(mismatch)),
             None if download::offline() => {
-                return Err(format!("Forge {version} installer is not cached"));
+                return Err(download::missing(format!(
+                    "Forge {version} installer is not cached"
+                )));
             }
             _ => {
                 let body = loader_catalog::fetch(&format!("{MAVEN}{relative}"))?;

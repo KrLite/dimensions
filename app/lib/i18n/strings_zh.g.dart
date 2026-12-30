@@ -1455,6 +1455,14 @@ class _Translations$sessions$zh implements Translations$sessions$en {
   @override
   String get libraries => '依赖库';
   @override
+  String get missingFiles => '游戏文件缺失或损坏';
+  @override
+  String get repairFiles => '联网补齐';
+  @override
+  String get repairOnce => '仅本次联网补齐所需文件，完成后继续。';
+  @override
+  String get repairOffline => '仅本次联网补齐所需文件，完成后离线启动。';
+  @override
   String get paused => '已暂停';
   @override
   String get pausing => '正在暂停…';

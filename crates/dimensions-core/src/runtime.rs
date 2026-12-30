@@ -15,6 +15,7 @@ use std::{
 #[derive(Clone, PartialEq, Eq)]
 pub enum Phase {
     Metadata,
+    MissingFiles,
     Java,
     Libraries,
     Assets,
@@ -742,11 +743,17 @@ struct Session {
     game: PathBuf,
 }
 
+#[derive(Default)]
+pub struct InstallOptions {
+    pub mirror: bool,
+    pub repair: bool,
+}
+
 pub fn run(
     root: &Path,
     id: &str,
     mode: Launch<'_>,
-    mirror: bool,
+    options: InstallOptions,
     cancel: &AtomicBool,
     report: &Report<'_>,
     target: Destination<'_>,
@@ -772,11 +779,22 @@ pub fn run(
     let regular = !matches!(mode, Launch::Demo | Launch::Verify);
     validate_launch(&mode, server)?;
     let cache = directory(root, "runtime")?;
-    let installed = crate::network::with_settings(root, || {
-        download::cache_only(matches!(mode, Launch::Offline(_)), || {
-            install(&cache, &row, mirror, cancel, report)
+    let cache_only = matches!(mode, Launch::Offline(_)) && !options.repair;
+    let installation = crate::network::with_installation_policy(root, options.repair, || {
+        download::cache_only(cache_only, || {
+            install(&cache, &row, options.mirror, cancel, report)
         })
-    })?;
+    });
+    let installed = match installation {
+        Err(_) if crate::operation::failure_category() == Some("missing_files") => {
+            report(Phase::MissingFiles, 0, 0, 0, 0);
+            return Ok(());
+        }
+        other => other?,
+    };
+    if cancel.load(Ordering::Acquire) {
+        return Err("Cancelled".into());
+    }
     let identity = match mode {
         Launch::Verify => return Ok(()),
         Launch::Demo => None,
@@ -1448,6 +1466,47 @@ mod tests {
     }
 
     #[test]
+    fn offline_miss_is_actionable_before_auth_or_spawn_and_releases_the_instance() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let id = create_instance(root);
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let phases = std::sync::Mutex::new(Vec::new());
+        let attempt = |mode| {
+            crate::operation::with_cancellation(cancel.clone(), || {
+                run(
+                    root,
+                    &id,
+                    mode,
+                    InstallOptions::default(),
+                    &cancel,
+                    &|phase, _, _, _, _| phases.lock().unwrap().push(phase),
+                    Destination {
+                        server: None,
+                        world_id: None,
+                    },
+                )
+            })
+        };
+        attempt(Launch::Offline("selected")).unwrap();
+        assert!(*phases.lock().unwrap() == [Phase::Metadata, Phase::MissingFiles]);
+        assert!(!root.join("sessions").exists());
+        drop(instance_lock(root, &id).unwrap());
+        phases.lock().unwrap().clear();
+        crate::network::save(
+            root,
+            crate::network::Settings {
+                offline: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        attempt(Launch::Local("local")).unwrap();
+        assert!(*phases.lock().unwrap() == [Phase::Metadata, Phase::MissingFiles]);
+        assert!(!root.join("sessions").exists());
+    }
+
+    #[test]
     fn failed_preflight_cannot_replace_prior_diagnostics() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
@@ -1458,7 +1517,7 @@ mod tests {
             root,
             &id,
             Launch::Verify,
-            false,
+            InstallOptions::default(),
             &AtomicBool::new(false),
             &|_, _, _, _, _| {},
             Destination {

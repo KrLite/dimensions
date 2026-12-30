@@ -48,7 +48,9 @@ pub(super) fn installer(
     let stamp = path.with_extension("jar.sha256");
     let offline = download::offline();
     let missing = || {
-        format!("NeoForge {version} installer is not cached. Go online to verify the installation.")
+        download::missing(format!(
+            "NeoForge {version} installer is not cached. Go online to verify the installation."
+        ))
     };
     let sidecar;
     let expected = if version == VERSION {
@@ -65,13 +67,19 @@ pub(super) fn installer(
                 .read_to_vec()
                 .map_err(|e| e.to_string())?
         };
-        digest(&sidecar)?
+        digest(&sidecar).map_err(|error| {
+            if offline {
+                download::missing(error)
+            } else {
+                error
+            }
+        })?
     };
     check()?;
     let (bytes, transferred) =
         match cache::read(cache, &path, MAX_INSTALLER).map_err(|e| e.to_string())? {
             Some(bytes) if matches(&bytes, expected) => (bytes, 0),
-            Some(_) if offline => return Err(CHECKSUM.into()),
+            Some(_) if offline => return Err(download::missing(CHECKSUM)),
             None if offline => return Err(missing()),
             _ => {
                 let body = loader_catalog::fetch(&format!("{MAVEN}{relative}"))?;

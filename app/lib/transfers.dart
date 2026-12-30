@@ -93,11 +93,21 @@ extension _SessionControls on _WorkspaceState {
     });
   }
 
-  Widget restartButton(GameSession session) => TransferAction(
-    session.paused ? t.transfers.resume : t.common.retry,
-    session.paused ? Tabler.playerPlayFilled : Tabler.reload,
-    onPressed: tabs.canRestart(session) ? () => restart(session) : null,
-  );
+  Widget restartButton(GameSession session) {
+    final repair = session.needsFiles;
+    final (label, icon) = switch (session) {
+      _ when repair => (t.sessions.repairFiles, Tabler.download),
+      _ when session.paused => (t.transfers.resume, Tabler.playerPlayFilled),
+      _ => (t.common.retry, Tabler.reload),
+    };
+    return TransferAction(
+      label,
+      icon,
+      onPressed: tabs.canRestart(session)
+          ? () => restart(session, repair: repair)
+          : null,
+    );
+  }
 
   Widget sessionCard(GameSession session) {
     final locked = session.running || session.temporarilyUnconfirmed;
@@ -117,7 +127,7 @@ extension _SessionControls on _WorkspaceState {
       ),
       title: session.title,
       status: session.stageText,
-      failed: failed,
+      failed: failed && !session.needsFiles,
       count: showProgress ? '${progress.verified} / ${progress.total}' : null,
       onDetails: () => go(session, showClient: false),
       onPause: canStop && session.canPause
@@ -157,8 +167,8 @@ extension _SessionControls on _WorkspaceState {
         else ...[
           if (session.removable && !session.queued)
             TransferAction(
-              t.common.remove,
-              Tabler.trash,
+              session.needsFiles ? t.common.cancel : t.common.remove,
+              session.needsFiles ? Tabler.x : Tabler.trash,
               secondary: true,
               onPressed: () => close(session),
             ),

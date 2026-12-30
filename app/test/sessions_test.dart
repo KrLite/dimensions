@@ -256,7 +256,7 @@ void main() {
       true,
       mode: LaunchMode.offline,
     )!;
-    expect(offline.modeLabel, t.common.offline);
+    expect(offline.modeLabel, t.library.playOffline);
     tabs.finish(offline, 'failed');
     expect(
       tabs.open(_row('b'), alternate, false, mode: LaunchMode.offline),
@@ -274,7 +274,7 @@ void main() {
     expect(personal.account, alternate);
     expect(personal.mode, LaunchMode.online);
     expect(personal.offline, isFalse);
-    expect(personal.modeLabel, t.common.offline);
+    expect(personal.modeLabel, t.accounts.offlineAccount);
     tabs.finish(personal, null);
     final strict = tabs.open(
       _row('local'),
@@ -283,7 +283,7 @@ void main() {
       mode: LaunchMode.offline,
     )!;
     expect(strict.offline, isTrue);
-    expect(strict.modeLabel, personal.modeLabel);
+    expect(strict.modeLabel, t.library.playOffline);
   });
 
   test('changing or clearing a failed target retires the old attempt', () {
@@ -431,6 +431,77 @@ void main() {
         settled: (session, _) => settled.add(session),
         failureMessage: (failure) => failure.toString(),
       );
+    });
+
+    test(
+      'repair requires consent for the same offline world and stops on error',
+      () async {
+        final session = owner.open(
+          _row('b'),
+          player,
+          true,
+          mode: LaunchMode.offline,
+          world: world,
+        )!;
+        runtime.launches.single.add(_event(Stage.missingFiles));
+        await runtime.launches.single.close();
+        await pumpEventQueue();
+        expect(session.needsFiles, isTrue);
+        expect(session.failure, t.sessions.repairOffline);
+        expect(owner.restart(session), isFalse);
+        expect(runtime.launches, hasLength(1));
+        expect(owner.restart(session, repair: true), isTrue);
+        expect(owner.restart(session, repair: true), isFalse);
+        expect(session.world, same(world));
+        expect(session.account, same(player));
+        expect(session.offline, isTrue);
+        expect(session.mirror, isTrue);
+        runtime.launches.last.addError('Network unavailable');
+        await pumpEventQueue();
+        expect(session.failure, 'Network unavailable');
+        expect(session.needsFiles, isFalse);
+        expect(session.running, isFalse);
+        expect(owner.restart(session, repair: true), isFalse);
+        expect(owner.restart(session), isTrue);
+        runtime.launches.last.addError('Launch online with this account first');
+        await pumpEventQueue();
+        expect(session.needsFiles, isFalse);
+        expect(session.failure, 'Launch online with this account first');
+        expect(runtime.launches, hasLength(3));
+      },
+    );
+
+    test('cancel during repair does not launch or retain consent', () async {
+      final session = owner.open(
+        _row('b'),
+        alternate,
+        false,
+        mode: LaunchMode.offline,
+      )!;
+      runtime.launches.single.add(_event(Stage.missingFiles));
+      await runtime.launches.single.close();
+      await pumpEventQueue();
+      expect(owner.restart(session, repair: true), isTrue);
+      runtime.launches.last.add(_event(Stage.assets));
+      await pumpEventQueue();
+      final cancel = owner.requestStop(session, SessionStop.cancel);
+      runtime.stops.single.complete(true);
+      expect(await cancel, isTrue);
+      await runtime.launches.last.close();
+      await pumpEventQueue();
+      expect(owner.sessions, isEmpty);
+      expect(owner.restart(session, repair: true), isFalse);
+      final next = owner.open(
+        session.row,
+        alternate,
+        false,
+        mode: LaunchMode.offline,
+      )!;
+      runtime.launches.last.add(_event(Stage.missingFiles));
+      await runtime.launches.last.close();
+      await pumpEventQueue();
+      expect(next.needsFiles, isTrue);
+      expect(runtime.launches, hasLength(3));
     });
 
     test(

@@ -1565,6 +1565,7 @@ pub enum Stage {
     Authorizing,
     Starting,
     Running,
+    MissingFiles,
 }
 pub struct Progress {
     pub attempt: Option<String>,
@@ -1603,6 +1604,7 @@ pub fn launch(
     account: Option<String>,
     demo: bool,
     offline: bool,
+    repair: bool,
     mirror: bool,
     server: Option<String>,
     world_id: Option<String>,
@@ -1628,7 +1630,7 @@ pub fn launch(
                         id,
                         preview,
                         mode,
-                        mirror,
+                        runtime::InstallOptions { mirror, repair },
                         &sink,
                         &cancel,
                         runtime::Destination {
@@ -1685,7 +1687,7 @@ fn run(
     id: String,
     preview: bool,
     mode: runtime::Launch<'_>,
-    mirror: bool,
+    options: runtime::InstallOptions,
     sink: &StreamSink<Progress>,
     cancel: &AtomicBool,
     target: runtime::Destination<'_>,
@@ -1698,7 +1700,7 @@ fn run(
         &root,
         &id,
         mode,
-        mirror,
+        options,
         cancel,
         &|phase, verified, total, bytes, remaining| {
             let Some(speed) =
@@ -1713,6 +1715,7 @@ fn run(
             let mut attempt = None;
             let stage = match phase {
                 Phase::Metadata => Stage::Metadata,
+                Phase::MissingFiles => Stage::MissingFiles,
                 Phase::Java => Stage::Java,
                 Phase::Libraries => Stage::Libraries,
                 Phase::Assets => Stage::Assets,

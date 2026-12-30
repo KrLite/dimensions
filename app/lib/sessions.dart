@@ -153,8 +153,8 @@ class GameSession implements SessionDestination {
   bool get demo => mode == LaunchMode.demo;
   bool get offline => mode == LaunchMode.offline;
   String? get modeLabel => switch (mode) {
-    LaunchMode.offline => t.common.offline,
-    LaunchMode.online when account?.local == true => t.common.offline,
+    LaunchMode.offline => t.library.playOffline,
+    LaunchMode.online when account?.local == true => t.accounts.offlineAccount,
     LaunchMode.demo => t.sessions.demo,
     _ => null,
   };
@@ -171,6 +171,9 @@ class GameSession implements SessionDestination {
   SessionStop? stopping;
   Future<void>? stopRequest;
   bool queued = true, paused = false;
+  bool _repair = false;
+  bool get needsFiles =>
+      failure != null && progress?.stage == Stage.missingFiles;
 
   bool get running => failure == null && progress?.stage == Stage.running;
   int? get gamePid => !temporarilyUnconfirmed && running && progress!.pid > 0
@@ -191,6 +194,7 @@ class GameSession implements SessionDestination {
       return t.transfers.settlementPending;
     }
     if (temporarilyUnconfirmed) return t.transfers.unconfirmed;
+    if (needsFiles) return t.sessions.missingFiles;
     if (failure != null) return t.sessions.failed;
     if (paused) return t.sessions.paused;
     if (queued) return t.sessions.queued;
@@ -203,7 +207,7 @@ class GameSession implements SessionDestination {
       Stage.authorizing => t.sessions.verifyingAccount,
       Stage.starting => t.sessions.startingMinecraft,
       Stage.running => t.sessions.running,
-      Stage.metadata || null => t.sessions.preparing,
+      Stage.metadata || Stage.missingFiles || null => t.sessions.preparing,
     };
   }
 
@@ -434,8 +438,9 @@ class SessionTabs {
       !session.temporarilyUnconfirmed &&
       (session.paused || session.failure != null);
 
-  bool restart(GameSession session) {
-    if (!canRestart(session)) return false;
+  bool restart(GameSession session, {bool repair = false}) {
+    if (!canRestart(session) || repair != session.needsFiles) return false;
+    session._repair = repair;
     if (session.failure != null) {
       if (session.origin case final old?) session.origin = resources.retry(old);
       select(session);
@@ -551,6 +556,13 @@ final class SessionOwner extends SessionTabs {
         if (session.recoveryAttempt != null) continue;
         if (event.stage == Stage.running) {
           session.recoveryAttempt = event.attempt;
+        }
+        if (event.stage == Stage.missingFiles) {
+          session.progress = event;
+          failure = session.offline || session.account?.local == true
+              ? t.sessions.repairOffline
+              : t.sessions.repairOnce;
+          continue;
         }
         progress(session, event);
         _notify();

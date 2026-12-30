@@ -53,6 +53,7 @@ class _Bridge extends Fake implements RustLibApi {
     String? account,
     required bool demo,
     required bool offline,
+    required bool repair,
     required bool mirror,
     String? server,
     String? worldId,

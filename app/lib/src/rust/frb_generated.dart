@@ -417,6 +417,7 @@ abstract class RustLibApi extends BaseApi {
     String? account,
     required bool demo,
     required bool offline,
+    required bool repair,
     required bool mirror,
     String? server,
     String? worldId,
@@ -3052,6 +3053,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     String? account,
     required bool demo,
     required bool offline,
+    required bool repair,
     required bool mirror,
     String? server,
     String? worldId,
@@ -3067,6 +3069,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             sse_encode_opt_String(account, serializer);
             sse_encode_bool(demo, serializer);
             sse_encode_bool(offline, serializer);
+            sse_encode_bool(repair, serializer);
             sse_encode_bool(mirror, serializer);
             sse_encode_opt_String(server, serializer);
             sse_encode_opt_String(worldId, serializer);
@@ -3089,6 +3092,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             account,
             demo,
             offline,
+            repair,
             mirror,
             server,
             worldId,
@@ -3109,6 +3113,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       "account",
       "demo",
       "offline",
+      "repair",
       "mirror",
       "server",
       "worldId",

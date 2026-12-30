@@ -24,7 +24,12 @@ extension _SessionView on _WorkspaceState {
             progress
           else
             MotionSize(duration: duration, child: progress),
-          if (session.failure case final failure?)
+          if (session.needsFiles)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 12, 4, 0),
+              child: Semantics(liveRegion: true, child: Text(session.failure!)),
+            )
+          else if (session.failure case final failure?)
             _sessionFailure(failure, hasLog: hasLog),
           if (hasLog)
             Expanded(
@@ -241,7 +246,9 @@ extension _SessionView on _WorkspaceState {
           ? gameControls(session)
           : [
               TransferAction(
-                failed ? t.common.close : t.common.cancel,
+                failed && !session.needsFiles
+                    ? t.common.close
+                    : t.common.cancel,
                 Tabler.x,
                 secondary: true,
                 onPressed: stopping

@@ -377,15 +377,17 @@ fn checksum(cache: &Path, id: &str, bundled: Option<&Bundled>) -> Result<String,
         }
         Err(failure) if failure.repairable => {
             if download::offline() {
-                return bundled.map(|row| row.sha1.into()).ok_or(failure.message);
+                return bundled
+                    .map(|row| row.sha1.into())
+                    .ok_or_else(|| download::missing(failure.message));
             }
         }
         Err(failure) => return Err(failure.message),
     }
     if download::offline() {
-        return Err(format!(
+        return Err(download::missing(format!(
             "Minecraft {id} is not in the offline version catalog"
-        ));
+        )));
     }
     with_catalog(cache, true, |entries| lookup(entries))
         .map_err(|failure| failure.message)?
@@ -481,9 +483,9 @@ fn metadata(
             bytes
         } else {
             if download::offline() {
-                return Err(format!(
+                return Err(download::missing(format!(
                     "Minecraft {id} metadata missing or SHA-1 mismatch offline"
-                ));
+                )));
             }
             let mirror = match mirror {
                 Some(enabled) => enabled,

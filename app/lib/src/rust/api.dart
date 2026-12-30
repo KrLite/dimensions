@@ -636,6 +636,7 @@ Stream<Progress> launch({
   String? account,
   required bool demo,
   required bool offline,
+  required bool repair,
   required bool mirror,
   String? server,
   String? worldId,
@@ -645,6 +646,7 @@ Stream<Progress> launch({
   account: account,
   demo: demo,
   offline: offline,
+  repair: repair,
   mirror: mirror,
   server: server,
   worldId: worldId,
@@ -3013,7 +3015,16 @@ class SessionReport {
 
 enum SessionSettlement { pending, settled }
 
-enum Stage { metadata, java, libraries, assets, authorizing, starting, running }
+enum Stage {
+  metadata,
+  java,
+  libraries,
+  assets,
+  authorizing,
+  starting,
+  running,
+  missingFiles,
+}
 
 class TrackedSession {
   final String id;

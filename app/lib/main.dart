@@ -839,7 +839,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     );
   }
 
-  void restart(GameSession session) {
+  void restart(GameSession session, {bool repair = false}) {
     if (session.account != null && session.account!.id != user?.id) {
       setState(
         () => error = session.paused
@@ -848,7 +848,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       );
       return;
     }
-    if (!tabs.restart(session)) return;
+    if (!tabs.restart(session, repair: repair)) return;
     setState(() {
       drawer = null;
       error = note = null;

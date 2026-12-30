@@ -179,6 +179,10 @@ pub fn stage(stage: &'static str, file: Option<&str>) {
     });
 }
 
+pub(crate) fn failure_category() -> Option<&'static str> {
+    CURRENT.with_borrow(|slot| slot.as_ref()?.status.lock().unwrap().category)
+}
+
 pub fn fail(category: &'static str, message: impl Into<String>) -> String {
     CURRENT.with_borrow(|slot| {
         if let Some(job) = slot

@@ -1033,6 +1033,8 @@ class _Editor extends StatefulWidget {
 class _EditorState extends State<_Editor> {
   late final name = TextEditingController(text: widget.row.name);
   late double memory = widget.row.memoryMb.toDouble();
+  bool savingGameNavigation = false;
+
   @override
   void dispose() {
     name.dispose();
@@ -1067,6 +1069,30 @@ class _EditorState extends State<_Editor> {
       ),
     );
   });
+
+  void setGameNavigation(bool enabled) {
+    final row = widget.row;
+    if (savingGameNavigation || widget.locked || row.gameNavigation == null) {
+      return;
+    }
+    setState(() => savingGameNavigation = true);
+    unawaited(
+      widget
+          .guard(() async {
+            await pendingWrites.run(
+              () => setInstanceGameNavigation(
+                preview: _preview,
+                id: row.id,
+                enabled: enabled,
+              ),
+            );
+            await widget.refresh();
+          })
+          .whenComplete(() {
+            if (mounted) setState(() => savingGameNavigation = false);
+          }),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1218,6 +1244,41 @@ class _EditorState extends State<_Editor> {
                     const SizedBox(height: 10),
                     _SettingsGroup(
                       children: [
+                        if (gameNavigationAvailable)
+                          MergeSemantics(
+                            child: setting(
+                              icon: const GlyphIcon(
+                                Tabler.arrowBarToRight,
+                                size: 20,
+                              ),
+                              title: t.library.gameNavigation,
+                              action: row.gameNavigation == null
+                                  ? t.library.gameNavigationUnavailable
+                                  : null,
+                              description: row.gameNavigation == null
+                                  ? t.library.gameNavigationRequirements
+                                  : null,
+                              onPressed:
+                                  locked ||
+                                      savingGameNavigation ||
+                                      row.gameNavigation == null
+                                  ? null
+                                  : () =>
+                                        setGameNavigation(!row.gameNavigation!),
+                              trailing: ExcludeFocus(
+                                child: Switch(
+                                  key: ValueKey(('game-navigation', row.id)),
+                                  value: row.gameNavigation ?? false,
+                                  onChanged:
+                                      locked ||
+                                          savingGameNavigation ||
+                                          row.gameNavigation == null
+                                      ? null
+                                      : setGameNavigation,
+                                ),
+                              ),
+                            ),
+                          ),
                         setting(
                           icon: const GlyphIcon(Tabler.box, size: 20),
                           title: t.library.gameFiles,

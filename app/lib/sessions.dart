@@ -145,6 +145,7 @@ class GameSession implements SessionDestination {
   // Recovered ordinary games don't report whether they launched offline.
   final LaunchMode? mode;
   SessionProcess? recovered;
+  GameLink? link;
   String? recoveryAttempt;
   SessionRecoveryState recoveryState = SessionRecoveryState.confirmed;
   bool get temporarilyUnconfirmed =>
@@ -206,7 +207,12 @@ class GameSession implements SessionDestination {
       Stage.assets => t.sessions.checkingAssets,
       Stage.authorizing => t.sessions.verifyingAccount,
       Stage.starting => t.sessions.startingMinecraft,
-      Stage.running => t.sessions.running,
+      Stage.running when recovered != null => t.sessions.recovered,
+      Stage.running => switch (link) {
+        GameLink.background => t.sessions.background,
+        GameLink.disconnected => t.sessions.returnUnavailable,
+        GameLink.foreground || null => t.sessions.running,
+      },
       Stage.metadata || Stage.missingFiles || null => t.sessions.preparing,
     };
   }
@@ -534,6 +540,7 @@ final class SessionOwner extends SessionTabs {
     session.recoveryState = SessionRecoveryState.confirmed;
     session.recoveryAttempt = null;
     session.recovered = null;
+    session.link = null;
     unawaited(_launch(session, attempt));
   }
 

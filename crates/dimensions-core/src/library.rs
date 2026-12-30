@@ -171,6 +171,8 @@ pub struct Instance {
     pub group: String,
     #[serde(default)]
     pub template: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub game_navigation: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     branch: Option<branch::Link>,
 }
@@ -471,6 +473,7 @@ pub(crate) fn create_record(
         icon,
         group,
         template: false,
+        game_navigation: false,
     };
     publish(root, &instance).map_err(|e| e.to_string())?;
     Ok(instance)
@@ -592,6 +595,24 @@ pub fn set_template(root: &Path, id: &str, value: bool) -> Result<(), String> {
             return Ok(());
         }
         rows[0].instance.template = value;
+        write_batch(instances, &rows, None)
+    })
+}
+
+pub fn set_game_navigation(
+    root: &Path,
+    id: &str,
+    enabled: bool,
+    compatible: impl FnOnce(&Instance) -> bool,
+) -> Result<(), String> {
+    edit_selection(root, std::iter::once(id), |instances, mut rows| {
+        if enabled && !compatible(&rows[0].instance) {
+            return Err("Game navigation is unavailable for this instance".into());
+        }
+        if rows[0].instance.game_navigation == enabled {
+            return Ok(());
+        }
+        rows[0].instance.game_navigation = enabled;
         write_batch(instances, &rows, None)
     })
 }
@@ -958,7 +979,7 @@ mod tests {
         .unwrap();
         let old = list(root).unwrap().pop().unwrap();
         assert_eq!((old.memory_mb, old.last_played), (2048, 0));
-        assert!(!old.archived && !old.pinned);
+        assert!(!old.archived && !old.pinned && !old.game_navigation);
         assert!(old.group.is_empty() && !old.template);
         assert_eq!(old.icon, None);
         let now = || {
@@ -976,10 +997,63 @@ mod tests {
         assert_eq!(edited.memory_mb, 1024);
         assert!(edited.archived && edited.pinned);
         assert_eq!(edited.loader, Loader::Fabric("0.20.1".into()));
+        assert!(
+            !fs::read_to_string(root.join(format!("{id}.json")))
+                .unwrap()
+                .contains("game_navigation")
+        );
         for (name, memory) in [(" ", 2048), ("Bad", 1023), ("Bad", 32769)] {
             assert!(update(root, &id, name.into(), memory, false, false).is_err());
         }
         assert_eq!(list(root).unwrap(), [edited]);
+    }
+
+    #[test]
+    fn game_navigation_is_opt_in_and_copies_never_inherit_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let instances = root.join("instances");
+        let source = create(
+            &instances,
+            "A".into(),
+            "1.21.11".into(),
+            Loader::Fabric("0.20.1".into()),
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("games").join(&source.id)).unwrap();
+
+        set_game_navigation(root, &source.id, true, |_| true).unwrap();
+        assert!(
+            load(&instances, &source.id)
+                .unwrap()
+                .instance
+                .game_navigation
+        );
+        let duplicate = crate::migration::duplicate(root, &source.id, "B".into()).unwrap();
+        assert!(!duplicate.game_navigation);
+
+        set_template(root, &source.id, true).unwrap();
+        let template_copy = crate::migration::from_template(root, &source.id, "C".into()).unwrap();
+        assert!(!template_copy.game_navigation);
+        set_game_navigation(root, &source.id, false, |_| false).unwrap();
+        assert!(
+            !load(&instances, &source.id)
+                .unwrap()
+                .instance
+                .game_navigation
+        );
+    }
+
+    #[test]
+    fn game_navigation_reuses_instance_edit_constraints() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let instances = root.join("instances");
+        let row = create(&instances, "A".into(), "1.21.11".into(), Loader::Vanilla).unwrap();
+        fs::create_dir_all(root.join("games").join(&row.id)).unwrap();
+        assert!(set_game_navigation(root, &row.id, true, |_| false).is_err());
+        batch_archive(&instances, std::slice::from_ref(&row.id), true).unwrap();
+        assert!(set_game_navigation(root, &row.id, true, |_| true).is_err());
     }
 
     #[test]

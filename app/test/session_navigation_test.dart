@@ -6,17 +6,13 @@ import 'package:dimensions/src/rust/api.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Instance row(
-  String id, {
-  String loader = 'Fabric',
-  String version = '1.21.11',
-  String loaderVersion = '0.20.1',
-}) => Instance(
+Instance row(String id, {bool? enabled = true}) => Instance(
   id: id,
   name: id,
-  version: version,
-  loader: loader,
-  loaderVersion: loaderVersion,
+  version: '1.21.11',
+  loader: 'Fabric',
+  loaderVersion: '0.20.1',
+  gameNavigation: enabled,
   archived: false,
   pinned: false,
   memoryMb: 2048,
@@ -39,6 +35,7 @@ void main() {
   late SessionNavigation navigation;
   final returns = <(String, String, int)>[];
   final ended = <Object?>[];
+  final states = <GameLink>[];
   var accepted = true;
   var prepared = 0;
   Future<void> request(String key, int pid) async {
@@ -57,10 +54,12 @@ void main() {
     prepared = 0;
     accepted = true;
     returns.clear();
+    states.clear();
     ended.clear();
-    navigation = SessionNavigation({
-      'a',
-    }, (id, attempt, pid) => returns.add((id, attempt, pid)))..listen();
+    navigation = SessionNavigation(
+      (id, attempt, pid) => returns.add((id, attempt, pid)),
+      (id, attempt, pid, state) => states.add(state),
+    )..listen();
     messenger.setMockMethodCallHandler(channel, (call) async {
       switch (call.method) {
         case 'prepareNavigation':
@@ -84,10 +83,8 @@ void main() {
     'unselected branch and unsupported loaders launch without a listener',
     () async {
       for (final candidate in [
-        row('b'),
-        row('a', loader: 'Vanilla'),
-        row('a', version: '26.4.1'),
-        row('a', loaderVersion: '0.19.0'),
+        row('b', enabled: false),
+        row('a', enabled: null),
       ]) {
         final stream = navigation.launchFor(candidate, (ticket) {
           expect(ticket, isNull);
@@ -119,6 +116,40 @@ void main() {
     },
   );
 
+  test(
+    'a stale listener or different process cannot change game status',
+    () async {
+      Future<void> report(String key, int pid, String state) =>
+          messenger.handlePlatformMessage(
+            channel.name,
+            channel.codec.encodeMethodCall(
+              MethodCall('navigationState', {
+                'attempt': key,
+                'pid': pid,
+                'state': state,
+              }),
+            ),
+            null,
+          );
+      await for (final _ in navigation.launchFor(
+        row('a'),
+        (_) => Stream.value(running),
+      )) {
+        await report('key1', 19, 'background');
+        await report('key1', 29, 'foreground');
+        await report('old', 19, 'disconnected');
+        await report('key1', 19, 'disconnected');
+        await report('key1', 19, 'foreground');
+      }
+      await report('key1', 19, 'disconnected');
+      expect(states, [
+        GameLink.background,
+        GameLink.disconnected,
+        GameLink.foreground,
+      ]);
+      expect(returns, isEmpty);
+    },
+  );
   test('launch failure and denied parent release listeners without losing a running process', () async {
     await expectLater(
       navigation.launchFor(row('a'), (_) => Stream.error('cancelled')),

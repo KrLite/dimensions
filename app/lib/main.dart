@@ -260,21 +260,32 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   List<Instance> rows = [];
   List<Profile> profiles = [];
   int skinRevision = 0;
-  static const _navigationIds = String.fromEnvironment(
-    'DIMENSIONS_NAVIGATION_INSTANCES',
-  );
   SessionNavigation? _navigation;
 
-  void _returnFromGame(String id, String attempt, int pid) {
+  GameSession? _boundGame(String id, String attempt, int pid) {
     final session = tabs.sessions[id];
     if (!mounted ||
         session == null ||
         session.recoveryAttempt != attempt ||
-        !tabs.ownsGame(session, pid) ||
-        ModalRoute.of(context)?.isCurrent != true) {
-      return;
+        !tabs.ownsGame(session, pid)) {
+      return null;
     }
-    if (tabs.focused == session) go(tabs.launcher, showClient: false);
+    return session;
+  }
+
+  void _gameLinkChanged(String id, String attempt, int pid, GameLink state) {
+    final session = _boundGame(id, attempt, pid);
+    if (session == null || session.link == state) return;
+    setState(() => session.link = state);
+  }
+
+  void _returnFromGame(String id, String attempt, int pid) {
+    final session = _boundGame(id, attempt, pid);
+    if (session != null &&
+        tabs.focused == session &&
+        ModalRoute.of(context)?.isCurrent == true) {
+      go(tabs.launcher, showClient: false);
+    }
   }
 
   late final tabs = SessionOwner(
@@ -380,11 +391,9 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _preferences.addListener(_syncAppIcon);
     if (Platform.isMacOS) {
-      if (_navigationIds.isNotEmpty) {
-        _navigation = SessionNavigation(
-          _navigationIds.split(',').toSet(),
-          _returnFromGame,
-        )..listen();
+      if (gameNavigationAvailable) {
+        _navigation = SessionNavigation(_returnFromGame, _gameLinkChanged)
+          ..listen();
       }
       _titlebar.setMethodCallHandler((call) async {
         if (ModalRoute.of(context)?.isCurrent != true) return;

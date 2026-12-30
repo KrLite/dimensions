@@ -353,10 +353,13 @@ pub struct Instance {
     pub cover_path: Option<String>,
     pub source_id: Option<String>,
     pub source_name: Option<String>,
+    pub game_navigation: Option<bool>,
 }
 fn instance(root: &Path, value: library::Instance) -> Instance {
     let cover = root.join("covers").join(&value.id);
     let source = value.origin();
+    let game_navigation =
+        runtime::game_navigation_compatible(&value).then_some(value.game_navigation);
     Instance {
         source_id: source.map(|origin| origin.source_id.clone()),
         source_name: source.map(|origin| origin.source_name.clone()),
@@ -369,6 +372,7 @@ fn instance(root: &Path, value: library::Instance) -> Instance {
         pinned: value.pinned,
         memory_mb: value.memory_mb,
         last_played: value.last_played as i64,
+        game_navigation,
         cover_path: cover
             .is_file()
             .then(|| cover.to_string_lossy().into_owned()),
@@ -1308,6 +1312,16 @@ pub fn group_instances(preview: bool, ids: Vec<String>, group: String) -> Result
     let root = data(preview)?;
     let _stable = storage(&root, false)?;
     library::organize(&root, &ids, &group)
+}
+
+pub fn set_instance_game_navigation(
+    preview: bool,
+    id: String,
+    enabled: bool,
+) -> Result<(), String> {
+    let root = data(preview)?;
+    let _stable = storage(&root, false)?;
+    library::set_game_navigation(&root, &id, enabled, runtime::game_navigation_compatible)
 }
 
 pub fn set_instance_template(preview: bool, id: String, template: bool) -> Result<(), String> {

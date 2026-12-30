@@ -5,12 +5,19 @@ import 'package:flutter/services.dart';
 
 import 'src/rust/api.dart' show Instance, Progress, Stage;
 
+const gameNavigationAvailable = bool.fromEnvironment(
+  'DIMENSIONS_GAME_NAVIGATION',
+);
+
+enum GameLink { foreground, background, disconnected }
+
 /// One native listener per live launch, never reused by a retry or recovery.
 final class SessionNavigation {
-  SessionNavigation(this._instances, this._onReturn);
+  SessionNavigation(this._onReturn, this._onState);
 
   static const channel = MethodChannel('dev.krlite.dimensions/game-window');
-  final Set<String> _instances;
+  final void Function(String instance, String attempt, int pid, GameLink state)
+  _onState;
   final void Function(String instance, String attempt, int pid) _onReturn;
   final _bindings = <String, ({String instance, String attempt, int pid})>{};
   final _listeners = <String>{};
@@ -18,11 +25,24 @@ final class SessionNavigation {
 
   void listen() {
     channel.setMethodCallHandler((call) async {
-      if (call.method != 'navigationReturn') throw MissingPluginException();
       if (call.arguments case {'attempt': String key, 'pid': int pid}) {
         final binding = _bindings[key];
-        if (binding != null && binding.pid == pid) {
-          _onReturn(binding.instance, binding.attempt, pid);
+        if (binding == null || binding.pid != pid) return;
+        switch (call.method) {
+          case 'navigationReturn':
+            _onReturn(binding.instance, binding.attempt, pid);
+          case 'navigationState':
+            final state = switch (call.arguments['state']) {
+              'foreground' => GameLink.foreground,
+              'background' => GameLink.background,
+              'disconnected' => GameLink.disconnected,
+              _ => null,
+            };
+            if (state != null) {
+              _onState(binding.instance, binding.attempt, pid, state);
+            }
+          default:
+            throw MissingPluginException();
         }
       }
     });
@@ -46,10 +66,7 @@ final class SessionNavigation {
     Instance row,
     Stream<Progress> Function(String? navigation) start,
   ) async* {
-    if (!_instances.contains(row.id) ||
-        row.version != '1.21.11' ||
-        row.loader != 'Fabric' ||
-        row.loaderVersion != '0.20.1') {
+    if (row.gameNavigation != true) {
       yield* start(null);
       return;
     }

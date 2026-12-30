@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1084736198;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1597177212;
 
 // Section: executor
 
@@ -4250,6 +4250,42 @@ fn wire__crate__api__set_cover_impl(
         },
     )
 }
+fn wire__crate__api__set_instance_game_navigation_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "set_instance_game_navigation",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_preview = <bool>::sse_decode(&mut deserializer);
+            let api_id = <String>::sse_decode(&mut deserializer);
+            let api_enabled = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok =
+                        crate::api::set_instance_game_navigation(api_preview, api_id, api_enabled)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__set_instance_template_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -5231,6 +5267,7 @@ impl SseDecode for crate::api::Instance {
         let mut var_coverPath = <Option<String>>::sse_decode(deserializer);
         let mut var_sourceId = <Option<String>>::sse_decode(deserializer);
         let mut var_sourceName = <Option<String>>::sse_decode(deserializer);
+        let mut var_gameNavigation = <Option<bool>>::sse_decode(deserializer);
         return crate::api::Instance {
             id: var_id,
             name: var_name,
@@ -5244,6 +5281,7 @@ impl SseDecode for crate::api::Instance {
             cover_path: var_coverPath,
             source_id: var_sourceId,
             source_name: var_sourceName,
+            game_navigation: var_gameNavigation,
         };
     }
 }
@@ -6666,20 +6704,23 @@ fn pde_ffi_dispatcher_primary_impl(
         112 => wire__crate__api__session_log_impl(port, ptr, rust_vec_len, data_len),
         113 => wire__crate__api__session_probes_impl(port, ptr, rust_vec_len, data_len),
         114 => wire__crate__api__set_cover_impl(port, ptr, rust_vec_len, data_len),
-        115 => wire__crate__api__set_instance_template_impl(port, ptr, rust_vec_len, data_len),
-        116 => wire__crate__api__set_mirror_impl(port, ptr, rust_vec_len, data_len),
-        117 => wire__crate__api__set_offline_skin_impl(port, ptr, rust_vec_len, data_len),
-        118 => wire__crate__api__settings_get_impl(port, ptr, rust_vec_len, data_len),
-        119 => wire__crate__api__settings_patch_impl(port, ptr, rust_vec_len, data_len),
-        120 => wire__crate__api__sign_in_impl(port, ptr, rust_vec_len, data_len),
-        121 => wire__crate__api__start_gradle_impl(port, ptr, rust_vec_len, data_len),
-        122 => wire__crate__api__store_instance_icon_impl(port, ptr, rust_vec_len, data_len),
-        123 => wire__crate__api__toggle_datapack_impl(port, ptr, rust_vec_len, data_len),
-        124 => wire__crate__api__toggle_mod_impl(port, ptr, rust_vec_len, data_len),
-        125 => wire__crate__api__toggle_pack_impl(port, ptr, rust_vec_len, data_len),
-        126 => wire__crate__api__undo_instance_version_impl(port, ptr, rust_vec_len, data_len),
-        127 => wire__crate__api__undo_mod_impl(port, ptr, rust_vec_len, data_len),
-        128 => wire__crate__api__update_instance_impl(port, ptr, rust_vec_len, data_len),
+        115 => {
+            wire__crate__api__set_instance_game_navigation_impl(port, ptr, rust_vec_len, data_len)
+        }
+        116 => wire__crate__api__set_instance_template_impl(port, ptr, rust_vec_len, data_len),
+        117 => wire__crate__api__set_mirror_impl(port, ptr, rust_vec_len, data_len),
+        118 => wire__crate__api__set_offline_skin_impl(port, ptr, rust_vec_len, data_len),
+        119 => wire__crate__api__settings_get_impl(port, ptr, rust_vec_len, data_len),
+        120 => wire__crate__api__settings_patch_impl(port, ptr, rust_vec_len, data_len),
+        121 => wire__crate__api__sign_in_impl(port, ptr, rust_vec_len, data_len),
+        122 => wire__crate__api__start_gradle_impl(port, ptr, rust_vec_len, data_len),
+        123 => wire__crate__api__store_instance_icon_impl(port, ptr, rust_vec_len, data_len),
+        124 => wire__crate__api__toggle_datapack_impl(port, ptr, rust_vec_len, data_len),
+        125 => wire__crate__api__toggle_mod_impl(port, ptr, rust_vec_len, data_len),
+        126 => wire__crate__api__toggle_pack_impl(port, ptr, rust_vec_len, data_len),
+        127 => wire__crate__api__undo_instance_version_impl(port, ptr, rust_vec_len, data_len),
+        128 => wire__crate__api__undo_mod_impl(port, ptr, rust_vec_len, data_len),
+        129 => wire__crate__api__update_instance_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -7136,6 +7177,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::Instance {
             self.cover_path.into_into_dart().into_dart(),
             self.source_id.into_into_dart().into_dart(),
             self.source_name.into_into_dart().into_dart(),
+            self.game_navigation.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -8291,6 +8333,7 @@ impl SseEncode for crate::api::Instance {
         <Option<String>>::sse_encode(self.cover_path, serializer);
         <Option<String>>::sse_encode(self.source_id, serializer);
         <Option<String>>::sse_encode(self.source_name, serializer);
+        <Option<bool>>::sse_encode(self.game_navigation, serializer);
     }
 }
 

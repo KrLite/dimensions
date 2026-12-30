@@ -1,5 +1,6 @@
 #!/bin/bash
-# After fabric:remapJar, use flutter build macos --dart-define=DIMENSIONS_NAVIGATION_INSTANCES=id1,id2.
+# After fabric:remapJar, build with --dart-define=DIMENSIONS_GAME_NAVIGATION=true.
+# This packages the experimental capability; each instance still opts in separately.
 set -euo pipefail
 out="${TARGET_BUILD_DIR:?}/${UNLOCALIZED_RESOURCES_FOLDER_PATH:?}/DimensionsNavigation"
 # Xcode can reuse a previously opted-in product for a normal build.
@@ -7,7 +8,7 @@ rm -rf "$out"
 IFS=, read -ra definitions <<< "${DART_DEFINES:-}"
 for encoded in "${definitions[@]:-}"; do
     case "$(printf '%s' "$encoded" | base64 -D)" in
-        DIMENSIONS_NAVIGATION_INSTANCES=?*)
+        DIMENSIONS_GAME_NAVIGATION=true)
             root="$PROJECT_DIR/../../probes/macos/t1"
             "$root/fabric/stage.sh" "$out/mods"
             jdk=$(/usr/libexec/java_home -v 21)

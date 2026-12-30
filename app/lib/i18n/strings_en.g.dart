@@ -953,6 +953,16 @@ class Translations$library$en {
   /// en: 'Game files'
   String get gameFiles => 'Game files';
 
+  /// en: 'Show Return to Dimensions in game'
+  String get gameNavigation => 'Show Return to Dimensions in game';
+
+  /// en: 'Unavailable'
+  String get gameNavigationUnavailable => 'Unavailable';
+
+  /// en: 'Requires macOS 14+, Minecraft 1.21.11, and Fabric Loader 0.20.1.'
+  String get gameNavigationRequirements =>
+      'Requires macOS 14+, Minecraft 1.21.11, and Fabric Loader 0.20.1.';
+
   /// en: 'Grid view'
   String get gridView => 'Grid view';
 
@@ -2115,6 +2125,15 @@ class Translations$sessions$en {
 
   /// en: 'Running'
   String get running => 'Running';
+
+  /// en: 'Running in background'
+  String get background => 'Running in background';
+
+  /// en: 'Running · Return unavailable'
+  String get returnUnavailable => 'Running · Return unavailable';
+
+  /// en: 'Running · Recovered'
+  String get recovered => 'Running · Recovered';
 
   /// en: 'Starting'
   String get starting => 'Starting';

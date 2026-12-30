@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `active_instances`, `archive_instances`, `archive_result`, `branch_loader`, `continue_view`, `data`, `game`, `instance`, `launch_mode`, `local_packs`, `migration_review`, `mod_game`, `mod_plan`, `offline_appearance`, `operation_failure`, `ordinary_instances`, `page`, `parse_navigation`, `probe_sessions`, `profiles`, `projects`, `read_library`, `receipt`, `releases`, `removal_preview`, `run`, `sample`, `selected_loader`, `server_entry`, `session_report`, `settings_view`, `skin_path`, `transfer`, `world_game`, `world_target`
+// These functions are ignored because they are not marked as `pub`: `active_instances`, `archive_instances`, `archive_result`, `branch_loader`, `continue_view`, `data`, `game`, `instance`, `launch_mode`, `local_packs`, `migration_review`, `mod_game`, `mod_plan`, `navigation_resources`, `offline_appearance`, `operation_failure`, `ordinary_instances`, `page`, `parse_navigation`, `probe_sessions`, `profiles`, `projects`, `read_library`, `receipt`, `releases`, `removal_preview`, `run`, `sample`, `selected_loader`, `server_entry`, `session_report`, `settings_view`, `skin_path`, `transfer`, `world_game`, `world_target`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Meter`, `NavigationRequest`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `eq`
 
@@ -444,6 +444,16 @@ Future<void> groupInstances({
   preview: preview,
   ids: ids,
   group: group,
+);
+
+Future<void> setInstanceGameNavigation({
+  required bool preview,
+  required String id,
+  required bool enabled,
+}) => RustLib.instance.api.crateApiSetInstanceGameNavigation(
+  preview: preview,
+  id: id,
+  enabled: enabled,
 );
 
 Future<void> setInstanceTemplate({
@@ -1796,6 +1806,7 @@ class Instance {
   final String? coverPath;
   final String? sourceId;
   final String? sourceName;
+  final bool? gameNavigation;
 
   const Instance({
     required this.id,
@@ -1810,6 +1821,7 @@ class Instance {
     this.coverPath,
     this.sourceId,
     this.sourceName,
+    this.gameNavigation,
   });
 
   @override
@@ -1825,7 +1837,8 @@ class Instance {
       lastPlayed.hashCode ^
       coverPath.hashCode ^
       sourceId.hashCode ^
-      sourceName.hashCode;
+      sourceName.hashCode ^
+      gameNavigation.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1843,7 +1856,8 @@ class Instance {
           lastPlayed == other.lastPlayed &&
           coverPath == other.coverPath &&
           sourceId == other.sourceId &&
-          sourceName == other.sourceName;
+          sourceName == other.sourceName &&
+          gameNavigation == other.gameNavigation;
 }
 
 class InstanceJava {

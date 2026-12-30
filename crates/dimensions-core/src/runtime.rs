@@ -885,26 +885,36 @@ fn navigation_mods(game: &Path, navigation: &Navigation) -> Result<Vec<PathBuf>,
     Ok(selected)
 }
 
+pub fn game_navigation_compatible(row: &Instance) -> bool {
+    game_navigation_compatible_on(row, macos_major_version)
+}
+
+fn game_navigation_compatible_on(
+    row: &Instance,
+    macos_major: impl FnOnce() -> Option<u32>,
+) -> bool {
+    row.version == "1.21.11"
+        && matches!(&row.loader, Loader::Fabric(version) if version == "0.20.1")
+        && macos_major().is_some_and(|major| major >= 14)
+}
+
 #[cfg(target_os = "macos")]
-fn navigation_supported(row: &Instance) -> bool {
-    if row.version != "1.21.11"
-        || !matches!(&row.loader, Loader::Fabric(version) if version == "0.20.1")
-    {
-        return false;
-    }
-    Command::new("/usr/bin/sw_vers")
-        .args(["-productVersion"])
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .and_then(|output| String::from_utf8(output.stdout).ok())
-        .and_then(|version| version.split('.').next()?.trim().parse::<u32>().ok())
-        .is_some_and(|major| major >= 14)
+fn macos_major_version() -> Option<u32> {
+    static VERSION: std::sync::LazyLock<Option<u32>> = std::sync::LazyLock::new(|| {
+        Command::new("/usr/bin/sw_vers")
+            .args(["-productVersion"])
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .and_then(|output| String::from_utf8(output.stdout).ok())
+            .and_then(|version| version.split('.').next()?.trim().parse().ok())
+    });
+    *VERSION
 }
 
 #[cfg(not(target_os = "macos"))]
-fn navigation_supported(_: &Instance) -> bool {
-    false
+fn macos_major_version() -> Option<u32> {
+    None
 }
 
 fn apply_navigation(cmd: &mut Command, game: &Path, navigation: &Navigation) -> Result<(), String> {
@@ -949,15 +959,15 @@ pub fn run(
         .as_millis() as u64;
     let preparation = lock(root)?;
     let row = instance(root, id)?;
+    let regular = !matches!(mode, Launch::Demo | Launch::Verify);
     let navigation = options
         .navigation
         .as_ref()
-        .filter(|_| navigation_supported(&row));
+        .filter(|_| regular && row.game_navigation && game_navigation_compatible(&row));
     let Destination { server, world_id } = target;
     if world_id.is_some() && (server.is_some() || matches!(mode, Launch::Demo | Launch::Verify)) {
         return Err("Choose a saved world and a regular account without a server".into());
     }
-    let regular = !matches!(mode, Launch::Demo | Launch::Verify);
     validate_launch(&mode, server)?;
     let cache = directory(root, "runtime")?;
     let cache_only = matches!(mode, Launch::Offline(_)) && !options.repair;
@@ -1220,6 +1230,25 @@ mod tests {
         let cp = args.iter().position(|arg| arg == "-cp").unwrap();
         assert!(args[..cp].iter().any(|arg| arg.starts_with("-Dt1.port=")));
         assert_eq!(fs::read_dir(game.join("mods")).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn navigation_compatibility_has_one_exact_version_tuple() {
+        let root = tempfile::tempdir().unwrap();
+        let id = create_instance(root.path());
+        let mut row = instance(root.path(), &id).unwrap();
+        row.version = "1.21.11".into();
+        row.loader = Loader::Fabric("0.20.1".into());
+        assert!(game_navigation_compatible_on(&row, || Some(14)));
+        assert!(!game_navigation_compatible_on(&row, || Some(13)));
+        assert!(!game_navigation_compatible_on(&row, || None));
+        row.version = "1.21.10".into();
+        assert!(!game_navigation_compatible_on(&row, || unreachable!()));
+        row.version = "1.21.11".into();
+        row.loader = Loader::Fabric("0.20.0".into());
+        assert!(!game_navigation_compatible_on(&row, || unreachable!()));
+        row.loader = Loader::Vanilla;
+        assert!(!game_navigation_compatible_on(&row, || unreachable!()));
     }
 
     #[test]

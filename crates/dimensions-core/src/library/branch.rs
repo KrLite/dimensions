@@ -589,6 +589,7 @@ impl Reservation {
             archived: false,
             pinned: false,
             template: false,
+            game_navigation: false,
             legacy_player: false,
             last_played: 0,
             last_target: None,

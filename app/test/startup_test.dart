@@ -1790,8 +1790,7 @@ void main() {
     );
   }
 
-  if (const String.fromEnvironment('DIMENSIONS_NAVIGATION_INSTANCES') ==
-      'client') {
+  if (const bool.fromEnvironment('DIMENSIONS_GAME_NAVIGATION')) {
     testWidgets('only the bound game can return to its library tab', (
       tester,
     ) async {
@@ -1809,6 +1808,7 @@ void main() {
         const Instance(
           id: 'client',
           name: 'Test Fabric',
+          gameNavigation: true,
           version: '1.21.11',
           loader: 'Fabric',
           loaderVersion: '0.20.1',
@@ -1844,6 +1844,26 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(calls.last.arguments, {'attempt': 'ticket', 'pid': 38});
+      for (final step in [
+        ('background', t.sessions.background),
+        ('disconnected', t.sessions.returnUnavailable),
+        ('foreground', t.sessions.running),
+      ]) {
+        await messenger.handlePlatformMessage(
+          channel.name,
+          channel.codec.encodeMethodCall(
+            MethodCall('navigationState', {
+              'attempt': 'ticket',
+              'pid': 38,
+              'state': step.$1,
+            }),
+          ),
+          null,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text(step.$2).hitTestable(), findsWidgets);
+        await plyCheckpoint('navigation ${step.$1}');
+      }
       for (final pid in [37, 38]) {
         await messenger.handlePlatformMessage(
           channel.name,

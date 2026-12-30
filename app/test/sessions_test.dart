@@ -586,6 +586,7 @@ void main() {
       ]);
       await retry;
       expect(row.gamePid, 41);
+      expect(row.stageText, t.sessions.recovered);
       final accepted = owner.verifyWindow(row, 41);
       runtime.recoveryChecks.last.complete([
         SessionRecoveryResult.running(

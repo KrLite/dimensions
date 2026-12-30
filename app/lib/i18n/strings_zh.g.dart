@@ -747,6 +747,13 @@ class _Translations$library$zh implements Translations$library$en {
   @override
   String get gameFiles => '游戏文件';
   @override
+  String get gameNavigation => '在游戏菜单显示返回入口';
+  @override
+  String get gameNavigationUnavailable => '不可用';
+  @override
+  String get gameNavigationRequirements =>
+      '需要 macOS 14+、Minecraft 1.21.11 和 Fabric Loader 0.20.1。';
+  @override
   String get gridView => '网格视图';
   @override
   String get listView => '列表视图';
@@ -1537,6 +1544,12 @@ class _Translations$sessions$zh implements Translations$sessions$en {
   String get queued => '排队中';
   @override
   String get running => '运行中';
+  @override
+  String get background => '后台运行中';
+  @override
+  String get returnUnavailable => '运行中 · 返回入口已断开';
+  @override
+  String get recovered => '运行中 · 会话已恢复';
   @override
   String get starting => '启动中';
   @override

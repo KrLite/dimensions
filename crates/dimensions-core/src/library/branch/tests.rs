@@ -53,12 +53,15 @@ fn empty_review_is_read_only_and_settings_survive_parent_disappearance() {
     .unwrap();
     source.launch.width = 1120;
     super::super::save_launch(root, &source.id, source.launch).unwrap();
+    super::super::set_game_navigation(root, &source.id, true, |_| true).unwrap();
+    source.game_navigation = true;
     let req = request(root, &source);
     assert!(!root.join("games").exists());
     assert!(!root.join("storage.lock").exists());
     assert!(!root.join(STORE).exists());
     let child = create(root, req.clone()).unwrap();
     assert_eq!(child.launch, source.launch);
+    assert!(!child.game_navigation);
     let manifest = fs::read(
         root.join(STORE)
             .join(&req.operation_id)

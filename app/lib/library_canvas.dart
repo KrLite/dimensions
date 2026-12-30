@@ -1,23 +1,15 @@
 part of 'main.dart';
 
-class _LibraryControls extends StatelessWidget {
-  const _LibraryControls({
-    required this.sections,
-    required this.grid,
-    required this.toggleGrid,
-    required this.archived,
-    required this.toggleArchive,
-    required this.selecting,
-    required this.toggleSelect,
-  });
-
-  final Widget sections;
-  final bool grid, archived, selecting;
-  final VoidCallback toggleGrid, toggleArchive;
-  final VoidCallback? toggleSelect;
-
-  @override
-  Widget build(BuildContext context) => _LibraryToolbar(
+class _LibraryToolbar extends StatelessWidget {
+  factory _LibraryToolbar.instances({
+    required Widget sections,
+    required bool grid,
+    required VoidCallback toggleGrid,
+    required bool archived,
+    required VoidCallback toggleArchive,
+    required bool selecting,
+    required VoidCallback? toggleSelect,
+  }) => _LibraryToolbar(
     sections: sections,
     grid: grid,
     toggleGrid: toggleGrid,
@@ -41,9 +33,7 @@ class _LibraryControls extends StatelessWidget {
       ),
     ],
   );
-}
 
-class _LibraryToolbar extends StatelessWidget {
   const _LibraryToolbar({
     required this.sections,
     required this.grid,
@@ -123,9 +113,14 @@ Duration _libraryDuration(
 // Keep at most one outgoing page. Reversing before the end reuses its live
 // scroll position instead of attaching another view to the same controller.
 class _LibrarySwap extends StatefulWidget {
-  const _LibrarySwap({required this.child, this.backward = false});
+  const _LibrarySwap({
+    required this.child,
+    this.backward = false,
+    this.section,
+  });
   final Widget child;
   final bool backward;
+  final ResourceKind? section;
 
   @override
   State<_LibrarySwap> createState() => _LibrarySwapState();
@@ -135,6 +130,7 @@ class _LibrarySwapState extends State<_LibrarySwap>
     with SingleTickerProviderStateMixin {
   late final progress = AnimationController(vsync: this, value: 1);
   Widget? outgoing;
+  double push = 0;
 
   @override
   void didChangeDependencies() {
@@ -157,6 +153,9 @@ class _LibrarySwapState extends State<_LibrarySwap>
       return;
     }
     final reversing = outgoing?.key == widget.child.key;
+    push = widget.section == oldWidget.section
+        ? 0
+        : (widget.section!.index - oldWidget.section!.index).sign.toDouble();
     outgoing = oldWidget.child;
     progress.duration = duration;
     progress.forward(from: reversing ? 1 - progress.value : 0).whenComplete(() {
@@ -179,6 +178,7 @@ class _LibrarySwapState extends State<_LibrarySwap>
         : 24.0;
     Widget page(Widget child, bool leaving) {
       final amount = leaving ? ReverseAnimation(progress) : progress;
+      final sliding = push != 0 && !Motion.fadesOnly(context);
       return ExcludeSemantics(
         key: child.key,
         excluding: leaving,
@@ -187,22 +187,40 @@ class _LibrarySwapState extends State<_LibrarySwap>
           child: IgnorePointer(
             ignoring: leaving,
             child: FadeTransition(
-              opacity: amount.drive(
-                CurveTween(
-                  curve: const Interval(.32, 1, curve: Curves.easeInOut),
-                ),
-              ),
+              opacity: sliding
+                  ? kAlwaysCompleteAnimation
+                  : amount.drive(
+                      CurveTween(
+                        curve: const Interval(.32, 1, curve: Curves.easeInOut),
+                      ),
+                    ),
               child: AnimatedBuilder(
                 animation: amount,
                 child: child,
-                builder: (_, body) => Transform.translate(
-                  offset: Offset(
-                    (leaving ? -distance : distance) *
-                        (1 - Curves.easeOut.transform(amount.value)),
-                    0,
-                  ),
-                  child: body,
-                ),
+                builder: (context, body) {
+                  final direction =
+                      Directionality.of(context) == TextDirection.rtl
+                      ? -push
+                      : push;
+                  final travel = sliding
+                      ? Curves.easeInOutCubic.transform(progress.value)
+                      : 0.0;
+                  return FractionalTranslation(
+                    translation: sliding
+                        ? Offset(direction * ((leaving ? 0 : 1) - travel), 0)
+                        : Offset.zero,
+                    child: Transform.translate(
+                      offset: sliding
+                          ? Offset.zero
+                          : Offset(
+                              (leaving ? -distance : distance) *
+                                  (1 - Curves.easeOut.transform(amount.value)),
+                              0,
+                            ),
+                      child: body,
+                    ),
+                  );
+                },
               ),
             ),
           ),
@@ -210,12 +228,14 @@ class _LibrarySwapState extends State<_LibrarySwap>
       );
     }
 
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        if (outgoing case final old?) page(old, true),
-        page(widget.child, false),
-      ],
+    return ClipRect(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (outgoing case final old?) page(old, true),
+          page(widget.child, false),
+        ],
+      ),
     );
   }
 }
@@ -289,22 +309,88 @@ class _ActionDock extends StatelessWidget {
   }
 }
 
-// The grid needs the two stable widths, not a new column count at each frame.
+int _columns(double width) => math.max(1, (width - 8) ~/ 118);
+
 class _GridSpace extends InheritedWidget {
-  const _GridSpace({
-    required this.full,
-    required this.compact,
-    required super.child,
-  });
-  final double full, compact;
+  const _GridSpace(this.from, this.to, this.progress, {required super.child});
+
+  final double from, to, progress;
 
   @override
   bool updateShouldNotify(_GridSpace oldWidget) =>
-      full != oldWidget.full || compact != oldWidget.compact;
+      from != oldWidget.from ||
+      to != oldWidget.to ||
+      progress != oldWidget.progress;
+}
+
+// Inspector motion already supplies a clock. Only animate changes to the
+// window itself; the viewport and its hit targets must follow the OS immediately.
+class _GridResize extends StatefulWidget {
+  const _GridResize({
+    required this.full,
+    required this.compact,
+    required this.inset,
+    required this.child,
+  });
+  final double full, compact, inset;
+  final Widget child;
+  double get width => full + (compact - full) * inset;
+
+  @override
+  State<_GridResize> createState() => _GridResizeState();
+}
+
+class _GridResizeState extends State<_GridResize>
+    with SingleTickerProviderStateMixin {
+  late final resize = AnimationController(
+    vsync: this,
+    value: 1,
+    duration: const Duration(milliseconds: 165),
+  );
+  late double from = widget.width;
+  double get progress => Curves.easeOutCubic.transform(resize.value);
+
+  @override
+  void didUpdateWidget(_GridResize oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.inset != oldWidget.inset ||
+        context.disableAnimations ||
+        Motion.fadesOnly(context)) {
+      if (resize.isAnimating) resize.value = 1;
+      return;
+    }
+    if (widget.width == oldWidget.width) return;
+    final previous = oldWidget.width;
+    // Live resize sends new bounds every frame. Let a row wrap finish instead
+    // of continually restarting its fade on the same side of a breakpoint.
+    if (resize.isAnimating &&
+        _columns(from) != _columns(previous) &&
+        _columns(previous) == _columns(widget.width)) {
+      return;
+    }
+    from += (previous - from) * progress;
+    resize.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    resize.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: resize,
+    child: widget.child,
+    builder: (_, child) => resize.isAnimating
+        ? _GridSpace(from, widget.width, progress, child: child!)
+        : _GridSpace(widget.full, widget.compact, widget.inset, child: child!),
+  );
 }
 
 class _LibraryCanvas extends StatefulWidget {
   const _LibraryCanvas({
+    required this.section,
     required this.archived,
     required this.inspector,
     required this.controls,
@@ -315,6 +401,7 @@ class _LibraryCanvas extends StatefulWidget {
   final bool archived;
   final Widget? inspector, actions;
   final Widget controls, child;
+  final ResourceKind section;
 
   @override
   State<_LibraryCanvas> createState() => _LibraryCanvasState();
@@ -412,8 +499,9 @@ class _LibraryCanvasState extends State<_LibraryCanvas>
             Expanded(
               child: _LibrarySwap(
                 backward: !widget.archived,
+                section: widget.section,
                 child: KeyedSubtree(
-                  key: ValueKey(widget.archived),
+                  key: ValueKey((widget.section, widget.archived)),
                   child: widget.child,
                 ),
               ),
@@ -458,21 +546,33 @@ class _LibraryCanvasState extends State<_LibraryCanvas>
         final panel = narrow ? width : (width - 258).clamp(330.0, 440.0);
         final inspector = content == null
             ? null
-            : SizedBox(
-                width: panel,
-                height: height,
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: _LibrarySwap(child: content!),
+            : ExcludeFocus(
+                excluding: widget.inspector == null,
+                child: IgnorePointer(
+                  ignoring: widget.inspector == null,
+                  child: LiquidGlassFade(
+                    opacity: reduced ? split : kAlwaysCompleteAnimation,
+                    child: LiquidGlass(
+                      style: glass,
+                      shadows: shadows,
+                      borderRadius: BorderRadius.circular(24),
+                      child: RepaintBoundary(
+                        child: SizedBox(
+                          width: panel,
+                          height: height,
+                          child: Padding(
+                            padding: const EdgeInsets.all(14),
+                            child: _LibrarySwap(child: content!),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               );
         return AnimatedBuilder(
           animation: split,
-          child: _GridSpace(
-            full: width,
-            compact: narrow ? width : width - panel - 16,
-            child: body,
-          ),
+          child: body,
           builder: (context, child) {
             final inset = reduced
                 ? (widget.inspector == null ? 0.0 : 1.0)
@@ -494,7 +594,12 @@ class _LibraryCanvasState extends State<_LibraryCanvas>
                         opacity: narrow
                             ? 1 - (reduced ? split.value : inset)
                             : 1,
-                        child: child,
+                        child: _GridResize(
+                          full: width,
+                          compact: narrow ? width : width - panel - 16,
+                          inset: inset,
+                          child: child!,
+                        ),
                       ),
                     ),
                   ),
@@ -503,21 +608,7 @@ class _LibraryCanvasState extends State<_LibraryCanvas>
                   Positioned(
                     left: reduced ? 0 : (inset - 1) * (panel + 16),
                     top: 0,
-                    child: ExcludeFocus(
-                      excluding: widget.inspector == null,
-                      child: IgnorePointer(
-                        ignoring: widget.inspector == null,
-                        child: LiquidGlassFade(
-                          opacity: reduced ? split : kAlwaysCompleteAnimation,
-                          child: LiquidGlass(
-                            style: glass,
-                            shadows: shadows,
-                            borderRadius: BorderRadius.circular(24),
-                            child: inspector,
-                          ),
-                        ),
-                      ),
-                    ),
+                    child: inspector,
                   ),
               ],
             );

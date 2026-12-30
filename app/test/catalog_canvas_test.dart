@@ -58,6 +58,7 @@ class _Catalog extends Fake implements RustLibApi {
       sources: ['Forest', 'Desert'],
     ),
   ];
+  String motion = 'full';
   String? error;
   int scans = 0;
 
@@ -80,7 +81,7 @@ class _Catalog extends Fake implements RustLibApi {
 
   @override
   Future<AppSettings> crateApiSettingsGet({required bool preview}) async =>
-      const AppSettings(
+      AppSettings(
         accent: 'purple',
         customHue: 261,
         appIcon: 'obsidian',
@@ -88,7 +89,7 @@ class _Catalog extends Fake implements RustLibApi {
         useDarkAppIcon: false,
         language: 'system',
         appearance: 'system',
-        motion: 'full',
+        motion: motion,
         memoryMb: 2048,
         javaRuntimes: [],
         games: '',
@@ -171,12 +172,16 @@ void main() {
     await tester.pumpWidget(
       PrismApp(
         localizationsDelegates: const [PrismStrings()],
-        builder: (context, child) => Motion(
-          reduced: false,
-          child: ViewScope(
-            size: MediaQuery.sizeOf(context),
-            isMobile: false,
-            child: child!,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(disableAnimations: api.motion != 'full'),
+          child: Motion(
+            reduced: api.motion == 'reduced',
+            child: ViewScope(
+              size: MediaQuery.sizeOf(context),
+              isMobile: false,
+              child: child!,
+            ),
           ),
         ),
         liquidGlass: LiquidGlassQuality.standard,
@@ -186,6 +191,101 @@ void main() {
     await tester.pumpAndSettle();
     await tap(tester, find.text('Library'));
     await tap(tester, find.text(section));
+  }
+
+  testWidgets('grid eases within a column count and wraps on resize', (
+    tester,
+  ) async {
+    await open(tester, t.resources.worlds);
+    double x() => tester.getCenter(find.text('Valley 1')).dx;
+    double y() => tester.getCenter(find.text('Valley 11')).dy;
+    final start = x();
+    tester.view.physicalSize = const Size(1280, 780);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 45));
+    final moving = x();
+    await tester.pumpAndSettle();
+    expect(moving, greaterThan(start));
+    expect(moving, lessThan(x()));
+    final top = y();
+    tester.view.physicalSize = const Size(1050, 780);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+    final wrapping = y();
+    await plyCheckpoint('world grid wrapping');
+    await tester.pumpAndSettle();
+    expect(wrapping, greaterThan(top));
+    expect(wrapping, lessThan(y()));
+    tester.view.physicalSize = const Size(1280, 780);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 32));
+    tester.view.physicalSize = const Size(1240, 780);
+    await tester.pumpAndSettle();
+    expect(x(), closeTo(start, .1));
+    expect(y(), closeTo(top, .1));
+  });
+
+  testWidgets(
+    'library keeps its switcher and pushes pages in both directions',
+    (tester) async {
+      await open(tester, t.resources.instances);
+      final picker = find
+          .ancestor(
+            of: find.text(t.resources.worlds),
+            matching: find.byWidgetPredicate(
+              (widget) => widget is SegmentedControl,
+            ),
+          )
+          .first;
+      final state = tester.state(picker);
+      final origin = tester.getCenter(find.text('Forest')).dx;
+      Future<void> midway(String label) async {
+        await tester.tap(find.text(label));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 120));
+        expect(tester.state(picker), same(state));
+      }
+
+      await midway(t.resources.worlds);
+      expect(tester.getCenter(find.text('Forest').first).dx, lessThan(origin));
+      expect(tester.getCenter(find.text('Valley 0')).dx, greaterThan(500));
+      await plyCheckpoint('instances to worlds');
+      await tester.pumpAndSettle();
+      await midway(t.resources.servers);
+      expect(tester.getCenter(find.text('Valley 0')).dx, lessThan(0));
+      await midway(t.resources.worlds);
+      await tester.pumpAndSettle();
+      expect(find.text('Orchard'), findsNothing);
+      await midway(t.resources.instances);
+      expect(tester.getCenter(find.text('Valley 0')).dx, greaterThan(500));
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(find.text('Forest')).dx, closeTo(origin, .1));
+    },
+  );
+
+  for (final mode in ['reduced', 'off']) {
+    testWidgets('library avoids spatial motion in $mode mode', (tester) async {
+      api.motion = mode;
+      await open(tester, t.resources.worlds);
+      final world = find.text('Valley 0');
+      tester.view.physicalSize = const Size(1280, 780);
+      await tester.pump();
+      final resized = tester.getCenter(world);
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(world), resized);
+      await tester.tap(find.text(t.resources.servers));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      if (mode == 'off') {
+        expect(world, findsNothing);
+      } else {
+        expect(tester.getCenter(world), resized);
+      }
+      final server = tester.getCenter(find.text('Orchard'));
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(find.text('Orchard')), server);
+      expect(world, findsNothing);
+    });
   }
 
   testWidgets('worlds keep a live paired list beside the inspector', (

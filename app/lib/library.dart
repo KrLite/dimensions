@@ -191,7 +191,9 @@ class _LibraryState extends State<_Library> {
   bool loadingCatalog = false;
   String? catalogError;
   ResourceListState get listState => widget.resources[section];
-  final scroll = ScrollController(keepScrollOffset: false);
+  final worldScroll = ScrollController(keepScrollOffset: false);
+  final serverScroll = ScrollController(keepScrollOffset: false);
+  ScrollController get scroll => worlds ? worldScroll : serverScroll;
   final instanceScroll = ScrollController();
   final archiveScroll = ScrollController();
 
@@ -331,7 +333,8 @@ class _LibraryState extends State<_Library> {
   @override
   void dispose() {
     search.removeListener(queryChanged);
-    scroll.dispose();
+    worldScroll.dispose();
+    serverScroll.dispose();
     instanceScroll.dispose();
     archiveScroll.dispose();
     super.dispose();
@@ -646,6 +649,7 @@ class _LibraryState extends State<_Library> {
     final row = widget.current;
     final open = inspectorOpen && row != null && selected == null && !archived;
     return _LibraryCanvas(
+      section: section,
       archived: archived,
       inspector: open
           ? KeyedSubtree(
@@ -656,7 +660,7 @@ class _LibraryState extends State<_Library> {
               ),
             )
           : null,
-      controls: _LibraryControls(
+      controls: _LibraryToolbar.instances(
         sections: sectionPicker(),
         grid: grid,
         toggleGrid: () => setState(() => grid = !grid),

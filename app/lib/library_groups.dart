@@ -384,13 +384,14 @@ class _GroupGrid extends SliverGridDelegate implements SliverGridLayout {
       t = shift = 0;
       return;
     }
-    int columns(double w) => math.max(1, (w - 8) ~/ 118);
-    wide = columns(space.full);
-    narrow = columns(space.compact);
-    final delta = space.full - space.compact;
-    t = delta == 0 ? 0 : ((space.full - width) / delta).clamp(0.0, 1.0);
-    start = (space.full - 8) / wide;
-    end = (space.compact - 8) / narrow;
+    final shrinking = space.from >= space.to;
+    final larger = shrinking ? space.from : space.to;
+    final smaller = shrinking ? space.to : space.from;
+    wide = _columns(larger);
+    narrow = _columns(smaller);
+    t = shrinking ? space.progress : 1 - space.progress;
+    start = (larger - 8) / wide;
+    end = (smaller - 8) / narrow;
     pitch = _mix(start, end);
     shift = const Interval(.25, .75, curve: Curves.easeInOut).transform(t);
   }
@@ -773,12 +774,35 @@ class _InstanceTileState extends State<_InstanceTile>
     updateKeepAlive();
   }
 
-  void _choose() => owner.widget.onChoose(row);
+  // SliverGrid requests fresh children as cells wrap. Keep the contents of
+  // each mounted tile stable while only its bounds and opacity are changing.
+  _TileContent? _content;
 
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final view = owner.widget;
+    final content = _content;
+    if (content != null &&
+        identical(content.view, owner.widget) &&
+        identical(content.row, row) &&
+        content.dragging == wantKeepAlive) {
+      return content;
+    }
+    return _content = _TileContent(owner, owner.widget, row, wantKeepAlive);
+  }
+}
+
+class _TileContent extends StatelessWidget {
+  const _TileContent(this.owner, this.view, this.row, this.dragging);
+  final _InstanceGroupsState owner;
+  final _InstanceGroups view;
+  final Instance row;
+  final bool dragging;
+
+  void _choose() => view.onChoose(row);
+
+  @override
+  Widget build(BuildContext context) {
     final grid = view.grid;
     final colors = context.colorScheme;
     final selected =
@@ -908,7 +932,7 @@ class _InstanceTileState extends State<_InstanceTile>
         onLongPressCancel: () => owner.endDrag(row, cancel: true),
         child: Listener(
           onPointerCancel: (_) => owner.endDrag(row, cancel: true),
-          child: Opacity(opacity: wantKeepAlive ? .45 : 1, child: tile),
+          child: Opacity(opacity: dragging ? .45 : 1, child: tile),
         ),
       ),
     );

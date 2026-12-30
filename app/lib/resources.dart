@@ -151,6 +151,7 @@ extension _ResourceViews on _LibraryState {
     );
     if (data == null) {
       return _LibraryCanvas(
+        section: section,
         archived: false,
         inspector: null,
         actions: null,
@@ -257,6 +258,7 @@ extension _ResourceViews on _LibraryState {
     });
 
     return _LibraryCanvas(
+      section: section,
       archived: false,
       inspector: chosen == null
           ? null

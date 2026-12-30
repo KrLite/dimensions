@@ -136,15 +136,21 @@ extension _ResourceViews on _LibraryState {
       buttons: [
         if (names.length > 1 || list.filter != null) Builder(builder: filter),
         IconButton(
-          key: ValueKey(loadingCatalog),
           tooltip: t.common.refresh,
-          icon: loadingCatalog
-              ? TickerMode(
-                  enabled:
-                      !context.disableAnimations && !Motion.fadesOnly(context),
-                  child: const AppActivity(),
-                )
-              : const GlyphIcon(_refreshIcon, size: 20),
+          icon: AnimatedSwitcher(
+            duration: _libraryDuration(
+              context,
+              const Duration(milliseconds: 160),
+            ),
+            child: loadingCatalog
+                ? TickerMode(
+                    enabled:
+                        !context.disableAnimations &&
+                        !Motion.fadesOnly(context),
+                    child: const AppActivity(),
+                  )
+                : const GlyphIcon(_refreshIcon, size: 20),
+          ),
           onPressed: loadingCatalog ? null : () => loadCatalog(rescan: worlds),
         ),
       ],
@@ -294,7 +300,7 @@ extension _ResourceViews on _LibraryState {
                     grid: grid,
                     visible: widget.visible,
                     rows: rows,
-                    groups: groups.values,
+                    groups: groups.values.toList(growable: false),
                     names: names,
                     id: id,
                     tile: (item) => _CatalogTile(
@@ -323,11 +329,10 @@ const _instanceFilter = Glyph([
   GlyphPath('M3 4 H21 L14 12 V18 L10 21 V12 Z', role: GlyphRole.line),
 ]);
 
-class _CatalogGroup<T> {
+class _CatalogGroup<T> extends _SectionBounds {
   _CatalogGroup(this.source);
   final String? source;
   final rows = <T>[];
-  double top = 0, bottom = 0;
 }
 
 class _CatalogGroups<T> extends StatefulWidget {
@@ -347,7 +352,7 @@ class _CatalogGroups<T> extends StatefulWidget {
   final ScrollController scroll;
   final bool grid, visible;
   final List<T> rows;
-  final Iterable<_CatalogGroup<T>> groups;
+  final List<_CatalogGroup<T>> groups;
   final Map<String, String> names;
   final String Function(T) id;
   final Widget Function(T) tile;
@@ -433,194 +438,40 @@ class _CatalogGroupsState<T> extends State<_CatalogGroups<T>> {
     });
   }
 
-  void toggle(_CatalogGroup<T> group) {
-    if (widget.scroll.offset > group.top) widget.scroll.jumpTo(group.top);
-    setState(() {
-      if (!folded.remove(group.source)) folded.add(group.source);
-    });
-  }
-
   @override
-  Widget build(BuildContext context) {
-    final space = context.dependOnInheritedWidgetOfExactType<_GridSpace>()!;
-    final grid = widget.grid;
-    final scaler = MediaQuery.textScalerOf(context);
-    double line(AppTextStyle style) =>
-        (scaler.scale(style.size) * style.leading / style.size).ceilToDouble();
-    final extent = grid
-        ? 100 + 2 * line(AppTextStyle.footnote) + line(AppTextStyle.caption1)
-        : math.max(
-            66.0,
-            24 + line(AppTextStyle.subheadline) + line(AppTextStyle.footnote),
-          );
-    final header = math.max(50.0, 24 + line(AppTextStyle.callout));
-    return LayoutBuilder(
-      builder: (context, bounds) {
-        final paired =
-            !grid && bounds.maxWidth >= 640 && widget.groups.length > 1;
-        layout = _GroupGrid(
-          space: space,
-          width: paired ? (bounds.maxWidth - 12) / 2 : bounds.maxWidth,
-          stride: extent + 8,
-          grid: grid,
-          rtl: Directionality.of(context) == TextDirection.rtl,
-        );
-        final tops = [0.0, 0.0];
-        for (final (index, group) in widget.groups.indexed) {
-          final lane = paired ? index % 2 : 0;
-          group.top = tops[lane];
-          group.bottom = group.top + header;
-          if (!folded.contains(group.source)) {
-            group.bottom += layout.computeMaxScrollOffset(group.rows.length);
-          }
-          tops[lane] = group.bottom + 12;
-        }
-        return NotificationListener<ScrollUpdateNotification>(
-          onNotification: (event) {
-            if (event.depth == 0) remember(event.metrics.pixels);
-            return false;
+  Widget build(BuildContext context) =>
+      NotificationListener<ScrollUpdateNotification>(
+        onNotification: (event) {
+          if (event.depth == 0) remember(event.metrics.pixels);
+          return false;
+        },
+        child: _GroupViewport(
+          grid: widget.grid,
+          controller: widget.scroll,
+          filter: widget.list.filter,
+          count: widget.groups.length,
+          onLayout: (value, paired) => layout = value,
+          section: (index, lane, layout, header) {
+            final group = widget.groups[index];
+            final source = group.source;
+            return _LibrarySection(
+              key: ValueKey(source),
+              bounds: group,
+              title: widget.names[source] ?? source ?? t.resources.chooseOnJoin,
+              count: group.rows.length,
+              header: header,
+              layout: layout,
+              scroll: widget.scroll,
+              folded: () => folded.contains(source),
+              toggle: () {
+                if (!folded.remove(source)) folded.add(source);
+              },
+              id: (i) => widget.id(group.rows[i]),
+              tile: (i) => widget.tile(group.rows[i]),
+            );
           },
-          child: FadedScroll(
-            fadeTop: false,
-            child: CustomScrollView(
-              controller: widget.scroll,
-              slivers: [
-                if (paired)
-                  SliverCrossAxisGroup(
-                    slivers: [
-                      for (final lane in [0, 1])
-                        SliverPadding(
-                          padding: EdgeInsets.only(
-                            left: lane == 1 ? 6 : 0,
-                            right: lane == 0 ? 6 : 0,
-                          ),
-                          sliver: SliverMainAxisGroup(
-                            slivers: [
-                              for (final (index, group)
-                                  in widget.groups.indexed)
-                                if (index % 2 == lane) section(group, header),
-                            ],
-                          ),
-                        ),
-                    ],
-                  )
-                else
-                  for (final group in widget.groups) section(group, header),
-                const SliverToBoxAdapter(child: SizedBox(height: 90)),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  Widget section(_CatalogGroup<T> group, double header) {
-    final colors = context.colorScheme;
-    final card = SurfaceLevel.card.colorOf(colors);
-    final open = !folded.contains(group.source);
-    final rows = group.rows;
-    final duration = Motion.fadesOnly(context)
-        ? Duration.zero
-        : context.motionDuration(const Duration(milliseconds: 180));
-    final heading = Semantics(
-      header: true,
-      expanded: open,
-      child: Container(
-        height: header,
-        color: card,
-        padding: const EdgeInsets.all(4),
-        child: ChoiceSurface(
-          shape: AppShape.all(AppCorner.xl - 4),
-          fill: Colors.transparent,
-          onPressed: () => toggle(group),
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Row(
-            spacing: 8,
-            children: [
-              Expanded(
-                child: Text(
-                  widget.names[group.source] ??
-                      group.source ??
-                      t.resources.chooseOnJoin,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTextStyle.callout
-                      .of(context, emphasized: true)
-                      .copyWith(color: colors.onSurface),
-                ),
-              ),
-              Text(
-                '${rows.length}',
-                style: AppTextStyle.footnote
-                    .of(context)
-                    .toTabular
-                    .copyWith(color: colors.onSurfaceVariant),
-              ),
-              AnimatedRotation(
-                key: ValueKey(duration),
-                turns: open ? 0 : -.25,
-                duration: duration,
-                child: GlyphIcon(
-                  Glyphs.chevronDown,
-                  size: 18,
-                  color: colors.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
         ),
-      ),
-    );
-    final body = SliverPadding(
-      padding: const EdgeInsets.only(bottom: 12),
-      sliver: SliverClipRRect(
-        borderRadius: AppRadius.xl,
-        sliver: DecoratedSliver(
-          decoration: BoxDecoration(color: card),
-          sliver: SliverMainAxisGroup(
-            slivers: [
-              PinnedHeaderSliver(child: heading),
-              if (open)
-                SliverPadding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  sliver: SliverGrid.builder(
-                    gridDelegate: layout,
-                    itemCount: rows.length,
-                    itemBuilder: (_, index) {
-                      final opacity = layout.opacity(index);
-                      return Padding(
-                        key: ValueKey(widget.id(rows[index])),
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: IgnorePointer(
-                          ignoring: opacity < .5,
-                          child: Opacity(
-                            opacity: opacity,
-                            child: widget.tile(rows[index]),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-    return SliverLayoutBuilder(
-      key: ValueKey(group.source),
-      builder: (_, constraints) {
-        // Avoid building the first tile of every offscreen instance.
-        final extent = group.bottom - group.top;
-        if (constraints.remainingCacheExtent <= 0 ||
-            constraints.scrollOffset + constraints.cacheOrigin >= extent) {
-          return SliverPadding(padding: EdgeInsets.only(bottom: extent + 12));
-        }
-        return body;
-      },
-    );
-  }
+      );
 }
 
 class _CatalogTile extends StatelessWidget {

@@ -288,6 +288,46 @@ void main() {
     });
   }
 
+  for (final mode in ['full', 'reduced', 'off']) {
+    testWidgets(
+      'world and server groups respond to repeated toggles in $mode',
+      (tester) async {
+        api.motion = mode;
+        await open(tester, t.resources.worlds);
+        for (final section in [t.resources.worlds, t.resources.servers]) {
+          final worlds = section == t.resources.worlds;
+          if (!worlds) await tap(tester, find.text(section));
+          final heading = find.text('Forest');
+          final row = find.text(worlds ? 'Valley 0' : 'Orchard');
+          double next() => tester.getCenter(find.text('Desert')).dy;
+          final expanded = next();
+          await tap(tester, heading);
+          final collapsed = next();
+          expect(collapsed, lessThan(expanded));
+          await tester.tap(heading);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 55));
+          expect(row, findsOneWidget);
+          if (mode == 'full') {
+            expect(next(), inExclusiveRange(collapsed, expanded));
+            await plyCheckpoint(
+              worlds ? 'world unfolding' : 'server unfolding',
+            );
+            await tester.tap(heading);
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 50));
+            await tester.tap(heading);
+          } else {
+            expect(next(), expanded);
+          }
+          await tester.pumpAndSettle();
+          expect(next(), closeTo(expanded, .01));
+          expect(row.hitTestable(), findsOneWidget);
+        }
+      },
+    );
+  }
+
   testWidgets('worlds keep a live paired list beside the inspector', (
     tester,
   ) async {

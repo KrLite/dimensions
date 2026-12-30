@@ -6,7 +6,12 @@ import 'dart:ui' show AppExitResponse, ImageFilter;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart'
-    show SliverConstraints, SliverGridLayout, SliverGridGeometry;
+    show
+        RenderProxySliver,
+        SliverConstraints,
+        SliverGeometry,
+        SliverGridLayout,
+        SliverGridGeometry;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';

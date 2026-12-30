@@ -35,12 +35,15 @@ class _InstanceGroups extends StatefulWidget {
   State<_InstanceGroups> createState() => _InstanceGroupsState();
 }
 
-class _InstanceGroup {
+class _SectionBounds {
+  double top = 0, bottom = 0;
+}
+
+class _InstanceGroup extends _SectionBounds {
   _InstanceGroup(this.name);
   bool entering = false, leaving = false;
   final String name;
   final rows = <Instance>[];
-  double top = 0, bottom = 0;
   int lane = 0;
 }
 
@@ -49,9 +52,6 @@ class _InstanceGroupsState extends State<_InstanceGroups>
   late final _change = AnimationController(vsync: this, value: 1);
   final _moved = <String>{};
   final folded = <String>{};
-  late final _switch = AnimationController(vsync: this, value: 1);
-  Duration get _switchDuration =>
-      _libraryDuration(context, const Duration(milliseconds: 180));
   final _target = ValueNotifier<String?>(null);
   final _pointer = ValueNotifier(Offset.zero);
   late List<_InstanceGroup> _groups;
@@ -81,9 +81,6 @@ class _InstanceGroupsState extends State<_InstanceGroups>
     if (_change.isAnimating && _change.duration != duration) {
       _change.value = 1;
       _finishChange();
-    }
-    if (_switch.isAnimating && _switch.duration != _switchDuration) {
-      _switch.value = 1;
     }
   }
 
@@ -148,22 +145,12 @@ class _InstanceGroupsState extends State<_InstanceGroups>
             (oldWidget.layouts[row.id]?.group ?? '') != groupOf(row)) {
       _stopDrag();
     }
-    if (widget.grid != oldWidget.grid) {
-      final duration = _switchDuration;
-      if (duration == Duration.zero) {
-        _switch.value = 1;
-      } else {
-        _switch.duration = duration;
-        _switch.forward(from: .2);
-      }
-    }
   }
 
   @override
   void dispose() {
     _scroller?.stopAutoScroll();
     _change.dispose();
-    _switch.dispose();
     _target.dispose();
     _pointer.dispose();
     super.dispose();
@@ -260,107 +247,209 @@ class _InstanceGroupsState extends State<_InstanceGroups>
   @override
   Widget build(BuildContext context) {
     final colors = context.colorScheme;
-    final space = context.dependOnInheritedWidgetOfExactType<_GridSpace>()!;
-    return LayoutBuilder(
-      builder: (context, bounds) {
-        final grid = widget.grid;
-        final scaler = MediaQuery.textScalerOf(context);
-        final title = grid ? AppTextStyle.footnote : AppTextStyle.subheadline;
-        final subtitle = grid ? AppTextStyle.caption1 : AppTextStyle.footnote;
-        double line(AppTextStyle style) =>
-            (scaler.scale(style.size) * style.leading / style.size)
-                .ceilToDouble();
-        final extent = grid
-            ? 100 + 2 * line(title) + line(subtitle)
-            : math.max(66.0, 24 + line(title) + line(subtitle));
-        final header = math.max(50.0, 24 + line(AppTextStyle.callout));
-        _paired = !grid && bounds.maxWidth >= 640 && _groups.length > 1;
-        for (final (index, group) in _groups.indexed) {
-          group.lane = _paired ? index % 2 : 0;
-        }
-        final layout = _GroupGrid(
-          space: space,
-          width: _paired ? (bounds.maxWidth - 12) / 2 : bounds.maxWidth,
-          stride: extent + 8,
-          grid: grid,
-          rtl: Directionality.of(context) == TextDirection.rtl,
-        );
-        Widget section(_InstanceGroup group) => _InstanceSection(
-          key: ValueKey((group.name, group.rows.isEmpty)),
-          owner: this,
-          group: group,
-          layout: layout,
-          header: header,
-        );
-        return Stack(
-          fit: StackFit.expand,
-          clipBehavior: Clip.none,
-          children: [
-            FadedScroll(
-              fadeTop: false,
-              child: CustomScrollView(
-                key: PageStorageKey(('instances', widget.archived)),
-                controller: widget.controller,
-                slivers: [
-                  if (_emptyTarget case final target?) section(target),
-                  if (_paired)
-                    SliverCrossAxisGroup(
-                      slivers: [
-                        for (final lane in [0, 1])
-                          SliverPadding(
-                            padding: EdgeInsets.only(
-                              left: lane == 1 ? 6 : 0,
-                              right: lane == 0 ? 6 : 0,
-                            ),
-                            sliver: SliverMainAxisGroup(
-                              slivers: [
-                                for (final group in _groups)
-                                  if (group.lane == lane) section(group),
-                              ],
-                            ),
-                          ),
-                      ],
-                    )
-                  else
-                    for (final group in _groups) section(group),
-                  const SliverToBoxAdapter(child: SizedBox(height: 90)),
-                ],
-              ),
-            ),
-            if (_drag case final row?)
-              ValueListenableBuilder(
-                valueListenable: _pointer,
-                child: IgnorePointer(
-                  child: ExcludeSemantics(
-                    child: DecoratedBox(
-                      decoration: ShapeDecoration(
-                        color: SurfaceLevel.floatingOf(colors).colorOf(colors),
-                        shape: AppShape.md,
-                        shadows: [
-                          BoxShadow(
-                            color: colors.shadow.withValues(alpha: .18),
-                            blurRadius: 14,
-                            offset: const Offset(0, 4),
-                          ),
-                        ],
+    return Stack(
+      fit: StackFit.expand,
+      clipBehavior: Clip.none,
+      children: [
+        _GroupViewport(
+          grid: widget.grid,
+          controller: widget.controller,
+          storageKey: PageStorageKey(('instances', widget.archived)),
+          count: _groups.length,
+          onLayout: (layout, paired) => _paired = paired,
+          leading: _emptyTarget == null
+              ? null
+              : (layout, header) => section(_ungroup, layout, header),
+          section: (index, lane, layout, header) {
+            final group = _groups[index]..lane = lane;
+            return section(group, layout, header);
+          },
+        ),
+        if (_drag case final row?)
+          ValueListenableBuilder(
+            valueListenable: _pointer,
+            child: IgnorePointer(
+              child: ExcludeSemantics(
+                child: DecoratedBox(
+                  decoration: ShapeDecoration(
+                    color: SurfaceLevel.floatingOf(colors).colorOf(colors),
+                    shape: AppShape.md,
+                    shadows: [
+                      BoxShadow(
+                        color: colors.shadow.withValues(alpha: .18),
+                        blurRadius: 14,
+                        offset: const Offset(0, 4),
                       ),
-                      child: Padding(
-                        padding: const EdgeInsets.all(8),
-                        child: InstanceIcon(
-                          iconOf(row),
-                          size: 44,
-                          preview: _preview,
-                        ),
-                      ),
+                    ],
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: InstanceIcon(
+                      iconOf(row),
+                      size: 44,
+                      preview: _preview,
                     ),
                   ),
                 ),
-                builder: (_, point, child) => Positioned(
-                  left: point.dx - 30,
-                  top: point.dy < 70 ? point.dy + 10 : point.dy - 70,
-                  child: child!,
-                ),
               ),
+            ),
+            builder: (_, point, child) => Positioned(
+              left: point.dx - 30,
+              top: point.dy < 70 ? point.dy + 10 : point.dy - 70,
+              child: child!,
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget section(_InstanceGroup group, _GroupGrid layout, double header) {
+    final name = group.name;
+    return _LibrarySection(
+      key: ValueKey((name, group.rows.isEmpty)),
+      bounds: group,
+      title: name.isEmpty ? t.library.ungrouped : name,
+      count: group.rows.length,
+      header: header,
+      layout: layout,
+      scroll: widget.controller,
+      folded: () => folded.contains(name),
+      toggle: () {
+        if (!folded.remove(name)) folded.add(name);
+      },
+      leaving: group.leaving,
+      visibility: group.leaving
+          ? ReverseAnimation(_change)
+          : group.entering
+          ? _change
+          : null,
+      keepMounted: _drag != null && groupOf(_drag!) == name,
+      target: _target,
+      targetName: name,
+      onMenu:
+          name.isEmpty ||
+              widget.archived ||
+              widget.selection != null ||
+              widget.locked
+          ? null
+          : (point) => widget.onGroupMenu(name, point),
+      id: (i) => group.rows[i].id,
+      tile: (i) {
+        final row = group.rows[i];
+        final tile = _InstanceTile(owner: this, row: row);
+        return _moved.contains(row.id) && !group.entering
+            ? FadeTransition(opacity: _change, child: tile)
+            : tile;
+      },
+    );
+  }
+}
+
+class _GroupViewport extends StatefulWidget {
+  const _GroupViewport({
+    required this.grid,
+    required this.controller,
+    required this.count,
+    required this.section,
+    required this.onLayout,
+    this.leading,
+    this.storageKey,
+    this.filter,
+  });
+  final String? filter;
+  final bool grid;
+  final ScrollController controller;
+  final Key? storageKey;
+  final int count;
+  final Widget Function(int, int, _GroupGrid, double) section;
+  final Widget Function(_GroupGrid, double)? leading;
+  final void Function(_GroupGrid, bool) onLayout;
+
+  @override
+  State<_GroupViewport> createState() => _GroupViewportState();
+}
+
+class _GroupViewportState extends State<_GroupViewport>
+    with SingleTickerProviderStateMixin {
+  late final _switch = AnimationController(vsync: this, value: 1);
+  Duration get _duration =>
+      _libraryDuration(context, const Duration(milliseconds: 180));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_switch.isAnimating && _switch.duration != _duration) _switch.value = 1;
+  }
+
+  @override
+  void didUpdateWidget(_GroupViewport oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if ((widget.grid != oldWidget.grid || widget.filter != oldWidget.filter) &&
+        _duration != Duration.zero) {
+      _switch.duration = _duration;
+      _switch.forward(from: .2);
+    }
+  }
+
+  @override
+  void dispose() {
+    _switch.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final space = context.dependOnInheritedWidgetOfExactType<_GridSpace>()!;
+    final grid = widget.grid;
+    final scaler = MediaQuery.textScalerOf(context);
+    double line(AppTextStyle style) =>
+        (scaler.scale(style.size) * style.leading / style.size).ceilToDouble();
+    final extent = grid
+        ? 100 + 2 * line(AppTextStyle.footnote) + line(AppTextStyle.caption1)
+        : math.max(
+            66.0,
+            24 + line(AppTextStyle.subheadline) + line(AppTextStyle.footnote),
+          );
+    final header = math.max(50.0, 24 + line(AppTextStyle.callout));
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final paired = !grid && bounds.maxWidth >= 640 && widget.count > 1;
+        final layout = _GroupGrid(
+          space: space,
+          width: paired ? (bounds.maxWidth - 12) / 2 : bounds.maxWidth,
+          stride: extent + 8,
+          grid: grid,
+          rtl: Directionality.of(context) == TextDirection.rtl,
+          visibility: _switch,
+        );
+        widget.onLayout(layout, paired);
+        return CustomScrollView(
+          key: widget.storageKey,
+          controller: widget.controller,
+          slivers: [
+            if (widget.leading case final leading?) leading(layout, header),
+            if (paired)
+              SliverCrossAxisGroup(
+                slivers: [
+                  for (final lane in [0, 1])
+                    SliverPadding(
+                      padding: EdgeInsets.only(
+                        left: lane == 1 ? 6 : 0,
+                        right: lane == 0 ? 6 : 0,
+                      ),
+                      sliver: SliverMainAxisGroup(
+                        slivers: [
+                          for (var i = lane; i < widget.count; i += 2)
+                            widget.section(i, lane, layout, header),
+                        ],
+                      ),
+                    ),
+                ],
+              )
+            else
+              for (var i = 0; i < widget.count; i++)
+                widget.section(i, 0, layout, header),
+            const SliverToBoxAdapter(child: SizedBox(height: 90)),
           ],
         );
       },
@@ -375,7 +464,8 @@ class _GroupGrid extends SliverGridDelegate implements SliverGridLayout {
     required _GridSpace space,
     required double width,
     required this.stride,
-    required bool grid,
+    required this.visibility,
+    required this.grid,
     required this.rtl,
   }) {
     if (!grid) {
@@ -397,7 +487,8 @@ class _GroupGrid extends SliverGridDelegate implements SliverGridLayout {
   }
 
   final double stride;
-  final bool rtl;
+  final Animation<double> visibility;
+  final bool grid, rtl;
   late final int wide, narrow;
   late final double t, start, end, pitch, shift;
 
@@ -470,34 +561,120 @@ class _GroupGrid extends SliverGridDelegate implements SliverGridLayout {
       math.max(0, _lowerBound(scrollOffset) - 1);
 }
 
-class _InstanceSection extends StatefulWidget {
-  const _InstanceSection({
-    required super.key,
-    required this.owner,
-    required this.group,
-    required this.layout,
-    required this.header,
-  });
-  final _InstanceGroupsState owner;
-  final _InstanceGroup group;
-  final _GroupGrid layout;
-  final double header;
+// A local scroll offset keeps the lazy grid alive across both ends of a fold.
+// Only its revealed extent contributes to the surrounding viewport.
+class _SectionRows extends SingleChildRenderObjectWidget {
+  const _SectionRows({
+    required this.extent,
+    required this.hidden,
+    required Widget sliver,
+  }) : super(child: sliver);
+  final double extent, hidden;
 
   @override
-  State<_InstanceSection> createState() => _InstanceSectionState();
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderSectionRows(extent, hidden);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderSectionRows renderObject,
+  ) {
+    renderObject.update(extent, hidden);
+  }
 }
 
-class _InstanceSectionState extends State<_InstanceSection>
-    with SingleTickerProviderStateMixin {
-  _InstanceGroup get group => widget.group;
-  bool get open =>
-      !group.leaving &&
-      group.rows.isNotEmpty &&
-      !widget.owner.folded.contains(group.name);
-  late final _unfold = AnimationController(vsync: this, value: open ? 1 : 0)
-    ..addStatusListener(_status);
+class _RenderSectionRows extends RenderProxySliver {
+  _RenderSectionRows(this._extent, this._hidden);
+  double _extent, _hidden;
 
-  ScrollController? _slice;
+  void update(double extent, double hidden) {
+    if (_extent == extent && _hidden == hidden) return;
+    _extent = extent;
+    _hidden = hidden;
+    markNeedsLayout();
+  }
+
+  @override
+  void performLayout() {
+    child!.layout(
+      _hidden == 0
+          ? constraints
+          : constraints.copyWith(
+              scrollOffset: constraints.scrollOffset + _hidden,
+            ),
+      parentUsesSize: true,
+    );
+    geometry = SliverGeometry(
+      scrollExtent: _extent,
+      paintExtent: calculatePaintOffset(constraints, from: 0, to: _extent),
+      maxPaintExtent: _extent,
+      cacheExtent: calculateCacheOffset(constraints, from: 0, to: _extent),
+      hasVisualOverflow: true,
+    );
+  }
+}
+
+// Keep the whole heading inside the rounded shape while the next section
+// pushes it out. The viewport, not a shrinking radius, clips the departing edge.
+class _SectionClip extends CustomClipper<RRect> {
+  const _SectionClip(this.top);
+  final double top;
+
+  @override
+  RRect getClip(Size size) =>
+      AppRadius.xl.toRRect(Rect.fromLTRB(0, top, size.width, size.height));
+
+  @override
+  bool shouldReclip(_SectionClip oldClipper) => top != oldClipper.top;
+}
+
+class _LibrarySection extends StatefulWidget {
+  const _LibrarySection({
+    required super.key,
+    required this.bounds,
+    required this.title,
+    required this.count,
+    required this.header,
+    required this.layout,
+    required this.scroll,
+    required this.folded,
+    required this.toggle,
+    required this.id,
+    required this.tile,
+    this.leaving = false,
+    this.keepMounted = false,
+    this.visibility,
+    this.target,
+    this.targetName,
+    this.onMenu,
+  });
+  final _SectionBounds bounds;
+  final String title;
+  final int count;
+  final double header;
+  final _GroupGrid layout;
+  final ScrollController scroll;
+  final bool Function() folded;
+  final VoidCallback toggle;
+  final String Function(int) id;
+  final Widget Function(int) tile;
+  final bool leaving, keepMounted;
+  final Animation<double>? visibility;
+  final ValueListenable<String?>? target;
+  final String? targetName;
+  final ValueChanged<Offset>? onMenu;
+
+  @override
+  State<_LibrarySection> createState() => _LibrarySectionState();
+}
+
+class _LibrarySectionState extends State<_LibrarySection>
+    with SingleTickerProviderStateMixin {
+  bool get open => !widget.leaving && widget.count > 0 && !widget.folded();
+  late final _unfold = AnimationController(vsync: this, value: open ? 1 : 0);
+  double _skipped = 0;
+  double _reversal = 1;
   bool get _animate => !Motion.fadesOnly(context) && !context.disableAnimations;
 
   @override
@@ -507,115 +684,91 @@ class _InstanceSectionState extends State<_InstanceSection>
   }
 
   @override
-  void didUpdateWidget(_InstanceSection oldWidget) {
+  void didUpdateWidget(_LibrarySection oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (group.leaving &&
-        !_unfold.isDismissed &&
-        _unfold.status != AnimationStatus.reverse) {
-      UnfoldMotion.run(_unfold, open: false, animate: _animate);
+    if (widget.leaving != oldWidget.leaving) {
+      UnfoldMotion.run(_unfold, open: open, animate: _animate);
     }
-  }
-
-  void _status(AnimationStatus status) {
-    if (status.isAnimating) return;
-    _slice?.dispose();
-    _slice = null;
-    setState(() {});
   }
 
   @override
   void dispose() {
-    _slice?.dispose();
     _unfold.dispose();
     super.dispose();
   }
 
   void _toggle() {
-    final scroll = widget.owner.widget.controller;
-    final animate = _animate;
-    // Fold the visible slice under its pinned heading, not the first screen
-    // of rows. Removing the scrolled-off prefix keeps the next group in place.
-    if (open && scroll.offset > group.top && !_unfold.isAnimating) {
-      if (animate) {
-        _slice = ScrollController(
-          initialScrollOffset: scroll.offset - group.top,
-          keepScrollOffset: false,
-        );
-      }
-      scroll.jumpTo(group.top);
+    final scroll = widget.scroll;
+    final top = widget.bounds.top;
+    // Fold from the visible row. If reversed, unwind that offset continuously.
+    if (!_unfold.isAnimating) {
+      _skipped = open ? math.max(0, scroll.offset - top) : 0;
+      _reversal = 1;
+      if (_skipped > 0) scroll.jumpTo(top);
+    } else if (!open && _skipped > 0) {
+      _reversal = math.min(_reversal, _unfold.value);
     }
-    setState(() {
-      final folded = widget.owner.folded;
-      if (!folded.remove(group.name)) folded.add(group.name);
-      UnfoldMotion.run(_unfold, open: open, animate: animate);
-    });
+    setState(widget.toggle);
+    UnfoldMotion.run(_unfold, open: open, animate: _animate);
   }
 
-  Widget _header(Color fill) {
+  Widget _header() {
     final colors = context.colorScheme;
-    final empty = group.rows.isEmpty;
+    final empty = widget.count == 0;
     final duration = _libraryDuration(context);
-    final view = widget.owner.widget;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onSecondaryTapUp:
-          group.name.isEmpty ||
-              view.archived ||
-              view.selection != null ||
-              view.locked
+      onSecondaryTapUp: widget.onMenu == null
           ? null
-          : (event) => view.onGroupMenu(group.name, event.globalPosition),
+          : (event) => widget.onMenu!(event.globalPosition),
       child: SizedBox(
         height: widget.header,
         child: Semantics(
           header: true,
           expanded: empty ? null : open,
-          child: ColoredBox(
-            color: fill,
-            child: Padding(
-              padding: const EdgeInsets.all(4),
-              child: ChoiceSurface(
-                shape: AppShape.all(AppCorner.xl - 4),
-                fill: Colors.transparent,
-                inert: empty,
-                onPressed: empty ? null : _toggle,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Row(
-                  spacing: 8,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        group.name.isEmpty ? t.library.ungrouped : group.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppTextStyle.callout
-                            .of(context, emphasized: true)
-                            .copyWith(color: colors.onSurface),
+          child: Padding(
+            padding: const EdgeInsets.all(4),
+            child: ChoiceSurface(
+              shape: AppShape.all(AppCorner.xl - 4),
+              fill: Colors.transparent,
+              inert: empty,
+              onPressed: empty ? null : _toggle,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Row(
+                spacing: 8,
+                children: [
+                  Expanded(
+                    child: Text(
+                      widget.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyle.callout
+                          .of(context, emphasized: true)
+                          .copyWith(color: colors.onSurface),
+                    ),
+                  ),
+                  AnimatedSwitcher(
+                    key: ValueKey(duration),
+                    duration: duration,
+                    child: Text(
+                      '${widget.count}',
+                      key: ValueKey(widget.count),
+                      style: AppTextStyle.footnote
+                          .of(context)
+                          .toTabular
+                          .copyWith(color: colors.onSurfaceVariant),
+                    ),
+                  ),
+                  if (!empty)
+                    RotationTransition(
+                      turns: _unfold.drive(UnfoldMotion.chevronTurns),
+                      child: GlyphIcon(
+                        Glyphs.chevronDown,
+                        size: 18,
+                        color: colors.onSurfaceVariant,
                       ),
                     ),
-                    AnimatedSwitcher(
-                      key: ValueKey(duration),
-                      duration: duration,
-                      child: Text(
-                        '${group.rows.length}',
-                        key: ValueKey(group.rows.length),
-                        style: AppTextStyle.footnote
-                            .of(context)
-                            .toTabular
-                            .copyWith(color: colors.onSurfaceVariant),
-                      ),
-                    ),
-                    if (!empty)
-                      RotationTransition(
-                        turns: _unfold.drive(UnfoldMotion.chevronTurns),
-                        child: GlyphIcon(
-                          Glyphs.chevronDown,
-                          size: 18,
-                          color: colors.onSurfaceVariant,
-                        ),
-                      ),
-                  ],
-                ),
+                ],
               ),
             ),
           ),
@@ -624,129 +777,169 @@ class _InstanceSectionState extends State<_InstanceSection>
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final owner = widget.owner;
-    final rows = group.rows;
-    final stride = widget.layout.stride;
-    final height = widget.layout.computeMaxScrollOffset(rows.length);
-    final moving = _unfold.isAnimating;
-    final skipped = _slice?.initialScrollOffset ?? 0;
-    final shown = moving
-        ? (height - skipped).clamp(
-            0.0,
-            MediaQuery.sizeOf(context).height + stride,
-          )
-        : height;
-    final grid = SliverPadding(
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      sliver: SliverGrid.builder(
-        gridDelegate: widget.layout,
-        itemCount: rows.length,
-        itemBuilder: (_, index) {
-          final row = rows[index];
-          final opacity = widget.layout.opacity(index);
-          final tile = _InstanceTile(owner: owner, row: row);
-          return Padding(
-            key: ValueKey(row.id),
-            padding: const EdgeInsets.only(bottom: 8),
-            child: IgnorePointer(
-              ignoring: opacity < .5,
-              child: Opacity(
-                opacity: opacity,
-                child: owner._moved.contains(row.id) && !group.entering
-                    ? FadeTransition(opacity: owner._change, child: tile)
-                    : tile,
-              ),
-            ),
-          );
-        },
-      ),
-    );
+  Widget _surface(Widget header, Color card, double floating, double lift) {
     final colors = context.colorScheme;
-    final card = SurfaceLevel.card.colorOf(colors);
-    final highlight = context.motionDuration(const Duration(milliseconds: 130));
-    final animateHighlight =
-        !Motion.fadesOnly(context) && highlight != Duration.zero;
-    final Widget header = ValueListenableBuilder(
-      valueListenable: owner._target,
-      builder: (_, target, _) {
-        final fill = target == group.name ? colors.primaryContainer : card;
-        if (!animateHighlight) return _header(fill);
-        return TweenAnimationBuilder<Color?>(
-          tween: ColorTween(end: fill),
-          duration: highlight,
-          builder: (_, color, _) => _header(color ?? card),
+    final raised = Color.lerp(
+      card,
+      SurfaceLevel.floatingOf(colors).colorOf(colors),
+      floating,
+    )!;
+    final shadow = colors.brightness == Brightness.dark ? lift * 3 : lift;
+    final shape = AppShape.vertical(
+      top: AppCorner.xl,
+      bottom: AppCorner.xl * floating,
+    );
+    Widget surface(Color fill) => DecoratedBox(
+      decoration: ShapeDecoration(
+        color: fill,
+        shape: shape,
+        shadows: lift == 0
+            ? null
+            : [
+                BoxShadow(
+                  color: colors.shadow.withValues(alpha: .08 * shadow),
+                  blurRadius: 16,
+                  offset: const Offset(0, 4),
+                ),
+                BoxShadow(
+                  color: colors.shadow.withValues(alpha: .04 * shadow),
+                  blurRadius: 3,
+                  offset: const Offset(0, 1),
+                ),
+              ],
+      ),
+      child: header,
+    );
+    final target = widget.target;
+    if (target == null) return surface(raised);
+    return ValueListenableBuilder(
+      valueListenable: target,
+      builder: (_, name, _) {
+        final active = name == widget.targetName;
+        if (!_animate) {
+          return surface(active ? colors.primaryContainer : raised);
+        }
+        return TweenAnimationBuilder<double>(
+          tween: Tween(end: active ? 1.0 : 0.0),
+          duration: context.motionDuration(const Duration(milliseconds: 130)),
+          builder: (_, amount, _) =>
+              surface(Color.lerp(raised, colors.primaryContainer, amount)!),
         );
       },
     );
-    final section = SliverPadding(
-      padding: const EdgeInsets.only(bottom: 12),
-      sliver: SliverClipRRect(
-        borderRadius: AppRadius.xl,
-        sliver: DecoratedSliver(
-          decoration: BoxDecoration(color: card),
-          sliver: SliverMainAxisGroup(
-            slivers: [
-              PinnedHeaderSliver(
-                child: group.leaving ? IgnorePointer(child: header) : header,
-              ),
-              if (moving)
-                // Only the first viewport moves. The settled grid remains lazy for long groups.
-                SliverToBoxAdapter(
-                  child: FoldFade(
-                    progress: _unfold,
-                    child: SizeTransition(
-                      sizeFactor: _unfold,
-                      alignment: Alignment.bottomCenter,
-                      child: SizedBox(
-                        height: shown,
-                        child: IgnorePointer(
-                          child: CustomScrollView(
-                            primary: false,
-                            controller: _slice,
-                            physics: const NeverScrollableScrollPhysics(),
-                            slivers: [grid],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                )
-              else if (open)
-                SliverFadeTransition(opacity: owner._switch, sliver: grid),
-            ],
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final card = SurfaceLevel.card.colorOf(context.colorScheme);
+    final header = IgnorePointer(ignoring: widget.leaving, child: _header());
+    final layout = widget.layout;
+    final height = layout.computeMaxScrollOffset(widget.count);
+    return AnimatedBuilder(
+      animation: _unfold,
+      child: SliverFadeTransition(
+        opacity: layout.visibility,
+        sliver: SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          sliver: SliverGrid.builder(
+            gridDelegate: layout,
+            itemCount: widget.count,
+            itemBuilder: (_, index) {
+              final opacity = layout.opacity(index);
+              return Padding(
+                key: ValueKey(widget.id(index)),
+                padding: const EdgeInsets.only(bottom: 8),
+                child: IgnorePointer(
+                  ignoring: opacity < .5,
+                  child: Opacity(opacity: opacity, child: widget.tile(index)),
+                ),
+              );
+            },
           ),
         ),
       ),
-    );
-    return SliverLayoutBuilder(
-      builder: (_, constraints) {
-        group.top = constraints.precedingScrollExtent;
-        group.bottom = group.top + widget.header + shown * _unfold.value;
-        // A grid normally builds its first tile even when completely offscreen.
-        final beyondCache =
-            constraints.remainingCacheExtent <= 0 ||
-            constraints.scrollOffset + constraints.cacheOrigin >=
-                group.bottom - group.top;
-        if (beyondCache &&
-            !moving &&
-            (owner._drag == null ||
-                owner.groupOf(owner._drag!) != group.name)) {
-          return SliverPadding(
-            padding: EdgeInsets.only(bottom: group.bottom - group.top + 12),
-          );
-        }
-        if (group.leaving) {
-          return SliverFadeTransition(
-            opacity: ReverseAnimation(owner._change),
-            sliver: section,
-          );
-        }
-        if (group.entering) {
-          return SliverFadeTransition(opacity: owner._change, sliver: section);
-        }
-        return section;
+      builder: (_, grid) {
+        final t = _unfold.value;
+        final skipped = _unfold.isCompleted
+            ? 0.0
+            : _skipped.clamp(0.0, height) *
+                  (_reversal == 1
+                      ? 1
+                      : math.min(1.0, (1 - t) / (1 - _reversal)));
+        final remaining = height - skipped;
+        final shown = remaining * t;
+        final total = widget.header + shown;
+        Widget? heading;
+        (double, double)? previous;
+        return SliverLayoutBuilder(
+          builder: (_, constraints) {
+            final bounds = widget.bounds;
+            bounds.top = constraints.precedingScrollExtent;
+            bounds.bottom = bounds.top + total;
+            if (!widget.keepMounted &&
+                (constraints.remainingCacheExtent <= 0 ||
+                    constraints.scrollOffset + constraints.cacheOrigin >=
+                        total)) {
+              return SliverPadding(
+                padding: EdgeInsets.only(bottom: total + 12),
+              );
+            }
+            // A sparse final grid row must not appear before the first row.
+            // Lists slide as a block, limited to the visible viewport.
+            final travel = layout.grid
+                ? math.min(remaining, AppCorner.xl)
+                : math.max(
+                    0.0,
+                    math.min(remaining, constraints.viewportMainAxisExtent) -
+                        layout.stride * .5,
+                  );
+            final offset = constraints.scrollOffset;
+            final floating = math.max(1 - t, (offset / 16).clamp(0.0, 1.0));
+            final lift = (math.min(offset, shown - offset) / 16).clamp(
+              0.0,
+              1.0,
+            );
+            if (previous != (floating, lift)) {
+              previous = (floating, lift);
+              heading = PinnedHeaderSliver(
+                child: _surface(header, card, floating, lift),
+              );
+            }
+            final section = SliverPadding(
+              padding: const EdgeInsets.only(bottom: 12),
+              sliver: SectionEdge(
+                header: widget.header,
+                sliver: SliverClipRRect(
+                  clipper: _SectionClip(
+                    math.min(shown, constraints.scrollOffset),
+                  ),
+                  clipOverlap: ClipOverlapBehavior.none,
+                  sliver: DecoratedSliver(
+                    decoration: BoxDecoration(color: card),
+                    sliver: SliverMainAxisGroup(
+                      slivers: [
+                        heading!,
+                        if (!_unfold.isDismissed)
+                          _SectionRows(
+                            extent: shown,
+                            hidden: skipped + travel * (1 - t),
+                            sliver: SliverIgnorePointer(
+                              ignoring: _unfold.isAnimating,
+                              sliver: grid,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+            final visibility = widget.visibility;
+            return visibility == null
+                ? section
+                : SliverFadeTransition(opacity: visibility, sliver: section);
+          },
+        );
       },
     );
   }

@@ -674,6 +674,113 @@ void main() {
     },
   );
 
+  Future<void> loadInstanceIcons(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox());
+    final context = tester.element(find.byType(SizedBox));
+    await tester.runAsync(() async {
+      final layouts = await bridge.crateApiInstanceLayouts(preview: false);
+      await Future.wait([
+        for (final icon in layouts.map((row) => row.icon).toSet())
+          precacheImage(AssetImage('assets/icons/$icon.png'), context),
+      ]);
+    });
+  }
+
+  testWidgets(
+    'a pinned group keeps its height through handoff in both layouts',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1000, 670);
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        bridge.instances = [];
+        bridge.groups.clear();
+        bridge.recovery = null;
+      });
+      bridge.recovery = const [];
+      bridge.instances = [
+        for (var i = 0; i < 54; i++)
+          Instance(
+            id: '$i',
+            name: 'Map $i',
+            version: '26.3',
+            loader: 'Vanilla',
+            archived: false,
+            pinned: false,
+            memoryMb: 2048,
+            lastPlayed: 0,
+          ),
+      ];
+      for (var i = 0; i < bridge.instances.length; i++) {
+        bridge.groups['$i'] = i < 9
+            ? 'Birch'
+            : i < 23
+            ? 'Dawn'
+            : 'Ice';
+      }
+      await loadInstanceIcons(tester);
+      await open(tester);
+      await tap(tester, find.text('Library'));
+      final heading = find.text('Birch');
+      double y(String label) => tester.getCenter(find.text(label)).dy;
+      final top = y('Birch');
+      final next = y('Dawn');
+      await tap(tester, heading);
+      final folded = y('Dawn');
+      await tester.tap(heading);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 45));
+      expect(y('Dawn'), inExclusiveRange(folded, next));
+      final firstRow = tester.element(find.text('Map 0'));
+      expect(y('Map 0'), inExclusiveRange(top, y('Dawn')));
+      await plyCheckpoint('grid opening');
+      await tester.pump(const Duration(milliseconds: 290));
+      expect(y('Dawn'), closeTo(next, 1));
+      await tester.pumpAndSettle();
+      expect(y('Dawn'), closeTo(next, .01));
+      expect(tester.element(find.text('Map 0')), same(firstRow));
+      for (final grid in [true, false]) {
+        if (!grid) await tap(tester, find.byTooltip(t.library.listView));
+        final scroll = Scrollable.of(tester.element(heading)).position;
+        final rows = grid ? next - folded : (y('Map 1') - y('Map 0')) * 9;
+        scroll.jumpTo(grid ? 54 : 34);
+        await tester.pumpAndSettle();
+        expect(y('Birch'), top);
+        await plyCheckpoint(
+          grid ? 'grid under title' : 'paired list under title',
+        );
+        scroll.jumpTo(rows);
+        await tester.pumpAndSettle();
+        expect(y('Birch'), closeTo(top, .01));
+        scroll.jumpTo(rows + 18);
+        await tester.pumpAndSettle();
+        expect(y('Birch'), closeTo(top - 18, .01));
+        if (!grid) expect(y('Dawn'), top);
+        await plyCheckpoint(grid ? 'grid leaving' : 'paired list leaving');
+        scroll.jumpTo(0);
+        await tester.pumpAndSettle();
+      }
+      tester.view.physicalSize = const Size(620, 700);
+      await tester.pumpAndSettle();
+      final single = Scrollable.of(tester.element(heading)).position;
+      single.jumpTo(180);
+      await tester.pumpAndSettle();
+      final visible = y('Map 4');
+      await tester.tap(heading);
+      await tester.pump();
+      expect(y('Map 4'), closeTo(visible, .01));
+      await tester.pump(const Duration(milliseconds: 70));
+      await tester.tap(heading);
+      await tester.pumpAndSettle();
+      expect(y('Map 0'), greaterThan(y('Birch')));
+      single.jumpTo(300);
+      await tester.pumpAndSettle();
+      expect(y('Dawn'), greaterThan(y('Map 8')));
+      await plyCheckpoint('single list after reversal');
+    },
+  );
+
   testWidgets(
     'grouped library keeps the source interactive during inspection',
     (tester) async {
@@ -720,18 +827,7 @@ void main() {
             ? 'Creative'
             : '';
       }
-      await tester.pumpWidget(const SizedBox());
-      final context = tester.element(find.byType(SizedBox));
-      await tester.runAsync(() async {
-        final layouts = await bridge.crateApiInstanceLayouts(preview: false);
-        await Future.wait([
-          for (final layout in layouts)
-            precacheImage(
-              AssetImage('assets/icons/${layout.icon}.png'),
-              context,
-            ),
-        ]);
-      });
+      await loadInstanceIcons(tester);
       await open(tester);
       expect(find.byTooltip(t.library.searchInstances), findsNothing);
       await tap(tester, find.text('Library'));

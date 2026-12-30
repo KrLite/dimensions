@@ -10,15 +10,13 @@ import 'motion.dart';
 
 /// Fades only the edges with more content beyond the viewport.
 class FadedScroll extends SingleChildRenderObjectWidget {
-  const FadedScroll({super.key, required super.child, this.fadeTop = true})
-    : _lineDirection = null;
-  final bool fadeTop;
+  const FadedScroll({super.key, required super.child}) : _lineDirection = null;
 
   const FadedScroll._line(
     this._lineDirection, {
     required super.key,
     required super.child,
-  }) : fadeTop = true;
+  });
 
   final TextDirection? _lineDirection;
 
@@ -41,13 +39,9 @@ class _FadeElement extends SingleChildRenderObjectElement
     final fade = renderObject as _RenderFade;
     switch (notification) {
       case ScrollMetricsNotification(depth: 0, :final metrics, :final context):
-        fade.update(
-          metrics,
-          (widget as FadedScroll).fadeTop,
-          context.findRenderObject(),
-        );
+        fade.update(metrics, context.findRenderObject());
       case ScrollUpdateNotification(depth: 0, :final metrics):
-        fade.update(metrics, (widget as FadedScroll).fadeTop);
+        fade.update(metrics);
     }
     return false;
   }
@@ -72,17 +66,13 @@ class _RenderFade extends RenderProxyBox {
   RenderObject? _source;
   bool _dirty = true;
 
-  void update(ScrollMetrics metrics, bool fadeTop, [RenderObject? source]) {
+  void update(ScrollMetrics metrics, [RenderObject? source]) {
     if (metrics.axis != (_vertical ? Axis.vertical : Axis.horizontal)) return;
     if (source != null) _source = source;
     final reversed = axisDirectionIsReversed(metrics.axisDirection);
     final before = math.min(_width, metrics.extentBefore);
     final after = math.min(_width, metrics.extentAfter);
-    final start = !(fadeTop)
-        ? 0.0
-        : reversed
-        ? after
-        : before;
+    final start = reversed ? after : before;
     final end = reversed ? before : after;
     if (start == _start && end == _end) return;
     _start = start;
@@ -135,39 +125,64 @@ class _RenderFade extends RenderProxyBox {
   }
 }
 
-class FoldFade extends StatelessWidget {
-  static final _stops = [
-    for (var i = 0; i <= _RenderFade._steps; i++) i / _RenderFade._steps,
-  ];
-  const FoldFade({super.key, required this.progress, required this.child});
-  final Animation<double> progress;
-  final Widget child;
+/// Only a heading being pushed offscreen fades. Rows scroll under a solid card.
+class SectionEdge extends SingleChildRenderObjectWidget {
+  const SectionEdge({super.key, required this.header, required Widget sliver})
+    : super(child: sliver);
+  final double header;
 
   @override
-  Widget build(BuildContext context) => ShaderMask(
-    blendMode: BlendMode.dstIn,
-    shaderCallback: (bounds) {
-      final depth = math.min(40.0, bounds.height / 2);
-      final start =
-          -depth *
-          const Interval(
-            .72,
-            1,
-            curve: Curves.easeInOut,
-          ).transform(progress.value.clamp(0.0, 1.0));
-      return ui.Gradient.linear(
-        Offset(0, start),
-        Offset(0, start + depth),
-        _ramp,
-        _stops,
-      );
-    },
-    child: child,
-  );
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderSectionEdge(header);
+
+  @override
+  void updateRenderObject(BuildContext context, RenderObject renderObject) {
+    (renderObject as _RenderSectionEdge).header = header;
+  }
+}
+
+class _RenderSectionEdge extends RenderProxySliver {
+  _RenderSectionEdge(this._header);
+  double _header;
+  set header(double value) {
+    if (value == _header) return;
+    _header = value;
+    markNeedsPaint();
+  }
 
   static final _ramp = _RenderFade._colors
       .take(_RenderFade._steps + 1)
       .toList();
+  static final _stops = [
+    for (var i = 0; i <= _RenderFade._steps; i++) i / _RenderFade._steps,
+  ];
+
+  @override
+  bool get alwaysNeedsCompositing => true;
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final remaining = geometry!.scrollExtent - constraints.scrollOffset;
+    if (remaining >= _header) {
+      layer = null;
+      super.paint(context, offset);
+      return;
+    }
+    // Bring the ramp in with the departing capsule, then hold it at the edge.
+    final depth = _header * .65;
+    final end = math.min(depth, (_header - remaining) * 1.6);
+    final mask = (layer ??= ShaderMaskLayer()) as ShaderMaskLayer;
+    mask.shader = ui.Gradient.linear(
+      Offset(0, end - depth),
+      Offset(0, end),
+      _ramp,
+      _stops,
+    );
+    mask.maskRect =
+        offset & Size(constraints.crossAxisExtent, geometry!.paintExtent);
+    mask.blendMode = BlendMode.dstIn;
+    context.pushLayer(mask, super.paint, offset);
+  }
 }
 
 class MarqueeLine extends StatelessWidget {

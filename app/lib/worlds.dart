@@ -102,7 +102,7 @@ class _WorldsState extends State<_Worlds> {
     String label(Instance row) =>
         duplicates.contains(row.name) ? '${row.name} (${row.id})' : row.name;
     Instance? selected = world.backup ? source : null;
-    return showFloatingDialog<Instance>(
+    return showAppDialog<Instance>(
       context: context,
       child: StatefulBuilder(
         builder: (context, update) => AlertDialog(
@@ -209,7 +209,7 @@ class _WorldsState extends State<_Worlds> {
 
   Widget actions(World world, bool canCopy) {
     if (working == world) {
-      return ActivityIndicator(size: 20, semanticLabel: t.worlds.copying);
+      return AppActivity(size: 20, semanticLabel: t.worlds.copying);
     }
     final disabled = widget.locked || working != null;
     final name = world.name == world.folder
@@ -261,10 +261,7 @@ class _WorldsState extends State<_Worlds> {
   Widget list(AsyncSnapshot<List<World>> snapshot, double width) {
     if (snapshot.connectionState != ConnectionState.done) {
       return Center(
-        child: ActivityIndicator(
-          size: 22,
-          semanticLabel: t.worlds.loadingWorlds,
-        ),
+        child: AppActivity(size: 22, semanticLabel: t.worlds.loadingWorlds),
       );
     }
     if (snapshot.error case final error?) {

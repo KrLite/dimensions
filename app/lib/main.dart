@@ -105,37 +105,46 @@ class DimensionsApp extends StatelessWidget {
     builder: (context, config, workspace) {
       final seed = _currentSeed(config);
       final locale = TranslationProvider.of(context).locale;
-      return PrismApp(
-        liquidGlass: LiquidGlassQuality.standard,
-        locale: locale.flutterLocale,
-        theme: appTheme(Brightness.light, seed: seed),
-        darkTheme: appTheme(Brightness.dark, seed: seed),
-        themeMode: ThemeMode.values.byName(config?.appearance ?? 'system'),
-        title: _preview ? t.app.dimensionsPreview : 'Dimensions',
-        debugShowCheckedModeBanner: false,
-        supportedLocales: AppLocaleUtils.supportedLocales,
-        localizationsDelegates: const [
-          PrismStrings(),
-          GlobalWidgetsLocalizations.delegate,
-        ],
-        builder: (context, child) {
-          final media = MediaQuery.of(context);
-          final motion = media.disableAnimations
-              ? 'off'
-              : config?.motion ?? 'full';
-          return MediaQuery(
-            data: media.copyWith(disableAnimations: motion != 'full'),
-            child: Motion(
-              reduced: motion == 'reduced',
-              child: ViewScope(
-                size: media.size,
-                isMobile: false,
-                child: AccentPreview(child: child!),
+      return MediaQuery.fromView(
+        view: View.of(context),
+        child: Builder(
+          builder: (context) {
+            final media = MediaQuery.of(context);
+            final mode = media.disableAnimations
+                ? 'off'
+                : config?.motion ?? 'full';
+            return MediaQuery(
+              data: media.copyWith(disableAnimations: mode != 'full'),
+              child: Motion(
+                reduced: mode == 'reduced',
+                child: PrismApp(
+                  liquidGlass: LiquidGlassQuality.standard,
+                  locale: locale.flutterLocale,
+                  theme: appTheme(Brightness.light, seed: seed),
+                  darkTheme: appTheme(Brightness.dark, seed: seed),
+                  themeMode: ThemeMode.values.byName(
+                    config?.appearance ?? 'system',
+                  ),
+                  title: _preview ? t.app.dimensionsPreview : 'Dimensions',
+                  debugShowCheckedModeBanner: false,
+                  supportedLocales: AppLocaleUtils.supportedLocales,
+                  localizationsDelegates: const [
+                    PrismStrings(),
+                    GlobalWidgetsLocalizations.delegate,
+                  ],
+                  builder: (context, child) {
+                    return ViewScope(
+                      size: MediaQuery.sizeOf(context),
+                      isMobile: false,
+                      child: AccentPreview(child: child!),
+                    );
+                  },
+                  home: workspace,
+                ),
               ),
-            ),
-          );
-        },
-        home: workspace,
+            );
+          },
+        ),
       );
     },
   );
@@ -303,7 +312,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     lifecycle = AppLifecycleListener(
       onExitRequested: () async {
         final ready = await exitBarrier.canExit(
-          () => showFloatingDialog<void>(
+          () => showAppDialog<void>(
             context: context,
             child: AlertDialog(
               title: t.app.savingChanges,
@@ -329,7 +338,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
         final gradle = projectsKey.currentState;
         final building = gradle?.busy == true;
         if (!running && !busy && !building) return AppExitResponse.exit;
-        final leave = await showFloatingDialog<bool>(
+        final leave = await showAppDialog<bool>(
           context: context,
           child: AlertDialog(
             title: t.app.confirmQuit,
@@ -438,7 +447,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
 
   Widget startupView() {
     final failure = startup.error;
-    if (failure == null) return const Center(child: ActivityIndicator.page());
+    if (failure == null) return const Center(child: AppActivity.page());
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -830,7 +839,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
 
   void addOfflinePlayer() => guard(() async {
     var name = '';
-    final result = await showFloatingDialog<String>(
+    final result = await showAppDialog<String>(
       context: context,
       child: StatefulBuilder(
         builder: (context, update) {

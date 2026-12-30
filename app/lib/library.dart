@@ -531,7 +531,7 @@ class _LibraryState extends State<_Library> {
   }
 
   Future<void> assignGroup(List<String> ids) async {
-    final value = await showFloatingDialog<String>(
+    final value = await showAppDialog<String>(
       context: context,
       child: _GroupDialog(groupNames),
     );
@@ -583,7 +583,7 @@ class _LibraryState extends State<_Library> {
 
   Future<void> joinServer(Instance row) async {
     var input = '';
-    final address = await showFloatingDialog<String>(
+    final address = await showAppDialog<String>(
       context: context,
       child: StatefulBuilder(
         builder: (context, setState) {
@@ -739,7 +739,10 @@ class _LibraryState extends State<_Library> {
           child: Semantics(
             liveRegion: true,
             label: t.library.working,
-            child: const LinearProgressIndicator(),
+            child: TickerMode(
+              enabled: !context.disableAnimations && !Motion.fadesOnly(context),
+              child: const LinearProgressIndicator(),
+            ),
           ),
         ),
     ],
@@ -785,7 +788,7 @@ Future<Instance?> importLauncherFolder(
   final profile = switch (profiles) {
     [LauncherProfile(shared: false, loader: 'Vanilla' || 'Fabric')] =>
       profiles.single,
-    _ => await showFloatingDialog<LauncherProfile>(
+    _ => await showAppDialog<LauncherProfile>(
       context: context,
       child: _LauncherPicker(profiles),
     ),
@@ -793,7 +796,7 @@ Future<Instance?> importLauncherFolder(
   if (profile == null || !context.mounted) return null;
   final review = await inspectLauncherProfile(source: source, key: profile.key);
   if (!context.mounted) return null;
-  final options = await showFloatingDialog<_ImportOptions>(
+  final options = await showAppDialog<_ImportOptions>(
     context: context,
     dismissible: false,
     child: _LauncherReview(source: source, profile: profile, review: review),
@@ -1023,7 +1026,7 @@ class _EditorState extends State<_Editor> {
   }
 
   void reviewEnvironment() => widget.guard(() async {
-    await showFloatingDialog<void>(
+    await showAppDialog<void>(
       context: context,
       child: EnvironmentRecovery(
         preview: _preview,
@@ -1082,6 +1085,21 @@ class _EditorState extends State<_Editor> {
       ),
     );
 
+    final save = dirty
+        ? Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                key: ValueKey(locked),
+                onPressed: locked
+                    ? null
+                    : () => widget.onSave(name.text.trim(), memory.round()),
+                child: Text(t.common.save),
+              ),
+            ),
+          )
+        : const SizedBox.shrink();
     final footerStyle = ButtonStyle.from(
       backgroundColor: colors.secondaryContainer,
       foregroundColor: colors.onSecondaryContainer,
@@ -1128,32 +1146,13 @@ class _EditorState extends State<_Editor> {
                             onChanged: (v) => setState(() => memory = v),
                           ),
                         ),
-                        MotionSize(
-                          duration: const Duration(milliseconds: 190),
-                          child: dirty
-                              ? Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    16,
-                                    0,
-                                    16,
-                                    12,
-                                  ),
-                                  child: SizedBox(
-                                    width: double.infinity,
-                                    child: FilledButton(
-                                      key: ValueKey(locked),
-                                      onPressed: locked
-                                          ? null
-                                          : () => widget.onSave(
-                                              name.text.trim(),
-                                              memory.round(),
-                                            ),
-                                      child: Text(t.common.save),
-                                    ),
-                                  ),
-                                )
-                              : const SizedBox.shrink(),
-                        ),
+                        if (Motion.fadesOnly(context))
+                          save
+                        else
+                          MotionSize(
+                            duration: const Duration(milliseconds: 190),
+                            child: save,
+                          ),
                       ],
                     ),
                     const SizedBox(height: 10),
@@ -1232,7 +1231,9 @@ class _EditorState extends State<_Editor> {
                     label: Text(t.common.openFolder),
                   ),
                 ),
-                PopupAnchor(
+                appPopup(
+                  context: context,
+                  label: t.common.more,
                   targetBuilder: (open) => FilledButton.icon(
                     key: ValueKey(locked),
                     style: footerStyle,

@@ -132,7 +132,7 @@ class _PacksState extends State<_Packs> {
     final items = snapshot.data;
     if (items == null) {
       return Center(
-        child: ActivityIndicator(
+        child: AppActivity(
           size: 22,
           semanticLabel: t.resourcePacks.loadingPacks,
         ),

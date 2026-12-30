@@ -9,6 +9,9 @@ import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart
 import 'package:html/dom.dart' as dom;
 import 'package:markdown/markdown.dart' as md;
 import 'package:prism_ui/prism_ui.dart';
+
+import 'motion.dart';
+
 import 'package:video_player/video_player.dart';
 
 import 'pack_media.dart';
@@ -83,7 +86,7 @@ class _PackBodyState extends State<PackBody> {
         return true;
       },
       onLoadingBuilder: (_, _, _) => Center(
-        child: ActivityIndicator(semanticLabel: t.modpacks.loadingDescription),
+        child: AppActivity(semanticLabel: t.modpacks.loadingDescription),
       ),
     );
   }
@@ -450,7 +453,7 @@ class _VideoState extends State<_Video> {
               else if (widget.poster case final poster?)
                 Positioned.fill(child: poster),
               if (loading)
-                ActivityIndicator(semanticLabel: widget.title)
+                AppActivity(semanticLabel: widget.title)
               else if (!playing)
                 FaIcon(
                   external

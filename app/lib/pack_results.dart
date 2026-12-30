@@ -9,12 +9,34 @@ import 'package:prism_ui/prism_ui.dart';
 
 import 'edge_fade.dart';
 import 'filtered_list.dart';
+import 'identity.dart';
 import 'menu_surface.dart';
+import 'motion.dart';
 import 'pack_body.dart';
 import 'pack_media.dart';
 import 'selection.dart';
 import 'src/rust/api.dart';
 import 'strings.dart';
+
+class PackProgress extends StatelessWidget {
+  const PackProgress(this.label, {super.key});
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    label: label,
+    child: Motion.fadesOnly(context) || context.disableAnimations
+        ? Container(
+            height: 4,
+            decoration: BoxDecoration(
+              color: context.colorScheme.secondaryContainer,
+              borderRadius: AppRadius.full,
+            ),
+          )
+        : const LinearProgressIndicator(),
+  );
+}
 
 const _tagIconSize = 14.0;
 const downloadGlyph = Glyph([
@@ -269,7 +291,7 @@ class PackResults extends StatelessWidget {
                               child: Text(t.modpacks.retryLoadingDescription),
                             )
                           else if (data == null)
-                            const LinearProgressIndicator(),
+                            PackProgress(t.modpacks.loadingDescription),
                         ],
                       ),
               ),
@@ -473,7 +495,8 @@ class _Links extends StatelessWidget {
         ),
         onPressed: () async {
           final target = await Navigator.of(context).push(
-            AnchoredPopupRoute<String>(
+            SelectionMenuRoute<String>(
+              instant: Motion.fadesOnly(context) || context.disableAnimations,
               barrierLabel: label,
               placement: PopupPlacement.overAnchorEnd,
               anchorOf: () {
@@ -571,11 +594,8 @@ class _ProjectLinkState extends State<_ProjectLink> {
               children: [
                 widget.child,
                 Positioned.fill(
-                  child: AnimatedOpacity(
-                    opacity: hover || focused ? 1 : 0,
-                    duration: context.motionDuration(
-                      const Duration(milliseconds: 140),
-                    ),
+                  child: SelectionFade(
+                    visible: hover || focused,
                     child: DecoratedBox(
                       decoration: BoxDecoration(
                         color: const Color(0x88000000),

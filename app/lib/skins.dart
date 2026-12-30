@@ -298,10 +298,7 @@ class _SkinPickerState extends State<_SkinPicker> {
                         child: Column(
                           spacing: 6,
                           children: [
-                            AnimatedSwitcher(
-                              duration: context.motionDuration(
-                                const Duration(milliseconds: 175),
-                              ),
+                            SelectionSwitcher(
                               child: Column(
                                 key: ValueKey(slim),
                                 spacing: 6,

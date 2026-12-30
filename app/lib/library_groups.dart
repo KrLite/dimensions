@@ -49,11 +49,9 @@ class _InstanceGroupsState extends State<_InstanceGroups>
   late final _change = AnimationController(vsync: this, value: 1);
   final _moved = <String>{};
   final folded = <String>{};
-  late final _switch = AnimationController(
-    vsync: this,
-    value: 1,
-    duration: const Duration(milliseconds: 180),
-  );
+  late final _switch = AnimationController(vsync: this, value: 1);
+  Duration get _switchDuration =>
+      _libraryDuration(context, const Duration(milliseconds: 180));
   final _target = ValueNotifier<String?>(null);
   final _pointer = ValueNotifier(Offset.zero);
   late List<_InstanceGroup> _groups;
@@ -69,6 +67,24 @@ class _InstanceGroupsState extends State<_InstanceGroups>
   void initState() {
     super.initState();
     _groupRows();
+  }
+
+  void _finishChange() {
+    _groups.removeWhere((group) => group.leaving);
+    _moved.clear();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final duration = _libraryDuration(context);
+    if (_change.isAnimating && _change.duration != duration) {
+      _change.value = 1;
+      _finishChange();
+    }
+    if (_switch.isAnimating && _switch.duration != _switchDuration) {
+      _switch.value = 1;
+    }
   }
 
   void _groupRows([_InstanceGroups? old]) {
@@ -103,12 +119,10 @@ class _InstanceGroupsState extends State<_InstanceGroups>
           }
           _change.duration = duration;
           _change.forward(from: 0).whenComplete(() {
-            if (!mounted) return;
-            setState(() {
-              _groups.removeWhere((group) => group.leaving);
-              _moved.clear();
-            });
+            if (mounted) setState(_finishChange);
           });
+        } else {
+          _moved.clear();
         }
       }
       folded.removeWhere(
@@ -135,9 +149,11 @@ class _InstanceGroupsState extends State<_InstanceGroups>
       _stopDrag();
     }
     if (widget.grid != oldWidget.grid) {
-      if (context.disableAnimations) {
+      final duration = _switchDuration;
+      if (duration == Duration.zero) {
         _switch.value = 1;
       } else {
+        _switch.duration = duration;
         _switch.forward(from: .2);
       }
     }
@@ -481,16 +497,21 @@ class _InstanceSectionState extends State<_InstanceSection>
     ..addStatusListener(_status);
 
   ScrollController? _slice;
+  bool get _animate => !Motion.fadesOnly(context) && !context.disableAnimations;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_animate && _unfold.isAnimating) _unfold.value = open ? 1 : 0;
+  }
 
   @override
   void didUpdateWidget(_InstanceSection oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (group.leaving && !_unfold.isDismissed && !_unfold.isAnimating) {
-      UnfoldMotion.run(
-        _unfold,
-        open: false,
-        animate: !context.disableAnimations && !Motion.fadesOnly(context),
-      );
+    if (group.leaving &&
+        !_unfold.isDismissed &&
+        _unfold.status != AnimationStatus.reverse) {
+      UnfoldMotion.run(_unfold, open: false, animate: _animate);
     }
   }
 
@@ -510,29 +531,29 @@ class _InstanceSectionState extends State<_InstanceSection>
 
   void _toggle() {
     final scroll = widget.owner.widget.controller;
+    final animate = _animate;
     // Fold the visible slice under its pinned heading, not the first screen
     // of rows. Removing the scrolled-off prefix keeps the next group in place.
     if (open && scroll.offset > group.top && !_unfold.isAnimating) {
-      _slice = ScrollController(
-        initialScrollOffset: scroll.offset - group.top,
-        keepScrollOffset: false,
-      );
+      if (animate) {
+        _slice = ScrollController(
+          initialScrollOffset: scroll.offset - group.top,
+          keepScrollOffset: false,
+        );
+      }
       scroll.jumpTo(group.top);
     }
     setState(() {
       final folded = widget.owner.folded;
       if (!folded.remove(group.name)) folded.add(group.name);
-      UnfoldMotion.run(
-        _unfold,
-        open: open,
-        animate: !context.disableAnimations && !Motion.fadesOnly(context),
-      );
+      UnfoldMotion.run(_unfold, open: open, animate: animate);
     });
   }
 
   Widget _header(Color fill) {
     final colors = context.colorScheme;
     final empty = group.rows.isEmpty;
+    final duration = _libraryDuration(context);
     final view = widget.owner.widget;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -572,7 +593,8 @@ class _InstanceSectionState extends State<_InstanceSection>
                       ),
                     ),
                     AnimatedSwitcher(
-                      duration: _libraryDuration(context),
+                      key: ValueKey(duration),
+                      duration: duration,
                       child: Text(
                         '${group.rows.length}',
                         key: ValueKey(group.rows.length),
@@ -642,15 +664,20 @@ class _InstanceSectionState extends State<_InstanceSection>
     );
     final colors = context.colorScheme;
     final card = SurfaceLevel.card.colorOf(colors);
+    final highlight = context.motionDuration(const Duration(milliseconds: 130));
+    final animateHighlight =
+        !Motion.fadesOnly(context) && highlight != Duration.zero;
     final Widget header = ValueListenableBuilder(
       valueListenable: owner._target,
-      builder: (_, target, _) => TweenAnimationBuilder<Color?>(
-        tween: ColorTween(
-          end: target == group.name ? colors.primaryContainer : card,
-        ),
-        duration: context.motionDuration(const Duration(milliseconds: 130)),
-        builder: (_, color, _) => _header(color ?? card),
-      ),
+      builder: (_, target, _) {
+        final fill = target == group.name ? colors.primaryContainer : card;
+        if (!animateHighlight) return _header(fill);
+        return TweenAnimationBuilder<Color?>(
+          tween: ColorTween(end: fill),
+          duration: highlight,
+          builder: (_, color, _) => _header(color ?? card),
+        );
+      },
     );
     final section = SliverPadding(
       padding: const EdgeInsets.only(bottom: 12),

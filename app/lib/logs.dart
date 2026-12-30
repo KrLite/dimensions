@@ -201,7 +201,7 @@ class _LogsState extends State<_Logs> {
     final row = widget.row;
     reviewing = true;
     try {
-      await showFloatingDialog<bool>(
+      await showAppDialog<bool>(
         context: context,
         dismissible: false,
         child: Center(
@@ -352,7 +352,7 @@ class _LogsState extends State<_Logs> {
     final tail = log;
     if (tail == null && !readFailed) {
       return Center(
-        child: ActivityIndicator(size: 22, semanticLabel: t.logs.loadingLog),
+        child: AppActivity(size: 22, semanticLabel: t.logs.loadingLog),
       );
     }
     final hasLines = tail != null && tail.lines.isNotEmpty;

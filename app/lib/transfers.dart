@@ -60,7 +60,7 @@ extension _SessionControls on _WorkspaceState {
   }) async {
     if (!mounted || !tabs.ownsGame(session, pid)) return;
     if (closeGame) {
-      final ok = await showFloatingDialog<bool>(
+      final ok = await showAppDialog<bool>(
         context: context,
         child: AlertDialog(
           title: t.transfers.confirmQuitSession(title: session.title),
@@ -170,14 +170,22 @@ extension _SessionControls on _WorkspaceState {
 
   Widget downloads() {
     if (transfers.jobs.isEmpty && tabs.sessions.isEmpty) {
-      return EmptyState(t.transfers.noDownloads, icon: downloadGlyph);
+      return Padding(
+        padding: const EdgeInsets.only(top: _drawerHeaderHeight),
+        child: EmptyState(t.transfers.noDownloads, icon: downloadGlyph),
+      );
     }
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 680),
         child: ListView(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.fromLTRB(
+            20,
+            _drawerHeaderHeight + 20,
+            20,
+            20,
+          ),
           children: [
             if (transfers.jobs.isNotEmpty) PackDownloads(manager: transfers),
             for (final session in tabs.sessions.values)

@@ -248,6 +248,12 @@ void main() {
       expect(primary(), purple);
       await choose(t.preferences.accentCustom);
       expect(tester.widget<Slider>(slider).value, 180);
+      final list = find
+          .ancestor(of: slider, matching: find.byType(ListView))
+          .first;
+      await tester.drag(list, const Offset(0, -182));
+      await tester.pumpAndSettle();
+      await plyCheckpoint('settings under header');
     });
     for (final size in [const Size(800, 600), const Size(1000, 675)]) {
       final viewport = '${size.width.toInt()}x${size.height.toInt()}';
@@ -262,6 +268,15 @@ void main() {
         expect(close.hitTestable(), findsOneWidget);
         expect(find.text('Appearance'), findsOneWidget);
         await plyCheckpoint('settings');
+        final list = find
+            .ancestor(
+              of: find.text('Appearance'),
+              matching: find.byType(ListView),
+            )
+            .first;
+        await tester.drag(list, const Offset(0, -182));
+        await tester.pumpAndSettle();
+        await plyCheckpoint('purple under header');
         await tester.tap(close);
         await tester.pumpAndSettle();
         expect(find.text('Appearance'), findsNothing);

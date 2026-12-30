@@ -42,7 +42,9 @@ class _AccountsPanel extends StatelessWidget {
           choose: choose,
           guard: guard,
         ),
-        footer: PopupAnchor(
+        footer: appPopup(
+          context: context,
+          label: t.accounts.addAccount,
           targetBuilder: (open) => ChoiceSurface(
             shape: AppShape.lg,
             fill: SurfaceLevel.card.colorOf(colors),
@@ -57,7 +59,7 @@ class _AccountsPanel extends StatelessWidget {
                     width: 30,
                     child: Center(
                       child: signingIn
-                          ? const ActivityIndicator(size: 20)
+                          ? const AppActivity(size: 20)
                           : GlyphIcon(_plus, color: colors.primary, size: 26),
                     ),
                   ),
@@ -133,10 +135,11 @@ class _AccountMotion extends StatefulWidget {
 class _AccountMotionState extends State<_AccountMotion>
     with SingleTickerProviderStateMixin {
   final _flights = <String, _AccountFlight>{};
-  late final AnimationController _change = _controller();
+  AnimationController? _change;
   Animation<double> _footerY = const AlwaysStoppedAnimation(0);
   Animation<double> _listHeight = const AlwaysStoppedAnimation(0);
-  bool _fadeOnly = false;
+  var _motion = RowMotion.off;
+  bool get _fadeOnly => _motion == RowMotion.fade;
 
   double get _extent => widget.height + 8;
   double _targetHeight(int count) => count * _extent + widget.height;
@@ -147,10 +150,8 @@ class _AccountMotionState extends State<_AccountMotion>
       });
 
   void _clear() {
-    _change.stop();
+    _change?.stop();
     _flights.clear();
-    _footerY = AlwaysStoppedAnimation(widget.profiles.length * _extent);
-    _listHeight = AlwaysStoppedAnimation(_targetHeight(widget.profiles.length));
   }
 
   void _finish() {
@@ -159,21 +160,27 @@ class _AccountMotionState extends State<_AccountMotion>
 
   @override
   void dispose() {
-    _change.dispose();
+    _change?.dispose();
     super.dispose();
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final fade = Motion.fadesOnly(context);
-    if (fade != _fadeOnly || (!fade && context.disableAnimations)) _clear();
-    _fadeOnly = fade;
+    _syncMotion();
+  }
+
+  void _syncMotion() {
+    final motion = RowMotion.of(context);
+    if (motion == _motion) return;
+    if (_flights.isNotEmpty) _clear();
+    _motion = motion;
   }
 
   @override
   void didUpdateWidget(_AccountMotion oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _syncMotion();
     if (oldWidget.height != widget.height) {
       _clear();
       return;
@@ -190,10 +197,7 @@ class _AccountMotionState extends State<_AccountMotion>
       }
       if (same) return;
     }
-    if (!_fadeOnly && context.disableAnimations) {
-      _clear();
-      return;
-    }
+    if (_motion.duration == Duration.zero) return;
     _transition(oldWidget);
   }
 
@@ -228,11 +232,10 @@ class _AccountMotionState extends State<_AccountMotion>
       }
       footerStart = _footerY.value;
       heightStart = _listHeight.value;
-      _change.stop();
-      _flights.clear();
+      _clear();
     }
 
-    final change = _change;
+    final change = _change ??= _controller();
     final move = _fadeOnly
         ? change
         : change.drive(
@@ -254,7 +257,11 @@ class _AccountMotionState extends State<_AccountMotion>
           ? AlwaysStoppedAnimation(target)
           : _tween(start?.y ?? target, target, move);
       final shown = _tween(start?.shown ?? 0, 1, move);
-      if (y.value != target || shown.value != 1) changed = true;
+      if (start == null ||
+          start.shown != 1 ||
+          (!_fadeOnly && start.y != target)) {
+        changed = true;
+      }
       _flights[profile.id] = (profile: profile, index: i, y: y, shown: shown);
     }
     for (final entry in starts.entries) {
@@ -283,7 +290,7 @@ class _AccountMotionState extends State<_AccountMotion>
       _clear();
       return;
     }
-    change.duration = Duration(milliseconds: _fadeOnly ? 110 : 260);
+    change.duration = _motion.duration;
     change.forward(from: 0);
   }
 
@@ -298,7 +305,11 @@ class _AccountMotionState extends State<_AccountMotion>
           excluding: exiting,
           child: FadeTransition(
             opacity: shown,
-            child: _AccountScale(amount: shown, child: widget.row(profile)),
+            child: Transform.scale(
+              scaleX: 1,
+              scaleY: _fadeOnly ? 1 : .92 + .08 * shown.value,
+              child: widget.row(profile),
+            ),
           ),
         ),
       ),
@@ -348,23 +359,11 @@ class _AccountMotionState extends State<_AccountMotion>
         ],
       ),
     );
-    return AnimatedBuilder(animation: _change, builder: (_, _) => contents());
+    return AnimatedBuilder(
+      animation: moving && !_fadeOnly ? _change! : _accountShown,
+      builder: (_, _) => contents(),
+    );
   }
-}
-
-class _AccountScale extends AnimatedWidget {
-  const _AccountScale({required this.amount, required this.child})
-    : super(listenable: amount);
-
-  final Animation<double> amount;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => Transform.scale(
-    scaleX: 1,
-    scaleY: .92 + .08 * amount.value,
-    child: child,
-  );
 }
 
 class _AccountCard extends StatefulWidget {
@@ -418,11 +417,8 @@ class _AccountCardState extends State<_AccountCard> {
                 children: [
                   SizedBox(
                     width: 30,
-                    child: AnimatedOpacity(
-                      duration: context.motionDuration(
-                        const Duration(milliseconds: 150),
-                      ),
-                      opacity: p.selected ? 1 : 0,
+                    child: SelectionFade(
+                      visible: p.selected,
                       child: GlyphIcon(
                         Glyphs.check,
                         size: 28,
@@ -484,11 +480,8 @@ class _AccountCardState extends State<_AccountCard> {
                   excluding: !remove,
                   child: IgnorePointer(
                     ignoring: !remove,
-                    child: AnimatedOpacity(
-                      duration: context.motionDuration(
-                        const Duration(milliseconds: 100),
-                      ),
-                      opacity: remove ? 1 : 0,
+                    child: SelectionFade(
+                      visible: remove,
                       child: _DismissButton(
                         label: p.local
                             ? t.accounts.removeAccount
@@ -572,7 +565,7 @@ class _PlayerHeadState extends State<_PlayerHead> {
   });
 
   Future<void> pick() async {
-    final selected = await showFloatingDialog<OfflineSkin>(
+    final selected = await showAppDialog<OfflineSkin>(
       context: context,
       dismissible: false,
       child: _SkinPicker(id: widget.profile.id, initial: local!),

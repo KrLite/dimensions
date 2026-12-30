@@ -485,6 +485,22 @@ void main() {
   );
 
   for (final mode in ['full', 'reduced', 'off']) {
+    testWidgets(
+      'Escape during drawer entry releases the narrow workspace ($mode)',
+      (tester) async {
+        await open(tester, motion: mode);
+        for (final label in [t.common.settings, t.navigation.downloads]) {
+          await tester.tap(find.byTooltip(label));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 55));
+          expect(find.text(label), findsOneWidget);
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pumpAndSettle();
+          expect(find.text(label), findsNothing);
+          expect(find.byTooltip(label).hitTestable(), findsOneWidget);
+        }
+      },
+    );
     testWidgets('archive transition reverses without an extra dock ($mode)', (
       tester,
     ) async {

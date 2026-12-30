@@ -5,6 +5,7 @@ import 'package:prism_ui/prism_ui.dart';
 import 'download_manager.dart';
 import 'edge_fade.dart';
 import 'identity.dart';
+import 'motion.dart';
 import 'pack_media.dart';
 import 'strings.dart';
 import 'transfer_card.dart';
@@ -19,10 +20,14 @@ class DownloadProgress extends StatelessWidget {
     builder: (context, _) {
       final job = manager.jobs.where((job) => job.active).firstOrNull;
       final value = job == null || job.total == 0 ? null : job.done / job.total;
+      final duration = Motion.fadesOnly(context)
+          ? const Duration(milliseconds: 100)
+          : context.motionDuration(const Duration(milliseconds: 180));
       return SizedBox(
         height: 34,
         child: AnimatedSwitcher(
-          duration: context.motionDuration(const Duration(milliseconds: 180)),
+          key: ValueKey(duration),
+          duration: duration,
           switchInCurve: Curves.easeOut,
           switchOutCurve: Curves.easeIn,
           child: job == null
@@ -32,7 +37,7 @@ class DownloadProgress extends StatelessWidget {
                   child: Row(
                     spacing: 10,
                     children: [
-                      Expanded(child: LinearProgressIndicator(value: value)),
+                      Expanded(child: _DownloadBar(value: value)),
                       if (value != null)
                         Text(
                           '${(value * 100).floor()}%',
@@ -45,6 +50,17 @@ class DownloadProgress extends StatelessWidget {
         ),
       );
     },
+  );
+}
+
+class _DownloadBar extends StatelessWidget {
+  const _DownloadBar({required this.value});
+  final double? value;
+
+  @override
+  Widget build(BuildContext context) => TickerMode(
+    enabled: !context.disableAnimations && !Motion.fadesOnly(context),
+    child: LinearProgressIndicator(value: value),
   );
 }
 
@@ -103,7 +119,7 @@ class _DownloadCard extends StatelessWidget {
   final DownloadManager manager;
   final DownloadJob job;
 
-  void details(BuildContext context) => showFloatingDialog<void>(
+  void details(BuildContext context) => showAppDialog<void>(
     context: context,
     child: AlertDialog(
       title: t.common.details,
@@ -158,7 +174,7 @@ class _DownloadCard extends StatelessWidget {
               spacing: 8,
               children: [
                 if (file != null) ...[
-                  LinearProgressIndicator(
+                  _DownloadBar(
                     value: job.fileTotal == 0
                         ? null
                         : (job.fileDone / job.fileTotal).clamp(0.0, 1.0),

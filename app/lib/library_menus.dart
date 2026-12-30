@@ -35,7 +35,7 @@ class _ContextAction extends PopupMenuItem {
        );
 }
 
-class _LibraryMenuRoute extends _MenuRoute {
+class _LibraryMenuRoute extends SelectionMenuRoute<void> {
   _LibraryMenuRoute(
     Rect anchor,
     List<_ContextAction> items, {
@@ -176,7 +176,7 @@ extension _LibraryMenus on _LibraryState {
       }
     }
 
-    final result = await showFloatingDialog<String>(
+    final result = await showAppDialog<String>(
       context: context,
       child: StatefulBuilder(
         builder: (context, update) {

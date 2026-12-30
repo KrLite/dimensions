@@ -7,18 +7,18 @@ import 'package:prism_ui/prism_ui.dart';
 import 'motion.dart';
 import 'pack_results.dart' show downloadGlyph;
 
+Duration _flightDuration(BuildContext context) => Motion.fadesOnly(context)
+    ? Duration.zero
+    : context.motionDuration(const Duration(milliseconds: 380));
+
 void flyToDownloads(
   BuildContext context, {
   required Rect source,
   required GlobalKey target,
 }) {
-  if (!context.mounted ||
-      source.isEmpty ||
-      !source.isFinite ||
-      Motion.fadesOnly(context) ||
-      MediaQuery.disableAnimationsOf(context)) {
-    return;
-  }
+  if (!context.mounted || source.isEmpty || !source.isFinite) return;
+  final duration = _flightDuration(context);
+  if (duration == Duration.zero) return;
 
   final overlay = Overlay.maybeOf(context, rootOverlay: true);
   final root = overlay?.context.findRenderObject();
@@ -48,6 +48,7 @@ void flyToDownloads(
       left: 0,
       top: 0,
       child: _Flight(
+        duration: duration,
         start: start - inset,
         end: end.center - inset,
         target: icon,
@@ -68,6 +69,7 @@ void flyToDownloads(
 
 class _Flight extends StatefulWidget {
   const _Flight({
+    required this.duration,
     required this.start,
     required this.end,
     required this.target,
@@ -75,6 +77,7 @@ class _Flight extends StatefulWidget {
     required this.child,
   });
 
+  final Duration duration;
   final Offset start, end;
   final RenderBox target;
   final VoidCallback onDone;
@@ -87,7 +90,7 @@ class _Flight extends StatefulWidget {
 class _FlightState extends State<_Flight> with SingleTickerProviderStateMixin {
   late final _progress = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 380),
+    duration: widget.duration,
   );
   late final _lift = math.min(64.0, (widget.end - widget.start).distance * .16);
 
@@ -105,6 +108,12 @@ class _FlightState extends State<_Flight> with SingleTickerProviderStateMixin {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_flightDuration(context) == Duration.zero) _progress.stop();
+  }
+
+  @override
   void dispose() {
     _progress.dispose();
     super.dispose();
@@ -112,6 +121,7 @@ class _FlightState extends State<_Flight> with SingleTickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
+    if (!_progress.isAnimating) return const SizedBox.shrink();
     final time = _progress.value;
     final t = Curves.fastOutSlowIn.transform(time);
     final arc = 4 * t * (1 - t);

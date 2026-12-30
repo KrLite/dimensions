@@ -7,6 +7,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
 
+import 'motion.dart';
 import 'src/rust/api.dart';
 
 // Only the large view may acquire a client. Share its in-flight request and
@@ -101,7 +102,9 @@ class _PanoramaState extends State<Panorama> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _visible = TickerMode.valuesOf(context).enabled;
-    _reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    _reduceMotion =
+        Motion.fadesOnly(context) ||
+        (MediaQuery.maybeDisableAnimationsOf(context) ?? false);
     _sync();
   }
 

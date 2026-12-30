@@ -27,7 +27,7 @@ class _GalleryState extends State<_Gallery> {
       await openFolder(preview: _preview, id: widget.row.id, screenshots: true);
     } catch (e) {
       if (!mounted) return;
-      await showFloatingDialog<void>(
+      await showAppDialog<void>(
         context: context,
         child: AlertDialog(
           title: t.gallery.folderOpenFailed,
@@ -45,44 +45,33 @@ class _GalleryState extends State<_Gallery> {
 
   Future<void> view(List<String> paths, int index) {
     final onCover = widget.onCover;
-    var toHome = false;
-    final duration = context.motionDuration(const Duration(milliseconds: 180));
-    return Navigator.push<void>(
-      context,
-      PageRouteBuilder<void>(
-        transitionDuration: duration,
-        reverseTransitionDuration: duration,
-        pageBuilder: (_, _, _) => Theme(
-          data: appTheme(
-            Brightness.dark,
-            seed: _currentSeed(_preferences.value),
-          ),
-          child: _PhotoViewer(
-            paths: paths,
-            initial: index,
-            onCover: (path) async {
-              await onCover(path);
-              toHome = true;
-            },
-          ),
+    late final _PhotoRoute route;
+    route = _PhotoRoute(
+      duration: _photoDuration(context),
+      pageBuilder: (_, _, _) => Theme(
+        data: appTheme(Brightness.dark, seed: _currentSeed(_preferences.value)),
+        child: _PhotoViewer(
+          paths: paths,
+          initial: index,
+          onCover: (path) async {
+            await onCover(path);
+            route.toHome = true;
+          },
         ),
-        transitionsBuilder: (_, animation, _, child) {
-          final motion = photoMotion(animation, toHome: toHome);
-          return FadeTransition(
-            opacity: motion.opacity,
-            child: ScaleTransition(scale: motion.scale, child: child),
-          );
-        },
       ),
     );
+    return Navigator.push<void>(context, route);
   }
 
   Widget grid(BuildContext context, AsyncSnapshot<List<String>> snapshot) {
     if (snapshot.connectionState != ConnectionState.done) {
       return Center(
-        child: ActivityIndicator(
-          size: 22,
-          semanticLabel: t.gallery.loadingScreenshots,
+        child: TickerMode(
+          enabled: !context.disableAnimations && !Motion.fadesOnly(context),
+          child: AppActivity(
+            size: 22,
+            semanticLabel: t.gallery.loadingScreenshots,
+          ),
         ),
       );
     }
@@ -180,6 +169,51 @@ String photoName(String path) =>
 int? photoStep(int index, int delta, int count) {
   final next = index + delta;
   return next >= 0 && next < count ? next : null;
+}
+
+Duration _photoDuration(BuildContext context) => Motion.fadesOnly(context)
+    ? const Duration(milliseconds: 100)
+    : context.motionDuration(const Duration(milliseconds: 180));
+
+class _PhotoRoute extends PageRouteBuilder<void> {
+  _PhotoRoute({required Duration duration, required super.pageBuilder})
+    : super(transitionDuration: duration, reverseTransitionDuration: duration);
+
+  bool toHome = false;
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    final duration = _photoDuration(context);
+    final clock = controller!;
+    if (clock.duration != duration) {
+      clock.duration = clock.reverseDuration = duration;
+      if (clock.isAnimating) {
+        // Completing a route can remove overlay entries; do it outside build.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (context.mounted && clock.isAnimating) {
+            clock.value = clock.status == AnimationStatus.reverse ? 0 : 1;
+          }
+        });
+      }
+    }
+    final motion = duration == Duration.zero
+        ? (
+            opacity: animation.isForwardOrCompleted
+                ? kAlwaysCompleteAnimation
+                : kAlwaysDismissedAnimation,
+            scale: kAlwaysCompleteAnimation,
+          )
+        : photoMotion(animation, toHome: toHome || Motion.fadesOnly(context));
+    return FadeTransition(
+      opacity: motion.opacity,
+      child: ScaleTransition(scale: motion.scale, child: child),
+    );
+  }
 }
 
 ({Animation<double> opacity, Animation<double> scale}) photoMotion(
@@ -349,9 +383,14 @@ class _PhotoViewerState extends State<_PhotoViewer> {
                 frameBuilder: (_, photo, number, _) => frame(
                   number == null
                       ? Center(
-                          child: ActivityIndicator(
-                            size: 22,
-                            semanticLabel: t.gallery.loadingScreenshot,
+                          child: TickerMode(
+                            enabled:
+                                !context.disableAnimations &&
+                                !Motion.fadesOnly(context),
+                            child: AppActivity(
+                              size: 22,
+                              semanticLabel: t.gallery.loadingScreenshot,
+                            ),
                           ),
                         )
                       : photo,

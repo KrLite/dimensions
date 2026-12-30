@@ -41,6 +41,8 @@ enum _Tool {
   };
 }
 
+const _drawerHeaderHeight = 54.0;
+
 class _ToolDrawer extends StatelessWidget {
   const _ToolDrawer({
     required this.tool,
@@ -123,55 +125,132 @@ class _ToolDrawer extends StatelessWidget {
                     560.0,
                   ),
                   child: SideSheet(
-                    builder: (context) => Column(
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(20, 12, 14, 8),
-                          child: Row(
-                            children: [
-                              Text(
-                                current.label,
-                                style: AppTextStyle.title2.of(
-                                  context,
-                                  emphasized: true,
-                                ),
-                              ),
-                              Expanded(
-                                child: current == _Tool.downloads
-                                    ? Padding(
-                                        padding: const EdgeInsets.only(
-                                          left: 18,
-                                          right: 10,
-                                        ),
-                                        child: DownloadProgress(
-                                          manager: transfers,
-                                        ),
-                                      )
-                                    : const SizedBox.shrink(),
-                              ),
-                              _DismissButton(onPressed: close, label: dismiss),
-                            ],
-                          ),
-                        ),
-                        Expanded(
-                          child: FadedScroll(
-                            key: ValueKey(current),
-                            child: LiquidGlassScope(
-                              enabled: current == _Tool.settings,
-                              quality: LiquidGlassQuality.standard,
-                              child: LiquidGlassHost(
-                                enabled: current == _Tool.settings,
-                                child: child!,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+                    builder: (context) => _panel(context, current, dismiss),
                   ),
                 ),
               ),
             ),
+    );
+  }
+
+  Widget _panel(BuildContext context, _Tool current, String dismiss) {
+    final header = Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 14, 8),
+      child: Row(
+        children: [
+          Text(
+            current.label,
+            style: AppTextStyle.title2.of(context, emphasized: true),
+          ),
+          Expanded(
+            child: current == _Tool.downloads
+                ? Padding(
+                    padding: const EdgeInsets.only(left: 18, right: 10),
+                    child: DownloadProgress(manager: transfers),
+                  )
+                : const SizedBox.shrink(),
+          ),
+          _DismissButton(onPressed: close, label: dismiss),
+        ],
+      ),
+    );
+    final settings = current == _Tool.settings;
+    final body = LiquidGlassScope(
+      enabled: settings,
+      quality: LiquidGlassQuality.standard,
+      child: LiquidGlassHost(enabled: settings, child: child!),
+    );
+    if (current == _Tool.accounts) {
+      return Column(
+        children: [
+          header,
+          Expanded(child: FadedScroll(child: body)),
+        ],
+      );
+    }
+    return _DrawerEdge(key: ValueKey(current), header: header, body: body);
+  }
+}
+
+class _DrawerEdge extends StatefulWidget {
+  const _DrawerEdge({super.key, required this.header, required this.body});
+  final Widget header;
+  final Widget body;
+
+  @override
+  State<_DrawerEdge> createState() => _DrawerEdgeState();
+}
+
+class _DrawerEdgeState extends State<_DrawerEdge> {
+  final _amount = ValueNotifier<double>(0);
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    super.dispose();
+  }
+
+  bool _track(ScrollMetrics metrics, int depth) {
+    if (depth == 0 && metrics.axis == Axis.vertical) {
+      _amount.value = (metrics.extentBefore / 32).clamp(0.0, 1.0);
+    }
+    return false;
+  }
+
+  // Flatten both ends of the ramp. Keep the title legible without a solid
+  // strip, and let the tail disappear well below the toolbar's hit area.
+  static double _opacity(double t) {
+    final smooth = t * t * (3 - 2 * t);
+    return 1 - smooth * smooth;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final surface = SurfaceLevel.page.colorOf(context.colorScheme);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        NotificationListener<ScrollMetricsNotification>(
+          onNotification: (n) => _track(n.metrics, n.depth),
+          child: NotificationListener<ScrollUpdateNotification>(
+            onNotification: (n) => _track(n.metrics, n.depth),
+            child: RepaintBoundary(child: widget.body),
+          ),
+        ),
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          height: _drawerHeaderHeight + 40,
+          child: IgnorePointer(
+            child: FadeTransition(
+              opacity: Animation<double>.fromValueListenable(_amount),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      for (var i = 0; i <= 24; i++)
+                        surface.withValues(alpha: _opacity(i / 24)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          height: _drawerHeaderHeight,
+          child: Listener(
+            behavior: HitTestBehavior.opaque,
+            child: widget.header,
+          ),
+        ),
+      ],
     );
   }
 }
@@ -255,15 +334,27 @@ class _WorkspaceDeck extends StatelessWidget {
               fit: StackFit.expand,
               children: [
                 for (final (index, page) in pages.indexed)
-                  Visibility(
-                    visible: (index - position).abs() < 1,
-                    maintainState: true,
+                  TweenAnimationBuilder<double>(
+                    tween: Tween(end: current.index == index ? 1 : 0),
+                    duration: reduced ? duration : Duration.zero,
+                    builder: (_, opacity, child) => Visibility(
+                      visible: reduced
+                          ? opacity > 0
+                          : (index - position).abs() < 1,
+                      maintainState: true,
+                      child: Opacity(
+                        opacity: reduced ? opacity : 1,
+                        child: child,
+                      ),
+                    ),
                     child: ExcludeFocus(
                       excluding: current.index != index,
                       child: IgnorePointer(
                         ignoring: current.index != index,
                         child: FractionalTranslation(
-                          translation: Offset(index - position, 0),
+                          translation: reduced
+                              ? Offset.zero
+                              : Offset(index - position, 0),
                           child: RepaintBoundary(child: page),
                         ),
                       ),
@@ -608,6 +699,8 @@ class _TitleActions extends StatelessWidget {
                     tween: Tween(end: library ? 1 : 0),
                     duration: search.expanded
                         ? Duration.zero
+                        : Motion.fadesOnly(context)
+                        ? const Duration(milliseconds: 110)
                         : context.motionDuration(
                             const Duration(milliseconds: 160),
                           ),

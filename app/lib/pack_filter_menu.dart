@@ -81,9 +81,7 @@ class _PackFilterMenuState extends State<PackFilterMenu> {
               return SizedBox(
                 height: 64,
                 child: Center(
-                  child: ActivityIndicator(
-                    semanticLabel: t.modpacks.loadingFilters,
-                  ),
+                  child: AppActivity(semanticLabel: t.modpacks.loadingFilters),
                 ),
               );
             }
@@ -94,6 +92,9 @@ class _PackFilterMenuState extends State<PackFilterMenu> {
                 ? _root(options)
                 : _choices(group, options);
             final reduced = Motion.fadesOnly(context);
+            final duration = reduced
+                ? const Duration(milliseconds: 100)
+                : context.motionDuration(_duration);
             return CallbackShortcuts(
               bindings: {
                 if (group != null) ...{
@@ -103,15 +104,18 @@ class _PackFilterMenuState extends State<PackFilterMenu> {
               },
               child: FocusScope(
                 autofocus: true,
-                child: context.disableAnimations
+                child: duration == Duration.zero
                     ? page
                     : LayoutBuilder(
-                        builder: (context, constraints) => MotionSize(
-                          duration: _duration,
-                          child: AnimatedSwitcher(
-                            duration: _duration,
-                            switchInCurve: Curves.easeOutCubic,
-                            switchOutCurve: Curves.easeInCubic,
+                        builder: (context, constraints) {
+                          final pages = AnimatedSwitcher(
+                            duration: duration,
+                            switchInCurve: reduced
+                                ? Curves.linear
+                                : Curves.easeOutCubic,
+                            switchOutCurve: reduced
+                                ? Curves.linear
+                                : Curves.easeInCubic,
                             transitionBuilder: reduced
                                 ? AnimatedSwitcher.defaultTransitionBuilder
                                 : _slide,
@@ -121,6 +125,7 @@ class _PackFilterMenuState extends State<PackFilterMenu> {
                               children: [
                                 for (final child in previous)
                                   Positioned(
+                                    key: child.key,
                                     top: 0,
                                     left: 0,
                                     right: 0,
@@ -142,8 +147,11 @@ class _PackFilterMenuState extends State<PackFilterMenu> {
                               key: ValueKey(group == null),
                               child: page,
                             ),
-                          ),
-                        ),
+                          );
+                          return reduced
+                              ? ClipRect(child: pages)
+                              : MotionSize(duration: duration, child: pages);
+                        },
                       ),
               ),
             );

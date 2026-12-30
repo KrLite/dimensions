@@ -50,6 +50,24 @@ class _TransferCardState extends State<TransferCard> {
         focused ||
         touch ||
         MediaQuery.accessibleNavigationOf(context);
+    final details = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (widget.body case final body?)
+          Padding(padding: const EdgeInsets.only(top: 12), child: body),
+        if (widget.actions.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 14),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.end,
+              children: widget.actions,
+            ),
+          ),
+      ],
+    );
     final card = Card(
       inert: true,
       isError: widget.failed,
@@ -60,27 +78,13 @@ class _TransferCardState extends State<TransferCard> {
         mainAxisSize: MainAxisSize.min,
         children: [
           _Header(card: widget, reveal: reveal),
-          MotionSize(
-            duration: const Duration(milliseconds: 210),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (widget.body case final body?)
-                  Padding(padding: const EdgeInsets.only(top: 12), child: body),
-                if (widget.actions.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 14),
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      alignment: WrapAlignment.end,
-                      children: widget.actions,
-                    ),
-                  ),
-              ],
+          if (Motion.fadesOnly(context))
+            details
+          else
+            MotionSize(
+              duration: const Duration(milliseconds: 210),
+              child: details,
             ),
-          ),
         ],
       ),
     );
@@ -114,7 +118,9 @@ class _Header extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colorScheme;
-    final duration = context.motionDuration(const Duration(milliseconds: 140));
+    final duration = Motion.fadesOnly(context)
+        ? const Duration(milliseconds: 100)
+        : context.motionDuration(const Duration(milliseconds: 140));
     Widget command(String label, FaIconData icon, VoidCallback action) =>
         IconButton(
           key: ValueKey(label),
@@ -157,6 +163,7 @@ class _Header extends StatelessWidget {
           children: [
             if (card.count case final count?)
               AnimatedOpacity(
+                key: ValueKey(duration),
                 opacity: reveal ? 0 : 1,
                 duration: duration,
                 child: Text(
@@ -168,6 +175,7 @@ class _Header extends StatelessWidget {
             IgnorePointer(
               ignoring: !reveal,
               child: AnimatedOpacity(
+                key: ValueKey(duration),
                 opacity: reveal ? 1 : 0,
                 duration: duration,
                 child: Row(

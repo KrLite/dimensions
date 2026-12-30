@@ -134,7 +134,7 @@ class _EnvironmentRecoveryState extends State<EnvironmentRecovery> {
   );
 
   Future<void> restore(EnvironmentBackup backup) async {
-    final intent = await showFloatingDialog<_RestoreIntent>(
+    final intent = await showAppDialog<_RestoreIntent>(
       context: context,
       child: _RestoreDialog(backup),
     );
@@ -169,6 +169,26 @@ class _EnvironmentRecoveryState extends State<EnvironmentRecovery> {
           : error?.toString();
       final busy = message != null && _isBusy(message);
       final colors = context.colorScheme;
+      final fade = Motion.fadesOnly(context);
+      final body = loading
+          ? Center(
+              child: TickerMode(
+                enabled: !fade && !context.disableAnimations,
+                child: AppActivity(
+                  size: 22,
+                  semanticLabel: t.library.loadingRecovery,
+                ),
+              ),
+            )
+          : message != null
+          ? _Problem(detail: busy ? null : message)
+          : _Review(
+              value: snapshot.requireData,
+              writable: widget.writable && !writing,
+              resolve: resolve,
+              restore: restore,
+              open: writing ? null : open,
+            );
       return AlertDialog(
         title: t.library.environmentRecovery,
         actions: [
@@ -192,25 +212,12 @@ class _EnvironmentRecoveryState extends State<EnvironmentRecovery> {
               label: Text(t.common.retry),
             ),
         ],
-        child: MotionSize(
-          duration: const Duration(milliseconds: 180),
-          child: loading
-              ? Center(
-                  child: ActivityIndicator(
-                    size: 22,
-                    semanticLabel: t.library.loadingRecovery,
-                  ),
-                )
-              : message != null
-              ? _Problem(detail: busy ? null : message)
-              : _Review(
-                  value: snapshot.requireData,
-                  writable: widget.writable && !writing,
-                  resolve: resolve,
-                  restore: restore,
-                  open: writing ? null : open,
-                ),
-        ),
+        child: fade
+            ? body
+            : MotionSize(
+                duration: const Duration(milliseconds: 180),
+                child: body,
+              ),
       );
     },
   );

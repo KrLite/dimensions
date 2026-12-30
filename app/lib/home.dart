@@ -9,6 +9,7 @@ import 'package:prism_ui/prism_ui.dart';
 
 import 'cover_tint.dart';
 import 'instance.dart';
+import 'motion.dart';
 import 'panorama.dart';
 import 'src/rust/api.dart';
 import 'strings.dart';
@@ -173,9 +174,13 @@ class _HomeState extends State<Home> {
       raised: raised,
       child: _Cover(image: image),
     );
-    if (context.disableAnimations) return scene;
+    final duration = Motion.fadesOnly(context)
+        ? const Duration(milliseconds: 100)
+        : context.motionDuration(const Duration(milliseconds: 180));
+    if (duration == Duration.zero) return scene;
     return PageTransitionSwitcher(
-      duration: const Duration(milliseconds: 180),
+      key: ValueKey(duration),
+      duration: duration,
       layoutBuilder: (entries) =>
           Stack(fit: StackFit.expand, children: entries),
       transitionBuilder: (child, animation, _) =>
@@ -313,6 +318,16 @@ class _DeckState extends State<_Deck> {
   String? _focused;
   Instance? _dragged;
   double? _position;
+  late Duration _motion;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _motion = Motion.fadesOnly(context)
+        ? Duration.zero
+        : context.motionDuration(const Duration(milliseconds: 140));
+    if (_motion == Duration.zero) _position = null;
+  }
 
   void _hover(Instance item, bool entered) {
     if (!entered && _hovered != item.id) return;
@@ -323,7 +338,7 @@ class _DeckState extends State<_Deck> {
   void _scrub(double x, double width) {
     final position = ((x / width - .5) / .82).clamp(0.0, _count - 1.0);
     final slot = position.round();
-    if (!context.disableAnimations && _position != position) {
+    if (_motion != Duration.zero && _position != position) {
       setState(() => _position = position);
     }
     final item = widget.recent[_first + slot];
@@ -395,9 +410,7 @@ class _DeckState extends State<_Deck> {
     final width = math.min(widget.width / spans, widget.height * .86);
     final height = math.min(widget.height, width * 1.32);
     final front = _dragged?.id ?? _hovered ?? _focused ?? widget.current.id;
-    final duration = _position == null
-        ? context.motionDuration(const Duration(milliseconds: 140))
-        : Duration.zero;
+    final duration = _position == null ? _motion : Duration.zero;
     assert(_first >= 0 && _first + count <= widget.recent.length);
     assert(width * spans <= widget.width + .001);
 
@@ -416,6 +429,7 @@ class _DeckState extends State<_Deck> {
         width: width,
         height: height,
         child: AnimatedSlide(
+          key: ValueKey(_motion),
           offset: Offset(0, -.075 * lift),
           duration: duration,
           curve: Curves.easeOut,

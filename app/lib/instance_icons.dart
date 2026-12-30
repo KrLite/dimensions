@@ -263,10 +263,7 @@ class _IconPickerState extends State<_IconPicker> {
         SizedBox(
           height: widget.height,
           child: FadedScroll(
-            child: AnimatedSwitcher(
-              duration: context.motionDuration(
-                const Duration(milliseconds: 160),
-              ),
+            child: SelectionSwitcher(
               child: LayoutBuilder(
                 key: ValueKey(category),
                 builder: (context, box) => GridView.builder(

@@ -19,6 +19,66 @@ import 'step_indicator.dart';
 
 part 'instance_icons.dart';
 
+Duration _fadeDuration(BuildContext context) => Motion.fadesOnly(context)
+    ? const Duration(milliseconds: 100)
+    : context.motionDuration(const Duration(milliseconds: 160));
+
+class SelectionFade extends StatelessWidget {
+  const SelectionFade({super.key, required this.visible, required this.child});
+  final bool visible;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = _fadeDuration(context);
+    final opacity = visible ? 1.0 : 0.0;
+    if (duration == Duration.zero) {
+      return Opacity(opacity: opacity, child: child);
+    }
+    return AnimatedOpacity(
+      key: ValueKey(duration),
+      duration: duration,
+      opacity: opacity,
+      child: child,
+    );
+  }
+}
+
+class SelectionSwitcher extends StatelessWidget {
+  const SelectionSwitcher({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = _fadeDuration(context);
+    if (duration == Duration.zero) return child;
+    return AnimatedSwitcher(
+      key: ValueKey(duration),
+      duration: duration,
+      layoutBuilder: _layout,
+      child: child,
+    );
+  }
+
+  static Widget _layout(Widget? current, List<Widget> previous) {
+    Widget entry(Widget page, bool leaving) => ExcludeSemantics(
+      key: page.key,
+      excluding: leaving,
+      child: ExcludeFocus(
+        excluding: leaving,
+        child: IgnorePointer(ignoring: leaving, child: page),
+      ),
+    );
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        for (final old in previous) entry(old, true),
+        if (current != null) entry(current, false),
+      ],
+    );
+  }
+}
+
 class CreationKeys extends StatelessWidget {
   const CreationKeys({super.key, required this.child, this.back});
   final Widget child;
@@ -122,6 +182,8 @@ class _PageClip extends CustomClipper<Rect> {
 class _CreationSheetState extends State<CreationSheet> {
   double direction = 1;
   late bool previousWide = widget.wide;
+  // Keep form state and focus when switching motion modes changes the wrappers.
+  var pageKey = GlobalKey();
 
   @override
   void didUpdateWidget(CreationSheet oldWidget) {
@@ -129,15 +191,14 @@ class _CreationSheetState extends State<CreationSheet> {
     if (oldWidget.step != widget.step) {
       direction = widget.step > oldWidget.step ? 1 : -1;
       previousWide = oldWidget.wide;
+      pageKey = GlobalKey();
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final fade = Motion.fadesOnly(context);
-    final duration = fade
-        ? const Duration(milliseconds: 100)
-        : context.motionDuration(const Duration(milliseconds: 280));
+    final duration = StepIndicator.durationOf(context);
     final back = widget.step == 0 || widget.busy
         ? null
         : () => widget.onBack(widget.step - 1);
@@ -164,84 +225,92 @@ class _CreationSheetState extends State<CreationSheet> {
                         builder: (context, constraints) {
                           double width(bool wide) =>
                               constraints.constrainWidth(wide ? 840 : 500);
+                          final page = SizedBox(
+                            key: pageKey,
+                            width: width(widget.wide),
+                            child: widget.child,
+                          );
+                          if (duration == Duration.zero) {
+                            return ClipRect(
+                              clipper: const _PageClip(),
+                              child: page,
+                            );
+                          }
                           // Both pages share the same moving edge, even when
                           // the previous page is wider than its destination.
                           final distance =
                               (width(previousWide) + width(widget.wide)) / 2;
-                          return ClipRect(
-                            clipper: const _PageClip(),
-                            child: MotionSize(
-                              duration: duration,
-                              curve: Curves.easeInOutCubic,
-                              child: AnimatedSwitcher(
-                                duration: duration,
-                                switchInCurve: Curves.easeInOutCubic,
-                                switchOutCurve: Curves.easeInOutCubic,
-                                // Only the destination participates in layout.
-                                // The outgoing page is an overlay, so AnimatedSize
-                                // follows the same motion clock as the slide
-                                // instead of starting after the slide finishes.
-                                layoutBuilder: (current, previous) => Stack(
-                                  alignment: Alignment.topCenter,
-                                  clipBehavior: Clip.none,
-                                  children: [
-                                    ?current,
-                                    for (final page in previous)
-                                      Positioned(
-                                        key: page.key,
-                                        top: 0,
-                                        child: ExcludeFocus(
-                                          child: IgnorePointer(
-                                            child: ExcludeSemantics(
-                                              child: OverflowBox(
-                                                fit:
-                                                    OverflowBoxFit.deferToChild,
-                                                alignment: Alignment.topCenter,
-                                                minWidth: 0,
-                                                maxWidth: constraints.maxWidth,
-                                                minHeight: 0,
-                                                maxHeight:
-                                                    constraints.maxHeight,
-                                                child: page,
-                                              ),
-                                            ),
+                          final pages = AnimatedSwitcher(
+                            duration: duration,
+                            switchInCurve: Curves.easeInOutCubic,
+                            switchOutCurve: Curves.easeInOutCubic,
+                            // Only the destination participates in layout.
+                            // The outgoing page is an overlay, so AnimatedSize
+                            // follows the same motion clock as the slide
+                            // instead of starting after the slide finishes.
+                            layoutBuilder: (current, previous) => Stack(
+                              alignment: Alignment.topCenter,
+                              clipBehavior: Clip.none,
+                              children: [
+                                ?current,
+                                for (final page in previous)
+                                  Positioned(
+                                    key: page.key,
+                                    top: 0,
+                                    child: ExcludeFocus(
+                                      child: IgnorePointer(
+                                        child: ExcludeSemantics(
+                                          child: OverflowBox(
+                                            fit: OverflowBoxFit.deferToChild,
+                                            alignment: Alignment.topCenter,
+                                            minWidth: 0,
+                                            maxWidth: constraints.maxWidth,
+                                            minHeight: 0,
+                                            maxHeight: constraints.maxHeight,
+                                            child: page,
                                           ),
                                         ),
                                       ),
-                                  ],
-                                ),
-                                transitionBuilder: (child, animation) => fade
-                                    ? FadeTransition(
-                                        opacity: animation,
-                                        child: child,
-                                      )
-                                    : AnimatedBuilder(
-                                        animation: animation,
-                                        child: child,
-                                        builder: (context, content) {
-                                          final sign =
-                                              animation.status ==
-                                                  AnimationStatus.reverse
-                                              ? -direction
-                                              : direction;
-                                          return Transform.translate(
-                                            offset: Offset(
-                                              (1 - animation.value) *
-                                                  sign *
-                                                  distance,
-                                              0,
-                                            ),
-                                            child: content,
-                                          );
-                                        },
-                                      ),
-                                child: SizedBox(
-                                  key: ValueKey(widget.step),
-                                  width: width(widget.wide),
-                                  child: widget.child,
-                                ),
-                              ),
+                                    ),
+                                  ),
+                              ],
                             ),
+                            transitionBuilder: (child, animation) => fade
+                                ? FadeTransition(
+                                    opacity: animation,
+                                    child: child,
+                                  )
+                                : AnimatedBuilder(
+                                    animation: animation,
+                                    child: child,
+                                    builder: (context, content) {
+                                      final sign =
+                                          animation.status ==
+                                              AnimationStatus.reverse
+                                          ? -direction
+                                          : direction;
+                                      return Transform.translate(
+                                        offset: Offset(
+                                          (1 - animation.value) *
+                                              sign *
+                                              distance,
+                                          0,
+                                        ),
+                                        child: content,
+                                      );
+                                    },
+                                  ),
+                            child: page,
+                          );
+                          return ClipRect(
+                            clipper: const _PageClip(),
+                            child: fade
+                                ? pages
+                                : MotionSize(
+                                    duration: duration,
+                                    curve: Curves.easeInOutCubic,
+                                    child: pages,
+                                  ),
                           );
                         },
                       ),
@@ -303,20 +372,27 @@ class SelectionSurface extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
-    tween: Tween(end: selected ? height / 2 : corner),
-    curve: Curves.easeOutCubic,
-    duration: context.motionDuration(const Duration(milliseconds: 200)),
-    builder: (_, radius, content) => ChoiceSurface(
+  Widget build(BuildContext context) {
+    final target = selected ? height / 2 : corner;
+    final fill = context.colorScheme.choiceFill(selected);
+    Widget surface(double radius) => ChoiceSurface(
       shape: AppShape.all(radius),
-      fill: context.colorScheme.choiceFill(selected),
+      fill: fill,
       selected: selected,
       padding: padding,
       onPressed: onPressed,
-      child: content!,
-    ),
-    child: child,
-  );
+      child: child,
+    );
+    if (Motion.fadesOnly(context) || context.disableAnimations) {
+      return surface(target);
+    }
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: target),
+      curve: Curves.easeOutCubic,
+      duration: const Duration(milliseconds: 200),
+      builder: (_, radius, _) => surface(radius),
+    );
+  }
 }
 
 class InstanceDraft {

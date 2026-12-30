@@ -38,7 +38,7 @@ extension _BranchActions on _LibraryState {
   void inspectBranches(Instance row) => run(() async {
     final family = await branchFamily(preview: _preview, id: row.id);
     if (!mounted || !widget.visible || widget.current?.id != row.id) return;
-    final target = await showFloatingDialog<String>(
+    final target = await showAppDialog<String>(
       context: context,
       child: _BranchFamilyDialog(row: row, family: family),
     );
@@ -64,7 +64,7 @@ extension _BranchActions on _LibraryState {
     await widget.onChange(target);
   });
   void branchFrom(Instance row) => run(() async {
-    final child = await showFloatingDialog<Instance>(
+    final child = await showAppDialog<Instance>(
       context: context,
       child: _BranchDialog(source: row),
     );
@@ -213,7 +213,7 @@ class _BranchFamilyDialogState extends State<_BranchFamilyDialog> {
               builder: (context, snapshot) {
                 if (snapshot.connectionState != ConnectionState.done) {
                   return Center(
-                    child: ActivityIndicator(
+                    child: AppActivity(
                       size: 22,
                       semanticLabel: t.branches.comparing,
                     ),
@@ -470,7 +470,7 @@ class _BranchDialogState extends State<_BranchDialog> {
             children: [
               if (input == null && error == null)
                 Center(
-                  child: ActivityIndicator(
+                  child: AppActivity(
                     size: 22,
                     semanticLabel: t.branches.loading,
                   ),

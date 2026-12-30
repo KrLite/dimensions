@@ -5,39 +5,39 @@ Future<Instance?> _showNewInstance(
   required modpack.SubmitPack submit,
   required PackCatalog catalog,
 }) async {
-  // Build and lay out the cold creation tree before starting the route clock.
-  // A blocked preparation frame is invisible; the alert still gets its full
-  // original transition beginning with its first renderable frame.
-  final preparation = OverlayEntry(
-    builder: (_) => Positioned.fill(
-      child: ExcludeSemantics(
-        child: IgnorePointer(
-          child: ExcludeFocus(
-            excluding: true,
-            child: TickerMode(
-              enabled: false,
-              child: Opacity(
-                opacity: 0,
-                child: _NewInstance(submit: submit, catalog: catalog),
+  final sheet = _NewInstance(submit: submit, catalog: catalog);
+  if (!Motion.fadesOnly(context) && !context.disableAnimations) {
+    // Build and lay out the cold creation tree before starting the route clock.
+    // A blocked preparation frame is invisible; the alert still gets its full
+    // original transition beginning with its first renderable frame.
+    final preparation = OverlayEntry(
+      builder: (_) => Positioned.fill(
+        child: ExcludeSemantics(
+          child: IgnorePointer(
+            child: ExcludeFocus(
+              excluding: true,
+              child: TickerMode(
+                enabled: false,
+                child: Opacity(opacity: 0, child: sheet),
               ),
             ),
           ),
         ),
       ),
-    ),
-  );
-  Overlay.of(context).insert(preparation);
-  try {
-    await WidgetsBinding.instance.endOfFrame;
-  } finally {
-    preparation.remove();
-    preparation.dispose();
+    );
+    Overlay.of(context).insert(preparation);
+    try {
+      await WidgetsBinding.instance.endOfFrame;
+    } finally {
+      preparation.remove();
+      preparation.dispose();
+    }
+    if (!context.mounted) return null;
   }
-  if (!context.mounted) return null;
-  return showFloatingDialog<Instance>(
+  return showAppDialog<Instance>(
     context: context,
     dismissible: false,
-    child: _NewInstance(submit: submit, catalog: catalog),
+    child: sheet,
   );
 }
 
@@ -197,7 +197,7 @@ class _NewInstanceState extends State<_NewInstance> {
   }
 
   Widget status(VoidCallback retry) => loadError == null
-      ? ActivityIndicator(size: 18, semanticLabel: t.common.loadingVersions)
+      ? AppActivity(size: 18, semanticLabel: t.common.loadingVersions)
       : Row(
           children: [
             Expanded(
@@ -639,19 +639,8 @@ class _VersionListState<T extends Object> extends State<_VersionList<T>> {
                   color: selected ? ink : colors.onSurfaceVariant,
                 ),
               ),
-            TweenAnimationBuilder<double>(
-              tween: Tween(end: selected ? 1 : 0),
-              duration: context.motionDuration(
-                const Duration(milliseconds: 200),
-              ),
-              curve: Curves.easeOutCubic,
-              builder: (_, amount, child) => ClipRect(
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  widthFactor: amount,
-                  child: Opacity(opacity: amount, child: child),
-                ),
-              ),
+            SelectionFade(
+              visible: selected,
               child: GlyphIcon(
                 Glyphs.check,
                 size: 22,

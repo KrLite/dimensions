@@ -6,7 +6,7 @@ Future<bool> _confirmResource(
   String message,
   String action,
 ) async =>
-    await showFloatingDialog<bool>(
+    await showAppDialog<bool>(
       context: context,
       child: AlertDialog(
         title: title,
@@ -199,7 +199,9 @@ extension _ResourceActions on _LibraryState {
                 runSpacing: 6,
                 children: [
                   if (names.length > 1)
-                    PopupAnchor(
+                    appPopup(
+                      context: context,
+                      label: t.resources.openWith,
                       targetBuilder: (open) => TextButton(
                         onPressed: open,
                         child: Text(t.resources.openWith),
@@ -294,7 +296,7 @@ extension _ResourceActions on _LibraryState {
     String? account,
   }) {
     var id = names.containsKey(initial) ? initial : names.keys.firstOrNull;
-    return showFloatingDialog<String>(
+    return showAppDialog<String>(
       context: context,
       child: StatefulBuilder(
         builder: (context, change) => AlertDialog(
@@ -498,7 +500,7 @@ extension _ResourceActions on _LibraryState {
     Map<String, String> names, [
     LibraryServer? server,
   ]) async {
-    final saved = await showFloatingDialog<LibraryServer>(
+    final saved = await showAppDialog<LibraryServer>(
       context: context,
       child: _ServerEditor(
         server: server,

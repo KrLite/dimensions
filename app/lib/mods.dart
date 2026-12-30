@@ -6,6 +6,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge.dart'
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import 'motion.dart';
+
 import 'dependency_graph.dart';
 import 'download_manager.dart';
 import 'empty_state.dart';
@@ -462,7 +464,7 @@ class _ModsPanelState extends State<ModsPanel> {
     final preview = widget.preview;
     final locked = widget.locked;
     final attempt = locked ? _attempt : null;
-    final ok = await showFloatingDialog<bool>(
+    final ok = await showAppDialog<bool>(
       context: context,
       child: AlertDialog(
         title: t.mods.confirmUndoReplacement,
@@ -507,7 +509,7 @@ class _ModsPanelState extends State<ModsPanel> {
     final attempt = locked ? _attempt : null;
     final fingerprint = _changeSet?.fingerprint;
     if (fingerprint == null) return;
-    final confirmed = await showFloatingDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       child: AlertDialog(
         title: keep ? t.mods.confirmKeepChanges : t.mods.confirmDiscardChanges,
@@ -608,7 +610,7 @@ class _ModsPanelState extends State<ModsPanel> {
     if (_loadingChanges) {
       return widget.locked
           ? Center(
-              child: ActivityIndicator(
+              child: AppActivity(
                 size: 16,
                 semanticLabel: t.mods.checkingChanges,
               ),
@@ -704,7 +706,7 @@ class _ModsPanelState extends State<ModsPanel> {
     final mods = snapshot.data;
     if (mods == null) {
       return Center(
-        child: ActivityIndicator(size: 24, semanticLabel: t.mods.loadingMods),
+        child: AppActivity(size: 24, semanticLabel: t.mods.loadingMods),
       );
     }
     if (mods.isEmpty) {
@@ -902,7 +904,7 @@ class _ModsPanelState extends State<ModsPanel> {
           ),
         if (review == null) _changeStatus(),
         if (_activity case final activity?)
-          Center(child: ActivityIndicator(size: 20, semanticLabel: activity)),
+          Center(child: AppActivity(size: 20, semanticLabel: activity)),
         if (_error case final error?)
           _problem(error, t.mods.dismiss, () => setState(() => _error = null)),
         if (review != null) ...[

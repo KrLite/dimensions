@@ -296,7 +296,7 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
     final label = destination.isEmpty
         ? t.preferences.defaultFolderDescription
         : destination;
-    final ok = await showFloatingDialog<bool>(
+    final ok = await showAppDialog<bool>(
       context: context,
       child: AlertDialog(
         title: t.preferences.confirmMoveGameFiles,
@@ -378,7 +378,7 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
     return AbsorbPointer(
       absorbing: saving,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
+        padding: const EdgeInsets.fromLTRB(16, _drawerHeaderHeight + 6, 16, 24),
         children: [
           _SettingsGroup(
             title: t.preferences.appearance,
@@ -614,29 +614,13 @@ void _openMenu(BuildContext anchor, String label, WidgetBuilder builder) {
   final box = anchor.findRenderObject()! as RenderBox;
   final bounds = box.localToGlobal(Offset.zero) & box.size;
   Navigator.of(anchor).push(
-    _MenuRoute(
+    SelectionMenuRoute<void>(
       builder: builder,
       anchorOf: () => bounds,
       barrierLabel: label,
       instant: anchor.disableAnimations,
     ),
   );
-}
-
-class _MenuRoute extends AnchoredPopupRoute<void> {
-  _MenuRoute({
-    required super.builder,
-    required super.anchorOf,
-    required super.barrierLabel,
-    required this.instant,
-  });
-  final bool instant;
-  @override
-  Duration get transitionDuration =>
-      instant ? Duration.zero : super.transitionDuration;
-  @override
-  Duration get reverseTransitionDuration =>
-      instant ? Duration.zero : super.reverseTransitionDuration;
 }
 
 class _SettingMenu<T> extends StatelessWidget {
@@ -759,7 +743,7 @@ class _NetworkOptionsState extends State<_NetworkOptions> {
 
   Future<void> custom(DownloadSettings config, String value) async {
     final input = TextEditingController(text: value);
-    final result = await showFloatingDialog<String>(
+    final result = await showAppDialog<String>(
       context: context,
       child: AlertDialog(
         title: t.preferences.httpOrHttpsProxy,
@@ -803,7 +787,7 @@ class _NetworkOptionsState extends State<_NetworkOptions> {
       if (config == null) {
         return const SizedBox(
           height: 112,
-          child: Center(child: ActivityIndicator.page()),
+          child: Center(child: AppActivity.page()),
         );
       }
       final proxy = config.proxy;

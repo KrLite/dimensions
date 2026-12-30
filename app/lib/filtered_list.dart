@@ -8,6 +8,22 @@ import 'motion.dart';
 
 export 'edge_fade.dart' show FadedScroll;
 
+// A parent can update both the rows and the inherited motion setting in one
+// frame. Read the current policy before sampling or starting a flight.
+enum RowMotion {
+  full(Duration(milliseconds: 260)),
+  fade(Duration(milliseconds: 110)),
+  off(Duration.zero);
+
+  const RowMotion(this.duration);
+  final Duration duration;
+
+  static RowMotion of(BuildContext context) {
+    if (Motion.fadesOnly(context)) return fade;
+    return context.disableAnimations ? off : full;
+  }
+}
+
 /// Fixed-extent results with stable, unique row identities.
 class FilteredList<T extends Object> extends StatefulWidget {
   const FilteredList({
@@ -56,7 +72,8 @@ class _FilteredListState<T extends Object> extends State<FilteredList<T>>
   final _flights = <Object, _Flight<T>>{};
   AnimationController? _change;
   ScrollController? _listening;
-  bool _fadeOnly = false;
+  var _motion = RowMotion.off;
+  bool get _fadeOnly => _motion == RowMotion.fade;
 
   AnimationController _controller() =>
       AnimationController(vsync: this)..addStatusListener((status) {
@@ -84,14 +101,20 @@ class _FilteredListState<T extends Object> extends State<FilteredList<T>>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final fade = Motion.fadesOnly(context);
-    if (fade != _fadeOnly || (!fade && context.disableAnimations)) _clear();
-    _fadeOnly = fade;
+    _syncMotion();
+  }
+
+  void _syncMotion() {
+    final motion = RowMotion.of(context);
+    if (motion == _motion) return;
+    if (_flights.isNotEmpty) _clear();
+    _motion = motion;
   }
 
   @override
   void didUpdateWidget(FilteredList<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _syncMotion();
     if (oldWidget.scroll != widget.scroll ||
         oldWidget.extent != widget.extent) {
       _clear();
@@ -127,7 +150,7 @@ class _FilteredListState<T extends Object> extends State<FilteredList<T>>
     if (offset != 0) position.jumpTo(0);
     if (!widget.animate ||
         height <= _top ||
-        (!_fadeOnly && context.disableAnimations)) {
+        _motion.duration == Duration.zero) {
       _clear();
       return;
     }
@@ -248,7 +271,7 @@ class _FilteredListState<T extends Object> extends State<FilteredList<T>>
     }
     // A keyboard jump or a drag takes precedence over the viewport snapshot.
     _listening = widget.scroll..addListener(_finish);
-    change.duration = Duration(milliseconds: _fadeOnly ? 110 : 260);
+    change.duration = _motion.duration;
     change.forward(from: 0);
   }
 

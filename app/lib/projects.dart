@@ -312,7 +312,7 @@ class _ProjectsState extends State<_Projects> {
     if (locked || target != session) return;
     if (!target.trusted) {
       setState(() => choosing = true);
-      final trust = await showFloatingDialog<bool>(
+      final trust = await showAppDialog<bool>(
         context: context,
         child: AlertDialog(
           title: t.projects.confirmTrust,
@@ -584,9 +584,13 @@ class _ProjectsState extends State<_Projects> {
         Row(
           children: [
             if (busy)
-              const Padding(
-                padding: EdgeInsets.only(right: 8),
-                child: ActivityIndicator(size: 16),
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: TickerMode(
+                  enabled:
+                      !context.disableAnimations && !Motion.fadesOnly(context),
+                  child: const AppActivity(size: 16),
+                ),
               ),
             Expanded(
               child: Semantics(
@@ -672,9 +676,12 @@ class _ProjectsState extends State<_Projects> {
         future: future,
         builder: (context, snapshot) {
           if (choosing || snapshot.connectionState != ConnectionState.done) {
-            return ActivityIndicator(
-              size: 22,
-              semanticLabel: t.projects.loadingProjects,
+            return TickerMode(
+              enabled: !context.disableAnimations && !Motion.fadesOnly(context),
+              child: AppActivity(
+                size: 22,
+                semanticLabel: t.projects.loadingProjects,
+              ),
             );
           }
           final projects = snapshot.data ?? const <RecentProject>[];

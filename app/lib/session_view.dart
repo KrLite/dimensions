@@ -5,22 +5,25 @@ extension _SessionView on _WorkspaceState {
     final row =
         rows.where((r) => r.id == session.row.id).firstOrNull ?? session.row;
     final hasLog = session.progress?.stage == Stage.running;
-    final duration = Motion.fadesOnly(context)
+    final fade = Motion.fadesOnly(context);
+    final duration = fade
         ? const Duration(milliseconds: 100)
         : context.motionDuration(const Duration(milliseconds: 180));
+    final progress = AnimatedSwitcher(
+      key: ValueKey(duration),
+      duration: duration,
+      child: _sessionProgress(session),
+    );
     return Padding(
       padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _sessionHero(session, row, duration),
-          MotionSize(
-            duration: duration,
-            child: AnimatedSwitcher(
-              duration: duration,
-              child: _sessionProgress(session),
-            ),
-          ),
+          if (fade)
+            progress
+          else
+            MotionSize(duration: duration, child: progress),
           if (session.failure case final failure?)
             _sessionFailure(failure, hasLog: hasLog),
           if (hasLog)
@@ -192,6 +195,7 @@ extension _SessionView on _WorkspaceState {
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 36),
           child: AnimatedSwitcher(
+            key: ValueKey(duration),
             duration: duration,
             switchInCurve: Curves.easeOutCubic,
             switchOutCurve: Curves.easeInCubic,
@@ -265,6 +269,9 @@ extension _SessionView on _WorkspaceState {
       return null;
     }
     final style = context.listSubtitleStyle;
+    final duration = Motion.fadesOnly(context)
+        ? Duration.zero
+        : context.motionDuration(const Duration(milliseconds: 160));
     return Padding(
       key: ValueKey(measured),
       padding: const EdgeInsets.fromLTRB(4, 14, 4, 0),
@@ -273,15 +280,16 @@ extension _SessionView on _WorkspaceState {
         spacing: 8,
         children: [
           if (measured) ...[
-            TweenAnimationBuilder<double>(
-              key: ValueKey(event.stage),
-              tween: Tween(end: event.verified / event.total),
-              duration: context.motionDuration(
-                const Duration(milliseconds: 160),
+            if (duration == Duration.zero)
+              LinearProgressIndicator(value: event.verified / event.total)
+            else
+              TweenAnimationBuilder<double>(
+                key: ValueKey(event.stage),
+                tween: Tween(end: event.verified / event.total),
+                duration: duration,
+                curve: Curves.easeOutCubic,
+                builder: (_, value, _) => LinearProgressIndicator(value: value),
               ),
-              curve: Curves.easeOutCubic,
-              builder: (_, value, _) => LinearProgressIndicator(value: value),
-            ),
             Wrap(
               alignment: WrapAlignment.spaceBetween,
               spacing: 16,
@@ -305,7 +313,7 @@ extension _SessionView on _WorkspaceState {
             ),
           ] else
             TickerMode(
-              enabled: !context.disableAnimations,
+              enabled: duration != Duration.zero,
               child: const LinearProgressIndicator(),
             ),
         ],

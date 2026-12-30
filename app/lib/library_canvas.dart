@@ -58,6 +58,10 @@ class _LibraryToolbar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final duration = _libraryDuration(
+      context,
+      const Duration(milliseconds: 170),
+    );
     final tools = TonalButtonGroup(
       size: TonalButtonSize.bar,
       children: [
@@ -65,7 +69,8 @@ class _LibraryToolbar extends StatelessWidget {
         IconButton(
           tooltip: grid ? t.library.listView : t.library.gridView,
           icon: AnimatedSwitcher(
-            duration: context.motionDuration(const Duration(milliseconds: 170)),
+            key: ValueKey(duration),
+            duration: duration,
             child: FaIcon(
               grid ? FontAwesomeIcons.listUl : FontAwesomeIcons.tableCellsLarge,
               key: ValueKey(grid),
@@ -79,35 +84,41 @@ class _LibraryToolbar extends StatelessWidget {
     return LayoutBuilder(
       builder: (_, size) {
         final compact = size.maxWidth < 390;
-        return MotionSize(
-          duration: const Duration(milliseconds: 190),
-          child: Flex(
-            direction: compact ? Axis.vertical : Axis.horizontal,
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            crossAxisAlignment: compact
-                ? CrossAxisAlignment.end
-                : CrossAxisAlignment.center,
-            spacing: 8,
-            children: [
-              SizedBox(
-                width: compact
-                    ? size.maxWidth
-                    : math.min(296, size.maxWidth - 148),
-                child: sections,
-              ),
-              tools,
-            ],
-          ),
+        final toolbar = Flex(
+          direction: compact ? Axis.vertical : Axis.horizontal,
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          crossAxisAlignment: compact
+              ? CrossAxisAlignment.end
+              : CrossAxisAlignment.center,
+          spacing: 8,
+          children: [
+            SizedBox(
+              width: compact
+                  ? size.maxWidth
+                  : math.min(296, size.maxWidth - 148),
+              child: sections,
+            ),
+            tools,
+          ],
         );
+        return Motion.fadesOnly(context)
+            ? toolbar
+            : MotionSize(
+                duration: const Duration(milliseconds: 190),
+                child: toolbar,
+              );
       },
     );
   }
 }
 
-Duration _libraryDuration(BuildContext context) => Motion.fadesOnly(context)
+Duration _libraryDuration(
+  BuildContext context, [
+  Duration full = const Duration(milliseconds: 240),
+]) => Motion.fadesOnly(context)
     ? const Duration(milliseconds: 110)
-    : context.motionDuration(const Duration(milliseconds: 240));
+    : context.motionDuration(full);
 
 // Keep at most one outgoing page. Reversing before the end reuses its live
 // scroll position instead of attaching another view to the same controller.
@@ -124,6 +135,16 @@ class _LibrarySwapState extends State<_LibrarySwap>
     with SingleTickerProviderStateMixin {
   late final progress = AnimationController(vsync: this, value: 1);
   Widget? outgoing;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final duration = _libraryDuration(context);
+    if (progress.isAnimating && progress.duration != duration) {
+      progress.value = 1;
+      outgoing = null;
+    }
+  }
 
   @override
   void didUpdateWidget(_LibrarySwap oldWidget) {
@@ -206,13 +227,15 @@ class _ActionDock extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colorScheme;
-    final duration = context.motionDuration(const Duration(milliseconds: 240));
+    final duration = _libraryDuration(context);
+    final fade = Motion.fadesOnly(context);
     final controls = AnimatedSwitcher(
+      key: ValueKey(duration),
       duration: duration,
       switchInCurve: Curves.easeInOutCubic,
       switchOutCurve: Curves.easeInOutCubic,
       transitionBuilder: (child, animation) {
-        if (Motion.fadesOnly(context)) {
+        if (fade || duration == Duration.zero) {
           return FadeTransition(opacity: animation, child: child);
         }
         final selecting = child.key == const ValueKey(true);
@@ -253,7 +276,7 @@ class _ActionDock extends StatelessWidget {
       borderRadius: BorderRadius.circular(26),
       child: ClipRSuperellipse(
         borderRadius: BorderRadius.circular(26),
-        child: duration == Duration.zero || Motion.fadesOnly(context)
+        child: duration == Duration.zero || fade
             ? controls
             : AnimatedSize(
                 alignment: Alignment.centerRight,
@@ -310,13 +333,42 @@ class _LibraryCanvasState extends State<_LibraryCanvas>
     value: widget.inspector == null ? 0 : 1,
   );
   late Widget? content = widget.inspector;
+  Duration get _splitDuration =>
+      _libraryDuration(context, const Duration(milliseconds: 295));
+
+  void _settle() {
+    actions = widget.actions;
+    content = widget.inspector;
+    dock.value = actions == null ? 0 : 1;
+    split.value = content == null ? 0 : 1;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final duration = _libraryDuration(context);
+    if ((dock.isAnimating && dock.duration != duration) ||
+        (split.isAnimating && split.duration != _splitDuration)) {
+      _settle();
+    }
+  }
 
   @override
   void didUpdateWidget(_LibraryCanvas oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final dockChanged = (widget.actions == null) != (oldWidget.actions == null);
+    final splitChanged =
+        (widget.inspector == null) != (oldWidget.inspector == null);
     if (widget.actions != null) actions = widget.actions;
-    if ((widget.actions == null) != (oldWidget.actions == null)) {
-      dock.duration = _libraryDuration(context);
+    if (widget.inspector != null) content = widget.inspector;
+    if (!dockChanged && !splitChanged) return;
+    final duration = _libraryDuration(context);
+    if (duration == Duration.zero) {
+      _settle();
+      return;
+    }
+    if (dockChanged) {
+      dock.duration = duration;
       if (widget.actions != null) {
         dock.forward();
       } else {
@@ -325,13 +377,9 @@ class _LibraryCanvasState extends State<_LibraryCanvas>
         });
       }
     }
-    final next = widget.inspector;
-    if (next != null) content = next;
-    if ((oldWidget.inspector == null) == (next == null)) return;
-    split.duration = Motion.fadesOnly(context)
-        ? _libraryDuration(context)
-        : context.motionDuration(const Duration(milliseconds: 295));
-    if (next != null) {
+    if (!splitChanged) return;
+    split.duration = _splitDuration;
+    if (widget.inspector != null) {
       split.forward();
     } else {
       split.reverse().whenComplete(() {
@@ -443,7 +491,9 @@ class _LibraryCanvasState extends State<_LibraryCanvas>
                     child: IgnorePointer(
                       ignoring: narrow && widget.inspector != null,
                       child: Opacity(
-                        opacity: narrow ? 1 - inset : 1,
+                        opacity: narrow
+                            ? 1 - (reduced ? split.value : inset)
+                            : 1,
                         child: child,
                       ),
                     ),
@@ -451,7 +501,7 @@ class _LibraryCanvasState extends State<_LibraryCanvas>
                 ),
                 if (inspector != null)
                   Positioned(
-                    left: (inset - 1) * (panel + 16),
+                    left: reduced ? 0 : (inset - 1) * (panel + 16),
                     top: 0,
                     child: ExcludeFocus(
                       excluding: widget.inspector == null,

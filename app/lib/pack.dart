@@ -9,6 +9,8 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import 'motion.dart';
+
 import 'app_theme.dart';
 import 'download_manager.dart';
 import 'empty_state.dart';
@@ -43,13 +45,13 @@ Future<Instance?> importPack(
     );
   } on PlatformException {
     if (!context.mounted) return null;
-    return showFloatingDialog<Instance>(
+    return showAppDialog<Instance>(
       context: context,
       child: _ImportError(t.modpacks.filePickerFailed),
     );
   }
   if (file == null || !context.mounted) return null;
-  return showFloatingDialog<Instance>(
+  return showAppDialog<Instance>(
     context: context,
     dismissible: false,
     child: _PackDialog(path: file.path, preview: preview, submit: submit),
@@ -523,7 +525,7 @@ class _PackBrowserState extends State<PackBrowser> {
         mainAxisSize: MainAxisSize.min,
         spacing: 8,
         children: [
-          const ActivityIndicator(size: 20),
+          const AppActivity(size: 20),
           Semantics(
             liveRegion: true,
             child: Text(loading, style: context.listSubtitleStyle),
@@ -559,13 +561,8 @@ class _PackBrowserState extends State<PackBrowser> {
                 )
               : null,
         ),
-        if (activity != null)
-          const Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: LinearProgressIndicator(),
-          ),
+        if (activity case final label?)
+          Positioned(top: 0, left: 0, right: 0, child: PackProgress(label)),
       ],
     );
   }
@@ -590,7 +587,9 @@ class _PackBrowserState extends State<PackBrowser> {
     });
     return Align(
       alignment: Alignment.centerLeft,
-      child: PopupAnchor(
+      child: appPopup(
+        context: context,
+        label: label,
         bare: true,
         placement: PopupPlacement.overAnchorStart,
         targetBuilder: (open) => ChoiceSurface(
@@ -700,11 +699,8 @@ class _PackBrowserState extends State<PackBrowser> {
                       ],
                     ),
                   ),
-                  AnimatedOpacity(
-                    opacity: selected ? 1 : 0,
-                    duration: context.motionDuration(
-                      const Duration(milliseconds: 170),
-                    ),
+                  SelectionFade(
+                    visible: selected,
                     child: GlyphIcon(
                       Glyphs.check,
                       size: 22,
@@ -758,8 +754,7 @@ class _PackFeedback extends StatelessWidget {
         bottom: 56,
         left: 0,
         right: 0,
-        child: AnimatedSwitcher(
-          duration: context.motionDuration(const Duration(milliseconds: 160)),
+        child: SelectionSwitcher(
           child: error == null
               ? const SizedBox.shrink()
               : ErrorPalette(
@@ -955,7 +950,11 @@ class _PackDialogState extends State<_PackDialog> {
             SizedBox(
               height: 158,
               child: error == null
-                  ? const Center(child: ActivityIndicator())
+                  ? Center(
+                      child: AppActivity(
+                        semanticLabel: t.modpacks.readingModpack,
+                      ),
+                    )
                   : null,
             )
           else

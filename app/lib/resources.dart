@@ -139,7 +139,11 @@ extension _ResourceViews on _LibraryState {
           key: ValueKey(loadingCatalog),
           tooltip: t.common.refresh,
           icon: loadingCatalog
-              ? const ActivityIndicator()
+              ? TickerMode(
+                  enabled:
+                      !context.disableAnimations && !Motion.fadesOnly(context),
+                  child: const AppActivity(),
+                )
               : const GlyphIcon(_refreshIcon, size: 20),
           onPressed: loadingCatalog ? null : () => loadCatalog(rescan: worlds),
         ),
@@ -153,7 +157,7 @@ extension _ResourceViews on _LibraryState {
         controls: controls,
         child: Center(
           child: catalogError == null
-              ? const ActivityIndicator.page()
+              ? const AppActivity.page()
               : Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -514,6 +518,9 @@ class _CatalogGroupsState<T> extends State<_CatalogGroups<T>> {
     final card = SurfaceLevel.card.colorOf(colors);
     final open = !folded.contains(group.source);
     final rows = group.rows;
+    final duration = Motion.fadesOnly(context)
+        ? Duration.zero
+        : context.motionDuration(const Duration(milliseconds: 180));
     final heading = Semantics(
       header: true,
       expanded: open,
@@ -549,10 +556,9 @@ class _CatalogGroupsState<T> extends State<_CatalogGroups<T>> {
                     .copyWith(color: colors.onSurfaceVariant),
               ),
               AnimatedRotation(
+                key: ValueKey(duration),
                 turns: open ? 0 : -.25,
-                duration: context.motionDuration(
-                  const Duration(milliseconds: 180),
-                ),
+                duration: duration,
                 child: GlyphIcon(
                   Glyphs.chevronDown,
                   size: 18,

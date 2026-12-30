@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "dimensions_t1_navigation",
+  "version": "${version}",
+  "name": "Dimensions T1 Navigation",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["kr.dimensions.t1.fabric.NavigationClient"]
+  },
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "=1.21.11",
+    "java": ">=21",
+    "fabric-screen-api-v1": ">=3.1.7",
+    "fabric-lifecycle-events-v1": ">=2.6.15"
+  }
+}

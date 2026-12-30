@@ -1,0 +1,41 @@
+plugins {
+    id 'net.fabricmc.fabric-loom-remap' version '1.15.5'
+}
+
+group = 'kr.dimensions.t1'
+version = '1.0.0'
+
+loom {
+    clientOnlyMinecraftJar()
+}
+
+dependencies {
+    minecraft 'com.mojang:minecraft:1.21.11'
+    mappings loom.officialMojangMappings()
+    modImplementation 'net.fabricmc:fabric-loader:0.20.1'
+    modImplementation 'net.fabricmc.fabric-api:fabric-screen-api-v1:3.1.7+4ebb5c083e'
+    modImplementation 'net.fabricmc.fabric-api:fabric-lifecycle-events-v1:2.6.15+4ebb5c083e'
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.12.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.12.2'
+}
+
+sourceSets.main.java {
+    srcDir '../src/java'
+    include 'kr/dimensions/t1/WorkspacePeer.java', 'kr/dimensions/t1/fabric/**'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 21
+}
+
+processResources {
+    inputs.property 'version', project.version
+    filesMatching('fabric.mod.json') { expand version: project.version }
+}
+
+test {
+    useJUnitPlatform()
+    systemProperty 'java.awt.headless', 'true'
+    def activation = providers.gradleProperty('t1Activation')
+    if (activation.isPresent()) systemProperty 't1.activation', file(activation.get()).absolutePath
+}

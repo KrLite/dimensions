@@ -331,6 +331,7 @@ fn game_process(program: &Path, game: &Path, temp: &Path) -> Command {
     cmd
 }
 
+#[cfg(test)]
 fn command(
     install: Installation,
     row: &Instance,
@@ -339,6 +340,30 @@ fn command(
     temp: &Path,
     profile: Option<(&str, &str)>,
     server: Option<&str>,
+) -> Result<Command, String> {
+    command_with_navigation(
+        install,
+        row,
+        LaunchPaths { game, cache, temp },
+        profile,
+        server,
+        None,
+    )
+}
+
+struct LaunchPaths<'a> {
+    game: &'a Path,
+    cache: &'a Path,
+    temp: &'a Path,
+}
+
+fn command_with_navigation(
+    install: Installation,
+    row: &Instance,
+    LaunchPaths { game, cache, temp }: LaunchPaths<'_>,
+    profile: Option<(&str, &str)>,
+    server: Option<&str>,
+    navigation: Option<&Navigation>,
 ) -> Result<Command, String> {
     if !(1024..=32768).contains(&row.memory_mb) {
         return Err("Invalid memory limit".into());
@@ -399,6 +424,9 @@ fn command(
         let mut property = std::ffi::OsString::from(format!("-D{key}="));
         property.push(path);
         cmd.arg(property);
+    }
+    if let Some(navigation) = navigation {
+        apply_navigation(&mut cmd, game, navigation)?;
     }
     let classpath = env::join_paths(
         std::iter::once(temp).chain(install.libraries.iter().map(PathBuf::as_path)),
@@ -781,6 +809,121 @@ struct Session {
 pub struct InstallOptions {
     pub mirror: bool,
     pub repair: bool,
+    pub navigation: Option<Navigation>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Navigation {
+    pub attempt: String,
+    pub nonce: String,
+    pub port: u16,
+    pub resources: PathBuf,
+}
+
+const NAVIGATION_JARS: [&str; 5] = [
+    "dimensions-t1-navigation-1.0.0.jar",
+    "fabric-api-base-1.0.5+4ebb5c083e.jar",
+    "fabric-screen-api-v1-3.1.7+4ebb5c083e.jar",
+    "fabric-lifecycle-events-v1-2.6.15+4ebb5c083e.jar",
+    "fabric-resource-loader-v1-1.0.11+41ac47f03e.jar",
+];
+
+fn enabled_fabric_mod_ids(game: &Path) -> std::collections::HashSet<String> {
+    fs::read_dir(game.join("mods"))
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .path()
+                .extension()
+                .is_some_and(|extension| extension == "jar")
+        })
+        .filter_map(|entry| File::open(entry.path()).ok())
+        .filter_map(|file| zip::ZipArchive::new(file).ok())
+        .filter_map(|mut archive| {
+            let mut manifest = String::new();
+            archive
+                .by_name("fabric.mod.json")
+                .ok()?
+                .read_to_string(&mut manifest)
+                .ok()?;
+            serde_json::from_str::<serde_json::Value>(&manifest)
+                .ok()?
+                .get("id")?
+                .as_str()
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
+fn navigation_mods(game: &Path, navigation: &Navigation) -> Result<Vec<PathBuf>, String> {
+    let mods = navigation.resources.join("mods");
+    let installed = enabled_fabric_mod_ids(game);
+    let mut selected = Vec::new();
+    if !installed.contains("dimensions-t1-navigation") {
+        selected.push(mods.join(NAVIGATION_JARS[0]));
+    }
+    let modules = [
+        "fabric-api-base",
+        "fabric-screen-api-v1",
+        "fabric-lifecycle-events-v1",
+        "fabric-resource-loader-v1",
+    ];
+    for (name, id) in NAVIGATION_JARS[1..].iter().zip(modules) {
+        if !installed.contains("fabric-api") && !installed.contains(id) {
+            selected.push(mods.join(name));
+        }
+    }
+    if !navigation.resources.join("libT1Activation.dylib").is_file()
+        || NAVIGATION_JARS
+            .iter()
+            .any(|name| !mods.join(name).is_file())
+    {
+        return Err("Navigation resources unavailable".into());
+    }
+    Ok(selected)
+}
+
+#[cfg(target_os = "macos")]
+fn navigation_supported(row: &Instance) -> bool {
+    if row.version != "1.21.11"
+        || !matches!(&row.loader, Loader::Fabric(version) if version == "0.20.1")
+    {
+        return false;
+    }
+    Command::new("/usr/bin/sw_vers")
+        .args(["-productVersion"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .and_then(|version| version.split('.').next()?.trim().parse::<u32>().ok())
+        .is_some_and(|major| major >= 14)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn navigation_supported(_: &Instance) -> bool {
+    false
+}
+
+fn apply_navigation(cmd: &mut Command, game: &Path, navigation: &Navigation) -> Result<(), String> {
+    let mods = navigation_mods(game, navigation)?;
+    let paths = env::join_paths(mods).map_err(|_| "Invalid navigation resource path")?;
+    for property in [
+        format!("-Dt1.port={}", navigation.port),
+        format!("-Dt1.attempt={}", navigation.attempt),
+        format!("-Dt1.nonce={}", navigation.nonce),
+        format!("-Dt1.hostPID={}", std::process::id()),
+    ] {
+        cmd.arg(property);
+    }
+    let mut activation = std::ffi::OsString::from("-Dt1.activation=");
+    activation.push(navigation.resources.join("libT1Activation.dylib"));
+    let mut add_mods = std::ffi::OsString::from("-Dfabric.addMods=");
+    add_mods.push(paths);
+    cmd.arg(activation).arg(add_mods);
+    Ok(())
 }
 
 pub fn run(
@@ -806,6 +949,10 @@ pub fn run(
         .as_millis() as u64;
     let preparation = lock(root)?;
     let row = instance(root, id)?;
+    let navigation = options
+        .navigation
+        .as_ref()
+        .filter(|_| navigation_supported(&row));
     let Destination { server, world_id } = target;
     if world_id.is_some() && (server.is_some() || matches!(mode, Launch::Demo | Launch::Verify)) {
         return Err("Choose a saved world and a regular account without a server".into());
@@ -869,16 +1016,19 @@ pub fn run(
     graphics(&run.view, row.version == "26.4.1" && virtual_mac()).map_err(message)?;
     let log = AttemptLog::new(&game, &attempt)?;
     let candidate_log = log.path().to_owned();
-    let mut cmd = command(
+    let mut cmd = command_with_navigation(
         installed,
         &row,
-        &run.view,
-        &cache,
-        &run.temp,
+        LaunchPaths {
+            game: &run.view,
+            cache: &cache,
+            temp: &run.temp,
+        },
         identity
             .as_ref()
             .map(|(p, _)| (p.name.as_str(), p.id.as_str())),
         server,
+        navigation,
     )?;
     cmd.stdout(log.output()?).stderr(log.output()?);
     if regular {
@@ -1000,6 +1150,85 @@ fn in_lock_test_child() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn navigation(root: &Path) -> Navigation {
+        let resources = root.join("DimensionsNavigation");
+        fs::create_dir_all(resources.join("mods")).unwrap();
+        fs::write(resources.join("libT1Activation.dylib"), []).unwrap();
+        for jar in NAVIGATION_JARS {
+            fs::write(resources.join("mods").join(jar), []).unwrap();
+        }
+        Navigation {
+            attempt: "018f47f2-68ab-7d8c-90ef-0123456789ab".into(),
+            nonce: "018f47f2-68ab-7d8c-90ef-abcdef012345".into(),
+            port: 32123,
+            resources,
+        }
+    }
+
+    fn fabric_mod(path: &Path, id: &str) {
+        let file = File::create(path).unwrap();
+        let mut archive = zip::ZipWriter::new(file);
+        archive
+            .start_file("fabric.mod.json", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        write!(
+            archive,
+            r#"{{"schemaVersion":1,"id":"{id}","version":"1"}}"#
+        )
+        .unwrap();
+        archive.finish().unwrap();
+    }
+
+    #[test]
+    fn navigation_adds_only_missing_fabric_modules_to_one_command() {
+        let root = tempfile::tempdir().unwrap();
+        let game = root.path().join("game");
+        fs::create_dir_all(game.join("mods")).unwrap();
+        fabric_mod(
+            &game.join("mods/fabric-api-0.140.0+1.21.11.jar"),
+            "fabric-api",
+        );
+        fs::write(game.join("mods/fabric-api-base-old.jar.disabled"), []).unwrap();
+        let navigation = navigation(root.path());
+        let row = instance(root.path(), &create_instance(root.path())).unwrap();
+        let command = command_with_navigation(
+            installation(21, "release", "29"),
+            &row,
+            LaunchPaths {
+                game: &game,
+                cache: root.path(),
+                temp: root.path(),
+            },
+            None,
+            None,
+            Some(&navigation),
+        )
+        .unwrap();
+        let args = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        let mods = args
+            .iter()
+            .find(|arg| arg.starts_with("-Dfabric.addMods="))
+            .unwrap();
+        assert!(mods.contains(NAVIGATION_JARS[0]));
+        assert!(!mods.contains(NAVIGATION_JARS[1]));
+        assert!(args.iter().any(|arg| arg == "-Dt1.port=32123"));
+        assert!(args.iter().any(|arg| arg.starts_with("-Dt1.activation=")));
+        let cp = args.iter().position(|arg| arg == "-cp").unwrap();
+        assert!(args[..cp].iter().any(|arg| arg.starts_with("-Dt1.port=")));
+        assert_eq!(fs::read_dir(game.join("mods")).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn navigation_requires_every_selected_resource() {
+        let root = tempfile::tempdir().unwrap();
+        let navigation = navigation(root.path());
+        fs::remove_file(navigation.resources.join("mods").join(NAVIGATION_JARS[2])).unwrap();
+        assert!(navigation_mods(root.path(), &navigation).is_err());
+    }
 
     fn create_instance(root: &Path) -> String {
         library::create(

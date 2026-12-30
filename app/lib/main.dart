@@ -44,6 +44,7 @@ import 'motion.dart';
 import 'pack.dart' as modpack;
 import 'pending_writes.dart';
 import 'selection.dart';
+import 'session_navigation.dart';
 import 'src/resource_library.dart';
 import 'src/rust/api.dart';
 import 'src/rust/frb_generated.dart';
@@ -259,8 +260,28 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   List<Instance> rows = [];
   List<Profile> profiles = [];
   int skinRevision = 0;
+  static const _navigationIds = String.fromEnvironment(
+    'DIMENSIONS_NAVIGATION_INSTANCES',
+  );
+  SessionNavigation? _navigation;
+
+  void _returnFromGame(String id, String attempt, int pid) {
+    final session = tabs.sessions[id];
+    if (!mounted ||
+        session == null ||
+        session.recoveryAttempt != attempt ||
+        !tabs.ownsGame(session, pid) ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    if (tabs.focused == session) go(tabs.launcher, showClient: false);
+  }
+
   late final tabs = SessionOwner(
-    runtime: const _WorkspaceSessionRuntime(preview: _preview),
+    runtime: _WorkspaceSessionRuntime(
+      preview: _preview,
+      navigation: _navigation,
+    ),
     changed: () {
       if (mounted) setState(() {});
       scheduleWatch();
@@ -357,6 +378,12 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _preferences.addListener(_syncAppIcon);
     if (Platform.isMacOS) {
+      if (_navigationIds.isNotEmpty) {
+        _navigation = SessionNavigation(
+          _navigationIds.split(',').toSet(),
+          _returnFromGame,
+        )..listen();
+      }
       _titlebar.setMethodCallHandler((call) async {
         if (ModalRoute.of(context)?.isCurrent != true) return;
         switch (call.method) {
@@ -453,6 +480,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     _icon.dispose();
     WidgetsBinding.instance.removeObserver(this);
     if (Platform.isMacOS) _titlebar.setMethodCallHandler(null);
+    _navigation?.dispose();
     gameWatch?.cancel();
     librarySearch.dispose();
     tabs.dispose();

@@ -79,6 +79,7 @@ class _Bridge extends Fake implements RustLibApi {
 
   @override
   Stream<Progress> crateApiLaunch({
+    String? navigation,
     required String id,
     required bool preview,
     String? account,
@@ -1787,6 +1788,80 @@ void main() {
         await tester.pumpAndSettle();
       },
     );
+  }
+
+  if (const String.fromEnvironment('DIMENSIONS_NAVIGATION_INSTANCES') ==
+      'client') {
+    testWidgets('only the bound game can return to its library tab', (
+      tester,
+    ) async {
+      const channel = MethodChannel('dev.krlite.dimensions/game-window');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        if (call.method == 'prepareNavigation') {
+          return {'attempt': 'ticket', 'nonce': 'test', 'port': 1234};
+        }
+        return true;
+      });
+      bridge.instances = [
+        const Instance(
+          id: 'client',
+          name: 'Test Fabric',
+          version: '1.21.11',
+          loader: 'Fabric',
+          loaderVersion: '0.20.1',
+          archived: false,
+          pinned: false,
+          memoryMb: 2048,
+          lastPlayed: 0,
+        ),
+      ];
+      bridge.recovery = const [];
+      final stream = bridge.launchEvents = StreamController<Progress>();
+      addTearDown(() {
+        bridge.instances = [];
+        bridge.recovery = null;
+        bridge.launchEvents = null;
+      });
+      await open(tester);
+      await tap(tester, find.text('Library'));
+      await tap(tester, find.text('Test Fabric').hitTestable().first);
+      await tap(tester, find.byTooltip(t.library.launchOptions));
+      await tester.tap(find.text(t.library.playOffline));
+      await tester.pump();
+      stream.add(
+        const Progress(
+          stage: Stage.running,
+          attempt: 'new',
+          pid: 38,
+          verified: 0,
+          total: 0,
+          remaining: 0,
+          speed: 0,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(calls.last.arguments, {'attempt': 'ticket', 'pid': 38});
+      for (final pid in [37, 38]) {
+        await messenger.handlePlatformMessage(
+          channel.name,
+          channel.codec.encodeMethodCall(
+            MethodCall('navigationReturn', {'attempt': 'ticket', 'pid': pid}),
+          ),
+          null,
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byTooltip(t.library.launchOptions).hitTestable(),
+          pid == 37 ? findsNothing : findsOneWidget,
+        );
+      }
+      unawaited(stream.close());
+      await tester.pumpAndSettle();
+      expect(calls.last.method, 'endNavigation');
+    });
   }
 
   testWidgets(

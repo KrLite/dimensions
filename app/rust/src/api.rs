@@ -1608,6 +1608,7 @@ pub fn launch(
     mirror: bool,
     server: Option<String>,
     world_id: Option<String>,
+    navigation: Option<String>,
     sink: StreamSink<Progress>,
 ) {
     // The bridge pool can be as small as two workers. Waiting for the JVM
@@ -1619,6 +1620,14 @@ pub fn launch(
     }
     let cancel = std::sync::Arc::new(AtomicBool::new(false));
     *state = Some((id.clone(), cancel.clone()));
+    let navigation = match navigation.map(|value| parse_navigation(&value)).transpose() {
+        Ok(value) => value,
+        Err(error) => {
+            *state = None;
+            let _ = sink.add_error(error);
+            return;
+        }
+    };
     let sink = std::sync::Arc::new(sink);
     let errors = sink.clone();
     let result = std::thread::Builder::new()
@@ -1630,7 +1639,11 @@ pub fn launch(
                         id,
                         preview,
                         mode,
-                        runtime::InstallOptions { mirror, repair },
+                        runtime::InstallOptions {
+                            mirror,
+                            repair,
+                            navigation,
+                        },
                         &sink,
                         &cancel,
                         runtime::Destination {
@@ -1657,6 +1670,65 @@ pub fn launch(
         let _ = errors.add_error(error.to_string());
     }
 }
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NavigationRequest {
+    attempt: String,
+    nonce: String,
+    port: u16,
+}
+
+fn parse_navigation(value: &str) -> Result<runtime::Navigation, String> {
+    let request: NavigationRequest =
+        serde_json::from_str(value).map_err(|_| "Invalid navigation request".to_owned())?;
+    if request.port == 0
+        || uuid::Uuid::try_parse(&request.attempt).is_err()
+        || uuid::Uuid::try_parse(&request.nonce).is_err()
+    {
+        return Err("Invalid navigation request".into());
+    }
+    let executable = std::env::current_exe().map_err(|_| "Navigation resources unavailable")?;
+    let resources = navigation_resources(&executable)?;
+    Ok(runtime::Navigation {
+        attempt: request.attempt,
+        nonce: request.nonce,
+        port: request.port,
+        resources,
+    })
+}
+
+fn navigation_resources(executable: &Path) -> Result<PathBuf, String> {
+    executable
+        .parent()
+        .and_then(Path::parent)
+        .map(|contents| contents.join("Resources/DimensionsNavigation"))
+        .ok_or_else(|| "Navigation resources unavailable".into())
+}
+
+#[test]
+fn navigation_request_is_strict_and_uses_bundle_resources() {
+    let request = parse_navigation(
+        r#"{"attempt":"018f47f2-68ab-7d8c-90ef-0123456789ab","nonce":"018f47f2-68ab-7d8c-90ef-abcdef012345","port":32123}"#,
+    )
+    .unwrap();
+    assert_eq!(request.port, 32123);
+    assert_eq!(
+        navigation_resources(Path::new(
+            "/Applications/Dimensions.app/Contents/MacOS/Dimensions"
+        ))
+        .unwrap(),
+        PathBuf::from("/Applications/Dimensions.app/Contents/Resources/DimensionsNavigation")
+    );
+    for invalid in [
+        "{}",
+        r#"{"attempt":"bad","nonce":"018f47f2-68ab-7d8c-90ef-abcdef012345","port":32123}"#,
+        r#"{"attempt":"018f47f2-68ab-7d8c-90ef-0123456789ab","nonce":"018f47f2-68ab-7d8c-90ef-abcdef012345","port":0}"#,
+        r#"{"attempt":"018f47f2-68ab-7d8c-90ef-0123456789ab","nonce":"018f47f2-68ab-7d8c-90ef-abcdef012345","port":32123,"extra":true}"#,
+    ] {
+        assert!(parse_navigation(invalid).is_err(), "{invalid}");
+    }
+}
+
 fn launch_mode(
     account: Option<&str>,
     demo: bool,

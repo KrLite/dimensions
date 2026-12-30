@@ -339,6 +339,7 @@ final class HostServer: @unchecked Sendable {
     private let session: HostSession
     private let lock = NSLock()
     private var listener: Int32
+    private var activePeer: LineSocket?
     private var stopped = false
     private var thread: Thread?
 
@@ -384,6 +385,7 @@ final class HostServer: @unchecked Sendable {
     func stop() {
         let descriptor = lock.withLock { () -> Int32 in
             stopped = true
+            activePeer?.close()
             let value = listener
             listener = -1
             return value
@@ -404,8 +406,14 @@ final class HostServer: @unchecked Sendable {
                 continue
             }
             let peer = LineSocket(descriptor: accepted)
+            guard lock.withLock({
+                if stopped { return false }
+                activePeer = peer
+                return true
+            }) else { peer.close(); return }
             while let line = peer.readLine() { session.handle(line, from: peer) }
             session.connectionClosed(peer)
+            lock.withLock { activePeer = nil }
             peer.close()
         }
     }

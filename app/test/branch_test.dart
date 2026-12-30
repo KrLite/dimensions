@@ -48,6 +48,7 @@ class _Bridge extends Fake implements RustLibApi {
 
   @override
   Stream<Progress> crateApiLaunch({
+    String? navigation,
     required String id,
     required bool preview,
     String? account,

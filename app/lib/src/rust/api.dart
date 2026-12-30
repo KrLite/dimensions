@@ -7,8 +7,8 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `active_instances`, `archive_instances`, `archive_result`, `branch_loader`, `continue_view`, `data`, `game`, `instance`, `launch_mode`, `local_packs`, `migration_review`, `mod_game`, `mod_plan`, `offline_appearance`, `operation_failure`, `ordinary_instances`, `page`, `probe_sessions`, `profiles`, `projects`, `read_library`, `receipt`, `releases`, `removal_preview`, `run`, `sample`, `selected_loader`, `server_entry`, `session_report`, `settings_view`, `skin_path`, `transfer`, `world_game`, `world_target`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Meter`
+// These functions are ignored because they are not marked as `pub`: `active_instances`, `archive_instances`, `archive_result`, `branch_loader`, `continue_view`, `data`, `game`, `instance`, `launch_mode`, `local_packs`, `migration_review`, `mod_game`, `mod_plan`, `offline_appearance`, `operation_failure`, `ordinary_instances`, `page`, `parse_navigation`, `probe_sessions`, `profiles`, `projects`, `read_library`, `receipt`, `releases`, `removal_preview`, `run`, `sample`, `selected_loader`, `server_entry`, `session_report`, `settings_view`, `skin_path`, `transfer`, `world_game`, `world_target`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Meter`, `NavigationRequest`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `eq`
 
 Future<List<RecentProject>> recentProjects({required bool preview}) =>
@@ -640,6 +640,7 @@ Stream<Progress> launch({
   required bool mirror,
   String? server,
   String? worldId,
+  String? navigation,
 }) => RustLib.instance.api.crateApiLaunch(
   id: id,
   preview: preview,
@@ -650,6 +651,7 @@ Stream<Progress> launch({
   mirror: mirror,
   server: server,
   worldId: worldId,
+  navigation: navigation,
 );
 
 Future<List<World>> listWorlds({required String id, required bool preview}) =>

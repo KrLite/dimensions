@@ -426,6 +426,7 @@ abstract class RustLibApi extends BaseApi {
     required bool mirror,
     String? server,
     String? worldId,
+    String? navigation,
   });
 
   Future<List<LauncherProfile>> crateApiLauncherProfiles({
@@ -3096,6 +3097,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required bool mirror,
     String? server,
     String? worldId,
+    String? navigation,
   }) {
     final sink = RustStreamSink<Progress>();
     unawaited(
@@ -3112,6 +3114,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             sse_encode_bool(mirror, serializer);
             sse_encode_opt_String(server, serializer);
             sse_encode_opt_String(worldId, serializer);
+            sse_encode_opt_String(navigation, serializer);
             sse_encode_StreamSink_progress_Sse(sink, serializer);
             pdeCallFfi(
               generalizedFrbRustBinding,
@@ -3135,6 +3138,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             mirror,
             server,
             worldId,
+            navigation,
             sink,
           ],
           apiImpl: this,
@@ -3156,6 +3160,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       "mirror",
       "server",
       "worldId",
+      "navigation",
       "sink",
     ],
   );

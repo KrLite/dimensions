@@ -83,6 +83,8 @@ java = [
 ]
 client_log = open("/game/client.log", "wb")
 child = subprocess.Popen(java, cwd="/game", stdout=client_log, stderr=subprocess.STDOUT)
+with open('client.pid', 'w') as pid_file:
+    print(child.pid, file=pid_file)
 
 
 def serve(connection):

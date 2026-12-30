@@ -2448,6 +2448,7 @@ fn wire__crate__api__launch_impl(
             let api_mirror = <bool>::sse_decode(&mut deserializer);
             let api_server = <Option<String>>::sse_decode(&mut deserializer);
             let api_world_id = <Option<String>>::sse_decode(&mut deserializer);
+            let api_navigation = <Option<String>>::sse_decode(&mut deserializer);
             let api_sink = <StreamSink<
                 crate::api::Progress,
                 flutter_rust_bridge::for_generated::SseCodec,
@@ -2466,6 +2467,7 @@ fn wire__crate__api__launch_impl(
                             api_mirror,
                             api_server,
                             api_world_id,
+                            api_navigation,
                             api_sink,
                         );
                     })?;

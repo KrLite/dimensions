@@ -17,7 +17,7 @@ def click(point):
 def wait(label, predicate, seconds=20):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
-        if host.poll() is not None:
+        if host is not None and host.poll() is not None:
             raise RuntimeError(f'Host exited during {label}: {host.returncode}')
         if predicate():
             print(label)
@@ -63,7 +63,8 @@ def switch(point, generation):
 
 events = Path('events')
 with events.open('w') as output:
-    host = sp.Popen([sys.executable, '-u', '/test/host.py', '-Xmx1900m', '-cp',
+    mods = ':'.join(map(str, sorted(Path('/deps/mods').glob('*.jar'))))
+    host = sp.Popen([sys.executable, '-u', '/test/host.py', f'-Dfabric.addMods={mods}', '-Xmx1900m', '-cp',
                      Path('/deps/cp').read_text().strip() + ':/deps/*',
                      'net.fabricmc.loader.impl.launch.knot.KnotClient', '--gameDir', '/game',
                      '--assetsDir', '/mc/assets', '--assetIndex', '29', '--version', '1.21.11',
@@ -109,12 +110,21 @@ try:
     event('ACK 4 normal')
     menu('reconnected', pause, 240)
     switch(pause, 5)
+    menu('before-host-exit', pause, 240)
+    host.terminate()
+    if host.wait(timeout=5) != -signal.SIGTERM:
+        raise RuntimeError('Expected the host to terminate independently')
+    host = None
+    wait('orphan game still active', lambda: focus() == game and not button(pause, 240) and button(save, 408))
+    shot('host-exited')
     click(save)
     wait('saved', lambda: 'All dimensions are saved' in Path('logs/latest.log').read_text())
     menu('returned', single)
     click((578, 485))
-    if host.wait(timeout=20) != 0:
-        raise RuntimeError('Client did not exit cleanly')
+    client = Path('/proc') / Path('client.pid').read_text().strip()
+    wait('client stopped', lambda: 'Stopping!' in Path('logs/latest.log').read_text() and not client.exists())
+    if any(Path('mods').glob('*.jar')):
+        raise AssertionError('Unexpected persistent mod installation')
 except Exception:
     shot('failure')
     print(events.read_text())

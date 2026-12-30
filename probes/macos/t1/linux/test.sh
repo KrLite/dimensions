@@ -29,7 +29,7 @@ result=0
 docker run --name "$name" --network none --init -v "$PWD:/test:ro" -v "$work:/deps:ro" \
     -v "$res/assets:/mc/assets:ro" -v "$res/libraries:/mc/libraries:ro" -v "$res/versions:/mc/versions:ro" \
     "$name" sh -ec 'gcc -Wall -Werror -include jni.h -I/include -I/include/linux -shared -fPIC /test/activation.c -o x.so -lX11
-    cp -R /deps/mods .; mkdir evidence; printf "onboardAccessibility:false\nguiScale:2\n" >options.txt
+    mkdir evidence; printf "onboardAccessibility:false\nguiScale:2\n" >options.txt
     exec timeout 200 xvfb-run -a -s "-screen 0 960x640x24 -nolisten tcp" python3 -u /test/check.py' || result=$?
 if [[ -n ${1:-} ]]; then
     mkdir "$1"

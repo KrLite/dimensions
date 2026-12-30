@@ -24,6 +24,7 @@ class MainFlutterWindow: NSWindow {
   // AppKit needs the original mouse-down event even if a drag has already begun.
   private var mouseDownEvent: NSEvent?
   private var titlebarChannel: FlutterMethodChannel?
+  private var navigationHost: NavigationHost?
 
   @IBAction func showWorkspaceSettings(_ sender: Any?) {
     titlebarChannel?.invokeMethod("settings", arguments: nil)
@@ -101,21 +102,37 @@ class MainFlutterWindow: NSWindow {
     let games = FlutterMethodChannel(
       name: "dev.krlite.dimensions/game-window",
       binaryMessenger: flutterViewController.engine.binaryMessenger)
+    let navigation = NavigationHost(channel: games)
+    navigationHost = navigation
     games.setMethodCallHandler { call, reply in
-      let recovered = call.arguments as? [Int64]
-      guard let pid = (call.arguments as? Int32) ?? recovered?.first.flatMap({ Int32(exactly: $0) }), pid > 0,
-        let game = NSRunningApplication(processIdentifier: pid), !game.isTerminated,
-        recovered.map({ $0.count == 2 && sameLaunch(pid, $0[1]) }) ?? isDirectChild(pid)
-      else {
-        reply(false)
-        return
-      }
       switch call.method {
-      case "focus":
-        if game.isHidden { game.unhide() }
-        reply(game.activate(options: [.activateAllWindows]))
-      case "close":
-        reply(game.terminate())
+      case "prepareNavigation":
+        reply(navigation.prepare())
+      case "bindNavigation":
+        guard let arguments = call.arguments as? [String: Any],
+          let attempt = arguments["attempt"] as? String,
+          let number = arguments["pid"] as? NSNumber,
+          let pid = Int32(exactly: number.int64Value)
+        else { return reply(false) }
+        reply(navigation.bind(attempt: attempt, pid: pid))
+      case "endNavigation":
+        guard let attempt = call.arguments as? String else {
+          return reply(FlutterMethodNotImplemented)
+        }
+        navigation.end(attempt: attempt)
+        reply(nil)
+      case "focus", "close":
+        let recovered = call.arguments as? [Int64]
+        guard let pid = (call.arguments as? Int32) ?? recovered?.first.flatMap({ Int32(exactly: $0) }), pid > 0,
+          let game = NSRunningApplication(processIdentifier: pid), !game.isTerminated,
+          recovered.map({ $0.count == 2 && sameLaunch(pid, $0[1]) }) ?? isDirectChild(pid)
+        else { return reply(false) }
+        if call.method == "focus" {
+          if game.isHidden { game.unhide() }
+          reply(game.activate(options: [.activateAllWindows]))
+        } else {
+          reply(game.terminate())
+        }
       default:
         reply(FlutterMethodNotImplemented)
       }

@@ -625,7 +625,10 @@ dependencies = [
  "dirs",
  "flutter_rust_bridge",
  "open",
+ "serde",
+ "serde_json",
  "tempfile",
+ "uuid",
 ]
 
 [[package]]

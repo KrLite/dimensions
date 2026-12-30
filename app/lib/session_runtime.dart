@@ -1,22 +1,31 @@
 part of 'main.dart';
 
 final class _WorkspaceSessionRuntime implements SessionRuntime {
-  const _WorkspaceSessionRuntime({required this.preview});
+  const _WorkspaceSessionRuntime({
+    required this.preview,
+    required this.navigation,
+  });
+  final SessionNavigation? navigation;
 
   final bool preview;
 
   @override
-  Stream<Progress> launchEvents(GameSession session) => launch(
-    id: session.row.id,
-    preview: preview,
-    account: session.account?.id,
-    demo: session.demo,
-    offline: session.offline,
-    repair: session._repair,
-    mirror: session.mirror,
-    server: session.server,
-    worldId: session.world?.worldId,
-  );
+  Stream<Progress> launchEvents(GameSession session) {
+    Stream<Progress> start(String? ticket) => launch(
+      navigation: ticket,
+      id: session.row.id,
+      preview: preview,
+      account: session.account?.id,
+      demo: session.demo,
+      offline: session.offline,
+      repair: session._repair,
+      mirror: session.mirror,
+      server: session.server,
+      worldId: session.world?.worldId,
+    );
+    if (session.verify || session.demo) return start(null);
+    return navigation?.launchFor(session.row, start) ?? start(null);
+  }
 
   @override
   Future<bool> stop(GameSession session) => cancelLaunch(id: session.row.id);

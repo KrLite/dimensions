@@ -185,7 +185,9 @@ class _LogsState extends State<_Logs> {
         ],
       );
       if (location != null) {
-        await File(location.path).writeAsString(tail.exportText());
+        await pendingWrites.run(
+          () => File(location.path).writeAsString(tail.exportText()),
+        );
       }
     } catch (_) {
       if (mounted && current == revision) saveFailed = true;
@@ -409,14 +411,11 @@ class _LogsState extends State<_Logs> {
         Expanded(
           child: hasLines
               ? contents(tail)
-              : Center(
-                  child: Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      readFailed ? readError() : t.common.noSessionLogYet,
-                    ),
-                  ),
-                ),
+              : readFailed
+              ? Center(
+                  child: Semantics(liveRegion: true, child: Text(readError())),
+                )
+              : EmptyState(t.common.noSessionLogYet, icon: _terminal),
         ),
       ],
     );

@@ -9,7 +9,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+pub(crate) mod branch;
 mod datapacks;
+pub(crate) mod projection;
 mod recovery;
 pub use datapacks::{download_datapack, import_datapack, list_datapacks, toggle_datapack};
 pub use recovery::{backup_external, restore_external};
@@ -501,6 +503,7 @@ fn content(path: &Path, stamp: &Stamp, mut out: impl Write) -> io::Result<Checks
     let mut remaining = stamp.len;
     let mut buffer = [0; 64 * 1024];
     while remaining > 0 {
+        crate::operation::checkpoint().map_err(io::Error::other)?;
         let n = remaining.min(buffer.len() as u64) as usize;
         file.read_exact(&mut buffer[..n])?;
         hash.update(&buffer[..n]);
@@ -814,7 +817,7 @@ impl Drop for Stage {
 
 // A normal rename can overwrite even an intervening empty directory.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn move_new(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn move_new(from: &Path, to: &Path) -> io::Result<()> {
     use std::{
         ffi::{CString, c_char},
         os::unix::ffi::OsStrExt,
@@ -862,7 +865,7 @@ fn move_new(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 #[cfg(windows)]
-fn move_new(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn move_new(from: &Path, to: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -880,7 +883,7 @@ fn move_new(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-fn move_new(_: &Path, _: &Path) -> io::Result<()> {
+pub(crate) fn move_new(_: &Path, _: &Path) -> io::Result<()> {
     Err(io::Error::other("Exclusive folder moves are not supported"))
 }
 

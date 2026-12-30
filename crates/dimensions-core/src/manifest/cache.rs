@@ -87,7 +87,10 @@ pub(crate) fn read(base: &Path, path: &Path, limit: u64) -> io::Result<Option<Ve
     };
     let mut bytes = Vec::new();
     if file.take(limit + 1).read_to_end(&mut bytes)? as u64 > limit {
-        return Err(io::Error::other("Minecraft metadata too large"));
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            "Minecraft metadata too large",
+        ));
     }
     Ok(Some(bytes))
 }

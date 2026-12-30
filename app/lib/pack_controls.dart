@@ -4,11 +4,12 @@ import 'package:prism_ui/prism_ui.dart';
 
 import 'pack_filter_menu.dart';
 import 'pack_results.dart';
+import 'selection.dart';
 import 'src/rust/api.dart';
 import 'strings.dart';
 
 const _filter = Glyph([
-  GlyphPath('M3 5 H21 M6 12 H18 M10 19 H14', role: GlyphRole.line),
+  GlyphPath('M3 4 H21 L14 12 V18 L10 21 V12 Z', role: GlyphRole.line),
 ]);
 const _star = Glyph([
   GlyphPath(
@@ -30,7 +31,14 @@ const _clock = Glyph([
 
 // Order and keys follow each provider's sort menu in Prism Launcher.
 enum PackSort {
-  relevance(Glyphs.sort),
+  relevance(
+    Glyph([
+      GlyphPath(
+        'M3 8 L7 4 L11 8 M7 4 V20 M13 16 L17 20 L21 16 M17 4 V20',
+        role: GlyphRole.line,
+      ),
+    ]),
+  ),
   downloads(downloadGlyph),
   follows(
     Glyph([
@@ -163,7 +171,7 @@ class PackControls extends StatelessWidget {
         child: Semantics(
           label: label,
           button: true,
-          child: PressSurface(
+          child: ChoiceSurface(
             fill: context.colorScheme.surfaceContainerHigh,
             shape: AppShape.circle,
             onPressed: () => open(anchor),

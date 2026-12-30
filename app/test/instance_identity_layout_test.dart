@@ -6,13 +6,13 @@ import 'package:dimensions/src/rust/frb_generated.dart';
 import 'package:dimensions/strings.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 class _Bridge extends Fake implements RustLibApi {
   @override
-  Future<List<InstanceLayout>> crateApiInstanceLayouts({
-    required bool preview,
-  }) async => const [];
+  Future<List<String>> crateApiInstanceGroups({required bool preview}) async =>
+      const [];
 }
 
 void main() {
@@ -101,6 +101,12 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      final picker = find.byTooltip('Import icon');
+      final picture = tester.widget<FaIcon>(
+        find.descendant(of: picker, matching: find.byType(FaIcon)),
+      );
+      expect(picture.icon, FontAwesomeIcons.image.data);
+      expect(picture.size, 17);
       final buttons = find.byType(ConnectedButton);
       expect(buttons, findsNWidgets(3));
       expect(

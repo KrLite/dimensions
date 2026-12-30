@@ -1,6 +1,9 @@
 {
   "interrupted": "下载中断，实例尚未保存。",
   "queued": "排队中",
+  "unconfirmed": "连接待确认",
+  "recheck": "重新检查",
+  "settlementPending": "正在保存会话结果",
   "completed": "已安装",
   "cancelled": "已取消",
   "failed": "下载失败",
@@ -16,6 +19,5 @@
   "resume": "继续",
   "saveWorldBeforeQuit": "请先在游戏内保存世界。Dimensions 将请求游戏正常退出。",
   "showGame": "显示游戏",
-  "verified": "已验证",
   "verifiedSpeed": "已校验 ${speed: String}/秒"
 }

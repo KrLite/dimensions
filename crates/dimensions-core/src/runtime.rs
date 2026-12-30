@@ -12,7 +12,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Phase {
     Metadata,
     Java,
@@ -20,7 +20,7 @@ pub enum Phase {
     Assets,
     Authorizing,
     Starting,
-    Running(u32),
+    Running(u32, String),
 }
 type Report<'a> = dyn Fn(Phase, usize, usize, u64, u64) + Sync + 'a;
 
@@ -44,7 +44,8 @@ fn directory(root: &Path, name: &str) -> Result<PathBuf, String> {
 
 pub fn instance(root: &Path, id: &str) -> Result<Instance, String> {
     let row = library::lookup(&root.join("instances"), id)?;
-    if row.archived {
+    library::branch::ensure_ready(root, &row)?;
+    if row.archived || migration::legacy_player(root, &row)? {
         return Err("Select an active instance.".into());
     }
     Ok(row)
@@ -70,14 +71,106 @@ pub fn games_root(root: &Path) -> Result<PathBuf, String> {
 }
 
 pub fn instance_lock(root: &Path, id: &str) -> Result<File, String> {
+    let guard = acquire_instance(root, id)?;
+    projection::ensure_settled(&game_dir(root, id)?)?;
+    Ok(guard)
+}
+
+fn acquire_instance(root: &Path, id: &str) -> Result<File, String> {
     instance(root, id)?;
     let game = game_dir(root, id)?;
     let guard = lock(&game)?;
     #[cfg(windows)]
-    if windows::busy(&game).map_err(message)? {
+    check_game_lease(&game)?;
+    // All launch, snapshot and modification paths hold the exclusive instance
+    // guard before touching the Mod journal. Read-only probes never recover it.
+    crate::mod_queue::recover_locked(&game)?;
+    crate::mods::recover(&game)?;
+    Ok(guard)
+}
+
+#[cfg(windows)]
+pub(crate) fn check_game_lease(game: &Path) -> Result<(), String> {
+    if windows::busy(game).map_err(message)? {
         return Err("Instance is running".into());
     }
-    Ok(guard)
+    Ok(())
+}
+
+pub fn mod_attempt(root: &Path, id: &str) -> Result<Option<String>, String> {
+    instance(root, id)?;
+    let game = game_dir(root, id)?;
+    if !projection::active(&game)? {
+        return Ok(None);
+    }
+    reconnect::projected_attempt(root, id, &game).map(Some)
+}
+
+pub fn import_mod(root: &Path, id: &str, attempt: Option<&str>, path: &Path) -> Result<(), String> {
+    with_mod_owner(root, id, |game, current| {
+        if current != attempt {
+            return Err("The selected game session changed".into());
+        }
+        let target = crate::mods::Target::for_instance(&instance(root, id)?)?;
+        let import = |dest: &Path| crate::mods::import(dest, path, target);
+        if current.is_some() || crate::mod_queue::has_pending(game)? {
+            crate::mod_queue::edit_checked(game, || recheck_owner(root, id, game, current), import)
+        } else {
+            import(game)
+        }
+    })
+}
+
+fn with_mod_owner<T>(
+    root: &Path,
+    id: &str,
+    action: impl FnOnce(&Path, Option<&str>) -> Result<T, String>,
+) -> Result<T, String> {
+    let game = game_dir(root, id)?;
+    if projection::active(&game)? {
+        let attempt = reconnect::projected_attempt(root, id, &game)?;
+        return action(&game, Some(&attempt));
+    }
+    let _guard = instance_lock(root, id)?;
+    action(&game, None)
+}
+
+fn recheck_owner(root: &Path, id: &str, game: &Path, attempt: Option<&str>) -> Result<(), String> {
+    if let Some(attempt) = attempt
+        && reconnect::projected_attempt(root, id, game)? != attempt
+    {
+        return Err("The active game session changed".into());
+    }
+    Ok(())
+}
+
+pub fn resolve_mod_plan(
+    root: &Path,
+    id: &str,
+    fingerprint: &str,
+    decision: crate::mod_queue::Resolution,
+) -> Result<(), String> {
+    with_mod_owner(root, id, |game, attempt| {
+        crate::mod_queue::resolve(game, fingerprint, decision, || {
+            recheck_owner(root, id, game, attempt)
+        })
+        .map(drop)
+    })
+}
+
+/// An unregistered or unconfirmed JVM never grants permission to modify either tree.
+pub fn edit_mods<T>(
+    root: &Path,
+    id: &str,
+    edit: impl FnOnce(&Path) -> Result<T, String>,
+) -> Result<T, String> {
+    with_mod_owner(root, id, |game, attempt| {
+        if attempt.is_some() || crate::mod_queue::has_pending(game)? {
+            crate::mod_queue::edit_checked(game, || recheck_owner(root, id, game, attempt), edit)
+        } else {
+            edit(game)
+        }
+    })
 }
 
 pub fn lock(root: &Path) -> Result<File, String> {
@@ -162,13 +255,13 @@ fn install(
             report(Phase::Java, n, t, bytes, left)
         })?
     };
-    let fetch = |phase, files: &[download::Artifact]| {
-        report(phase, 0, 0, 0, 0);
+    let fetch = |phase: Phase, files: &[download::Artifact]| {
+        report(phase.clone(), 0, 0, 0, 0);
         download::fetch_game(
             cache,
             files,
             cancel,
-            &|n, t, bytes, left| report(phase, n, t, bytes, left),
+            &|n, t, bytes, left| report(phase.clone(), n, t, bytes, left),
             mirror,
         )
     };
@@ -311,12 +404,7 @@ fn command(
     )
     .map_err(|_| "Invalid Java classpath separator in data directory".to_string())?;
     cmd.arg("-cp").arg(classpath);
-    if cfg!(windows) || profile.is_some() {
-        cmd.arg("AuthenticatedLaunch");
-    }
-    if cfg!(windows) {
-        cmd.arg("--wait-for-launcher");
-    }
+    cmd.args(["AuthenticatedLaunch", "--wait-for-launcher"]);
     if let Some((name, id)) = profile {
         cmd.args([main, "--username", name, "--uuid", id]);
         if install.major == 8 {
@@ -325,9 +413,6 @@ fn command(
             cmd.args(["--clientId", microsoft::CLIENT_ID, "--userType", "msa"]);
         }
     } else {
-        if !cfg!(windows) {
-            cmd.stdin(Stdio::null());
-        }
         cmd.args([main, "--demo", "--username", "Player", "--accessToken", "0"]);
     }
     if let Some(server) = server {
@@ -364,8 +449,8 @@ fn command(
     Ok(cmd)
 }
 
-fn startup_log(game: &Path) -> Result<Vec<u8>, String> {
-    let mut file = File::open(game.join("launcher.log")).map_err(message)?;
+fn startup_log_path(path: &Path) -> Result<Vec<u8>, String> {
+    let mut file = File::open(path).map_err(message)?;
     let mut bytes = Vec::new();
     Read::by_ref(&mut file)
         .take(4 * 1024 * 1024)
@@ -374,11 +459,36 @@ fn startup_log(game: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+fn startup_log(game: &Path) -> Result<Vec<u8>, String> {
+    startup_log_path(&game.join("launcher.log"))
+}
+
 fn rendered(log: &str) -> bool {
     log.lines().any(|line| {
         line.contains("[Render thread/INFO]: Created: ")
             && line.contains("minecraft:textures/atlas/gui.png-atlas")
     })
+}
+
+fn successful_log(path: &Path) -> Result<bool, String> {
+    let log = String::from_utf8_lossy(&startup_log_path(path)?).into_owned();
+    let tail = read_tail_path(path)?;
+    let crashed = [
+        "---- Minecraft Crash Report ----",
+        "#@!@# Game crashed!",
+        "Encountered an unexpected exception",
+        "Exception in thread \"main\"",
+    ]
+    .iter()
+    .any(|marker| log.contains(marker) || tail.contains(marker));
+    Ok(rendered(&log)
+        && !crashed
+        && (log.contains("[Render thread/INFO]: Stopping!")
+            || tail.contains("[Render thread/INFO]: Stopping!")))
+}
+
+fn successful_session(game: &Path) -> Result<bool, String> {
+    successful_log(&game.join("launcher.log"))
 }
 
 fn check_exit(game: &Path, status: ExitStatus) -> Result<bool, String> {
@@ -413,7 +523,7 @@ fn check_exit(game: &Path, status: ExitStatus) -> Result<bool, String> {
         {
             return Err("Minecraft crashed after startup. Check the session log.".into());
         }
-        return Ok(true);
+        return successful_session(game);
     }
     if let Some(reason) = crate::diagnostics::diagnose(&log) {
         return Err(reason.into());
@@ -436,8 +546,7 @@ fn check_exit(game: &Path, status: ExitStatus) -> Result<bool, String> {
     Ok(false)
 }
 
-fn read_tail(game: &Path) -> Result<String, String> {
-    let path = game.join("launcher.log");
+fn read_tail_path(path: &Path) -> Result<String, String> {
     if !path.symlink_metadata().map_err(message)?.is_file() {
         return Err("Invalid log file".into());
     }
@@ -456,6 +565,10 @@ fn read_tail(game: &Path) -> Result<String, String> {
             .map_or(bytes.len(), |i| i + 1)
     };
     Ok(String::from_utf8_lossy(&bytes[offset..]).into_owned())
+}
+
+fn read_tail(game: &Path) -> Result<String, String> {
+    read_tail_path(&game.join("launcher.log"))
 }
 
 #[derive(Default)]
@@ -485,24 +598,10 @@ pub use windows::check_storage;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod reconnect;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-pub use reconnect::{awaiting_exit, sessions};
-
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-pub fn awaiting_exit(_: &Path, _: &str) -> bool {
-    false
-}
-
-pub struct LiveGame {
-    pub id: String,
-    pub pid: u32,
-    pub started: i64,
-    pub demo: bool,
-}
-
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-pub fn sessions(_: &Path) -> Result<Vec<LiveGame>, String> {
-    Ok(Vec::new())
-}
+pub use reconnect::{
+    SessionOwnership, SessionProbe, SessionSettlement, probe_attempt, probe_unregistered,
+    session_probes,
+};
 
 pub enum Launch<'a> {
     Verify,
@@ -529,49 +628,24 @@ pub(crate) fn supports_quick_play(version: &str) -> bool {
         .and_then(|v| v.split('.').next()?.parse::<u32>().ok())
         .is_some_and(|minor| minor < 20)
 }
+pub(crate) mod projection;
+pub use projection::{ensure_settled as ensure_worlds_settled, recovery_directory, retained_files};
 mod quick_play;
-pub use quick_play::{RecentPlay, recent_play};
 
 pub(super) fn valid_server_address(address: &str) -> bool {
     join::valid(address)
 }
 
-fn validate_launch(
-    mode: &Launch<'_>,
-    development: bool,
-    server: Option<&str>,
-) -> Result<(), String> {
+fn validate_launch(mode: &Launch<'_>, server: Option<&str>) -> Result<(), String> {
     if let Some(server) = server {
-        if development || matches!(mode, Launch::Verify | Launch::Demo) {
+        if matches!(mode, Launch::Verify | Launch::Demo) {
             return Err("Cannot join a server in this launch mode.".into());
         }
         if !join::valid(server) {
             return Err("Invalid server address.".into());
         }
     }
-    if development && !matches!(mode, Launch::Demo | Launch::Offline(_)) {
-        return Err("Development instances require offline or demo mode.".into());
-    }
     Ok(())
-}
-
-// An ordinary world needs the owner's original UUID. Only isolated local
-// clients use the persistent identity of their temporary instance instead.
-fn local_player(selected: accounts::Profile, player: Option<&str>) -> accounts::Profile {
-    match player {
-        Some(name) => accounts::Profile {
-            name: name.to_owned(),
-            id: accounts::local_uuid(name),
-        },
-        None => selected,
-    }
-}
-
-fn record_played(root: &Path, id: &str, development: bool) -> Result<(), String> {
-    if development {
-        return Ok(());
-    }
-    library::played(&root.join("instances"), id)
 }
 
 pub(crate) mod world_lease;
@@ -619,12 +693,53 @@ pub struct Destination<'a> {
     pub world_id: Option<&'a str>,
 }
 
+struct AttemptLog {
+    file: tempfile::NamedTempFile,
+    destination: PathBuf,
+}
+
+impl AttemptLog {
+    fn new(game: &Path, attempt: &str) -> Result<Self, String> {
+        let file = tempfile::Builder::new()
+            .prefix(&format!(".launcher-{attempt}-"))
+            .suffix(".log")
+            .tempfile_in(game)
+            .map_err(message)?;
+        Ok(Self {
+            file,
+            destination: game.join("launcher.log"),
+        })
+    }
+
+    fn path(&self) -> &Path {
+        self.file.path()
+    }
+
+    fn output(&self) -> Result<File, String> {
+        self.file.as_file().try_clone().map_err(message)
+    }
+
+    fn publish(self) -> Result<File, String> {
+        self.file
+            .persist(self.destination)
+            .map_err(|error| error.to_string())
+    }
+
+    #[cfg(all(unix, test))]
+    fn keep(self) -> Result<PathBuf, String> {
+        self.file
+            .keep()
+            .map(|(_, path)| path)
+            .map_err(|error| error.to_string())
+    }
+}
+
 struct Session {
-    // Fields drop in order: retire the registration before reconnect or a
-    // subsequent launch can acquire the instance lock, including on errors.
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    _registration: Option<reconnect::Registration>,
-    _instance: File,
+    registration: reconnect::Registration,
+    instance: File,
+    worlds: Vec<File>,
+    game: PathBuf,
 }
 
 pub fn run(
@@ -636,39 +751,37 @@ pub fn run(
     report: &Report<'_>,
     target: Destination<'_>,
 ) -> Result<(), String> {
-    let instance_guard = instance_lock(root, id)?;
+    let instance_guard = acquire_instance(root, id)?;
+
+    // Startup recovery hooks run here while this instance is exclusively locked.
+    let game = game_dir(root, id)?;
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    reconnect::settle_before_launch(root, id, &game)?;
+    projection::ensure_settled(&game)?;
+    let attempt = uuid::Uuid::now_v7().to_string();
+    let attempted_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_millis() as u64;
     let preparation = lock(root)?;
     let row = instance(root, id)?;
-    let development = migration::development(root, &row)?;
     let Destination { server, world_id } = target;
-    if world_id.is_some()
-        && (server.is_some()
-            || development.is_some()
-            || matches!(mode, Launch::Demo | Launch::Verify))
-    {
+    if world_id.is_some() && (server.is_some() || matches!(mode, Launch::Demo | Launch::Verify)) {
         return Err("Choose a saved world and a regular account without a server".into());
     }
-    let regular = development.is_none() && !matches!(mode, Launch::Demo | Launch::Verify);
-    validate_launch(&mode, development.is_some(), server)?;
+    let regular = !matches!(mode, Launch::Demo | Launch::Verify);
+    validate_launch(&mode, server)?;
     let cache = directory(root, "runtime")?;
     let installed = crate::network::with_settings(root, || {
         download::cache_only(matches!(mode, Launch::Offline(_)), || {
             install(&cache, &row, mirror, cancel, report)
         })
     })?;
-    let game = game_dir(root, id)?;
-    let temp = tempfile::tempdir_in(&game).map_err(message)?;
-    if !installed.natives.is_empty() {
-        manifest::extract_natives(&cache, &installed.natives, &temp.path().join("natives"))?;
-    }
     let identity = match mode {
         Launch::Verify => return Ok(()),
         Launch::Demo => None,
         Launch::Local(account) | Launch::Offline(account) => {
-            let profile = local_player(
-                accounts::offline(root, account)?,
-                development.as_ref().map(|(name, _)| name.as_str()),
-            );
+            let profile = accounts::offline(root, account)?;
             // The Java wrapper requires a nonempty argument. Never pass a
             // Microsoft credential to a client running in offline mode.
             Some((profile, "0".to_owned()))
@@ -686,83 +799,126 @@ pub fn run(
     if cancel.load(Ordering::Acquire) {
         return Err("Cancelled".into());
     }
-    if cfg!(windows) || identity.is_some() {
-        fs::write(
-            temp.path().join("AuthenticatedLaunch.class"),
-            include_bytes!(concat!(env!("OUT_DIR"), "/AuthenticatedLaunch.class")),
-        )
-        .map_err(message)?;
+    if let Some(pending) = crate::mod_queue::preview(&game)? {
+        if pending.conflicted {
+            return Err("Review conflicting pending Mods before launching".into());
+        }
+        crate::mod_queue::apply_locked(&game, &pending.fingerprint)?;
     }
-    graphics(&game, row.version == "26.4.1" && virtual_mac()).map_err(message)?;
-    let log_path = game.join("launcher.log");
-    let log = tempfile::NamedTempFile::new_in(&game)
-        .map_err(message)?
-        .persist(&log_path)
-        .map_err(|e| e.to_string())?;
+    let run = projection::prepare(root, &game, &row, &attempt)?;
+    if !installed.natives.is_empty() {
+        manifest::extract_natives(&cache, &installed.natives, &run.temp.join("natives"))?;
+    }
+    fs::write(
+        run.temp.join("AuthenticatedLaunch.class"),
+        include_bytes!(concat!(env!("OUT_DIR"), "/AuthenticatedLaunch.class")),
+    )
+    .map_err(message)?;
+    graphics(&run.view, row.version == "26.4.1" && virtual_mac()).map_err(message)?;
+    let log = AttemptLog::new(&game, &attempt)?;
+    let candidate_log = log.path().to_owned();
     let mut cmd = command(
         installed,
         &row,
-        &game,
+        &run.view,
         &cache,
-        temp.path(),
+        &run.temp,
         identity
             .as_ref()
             .map(|(p, _)| (p.name.as_str(), p.id.as_str())),
-        development
-            .as_ref()
-            .and_then(|(_, server)| server.as_deref())
-            .or(server),
+        server,
     )?;
-    cmd.stdout(log.try_clone().map_err(message)?).stderr(log);
-    // Even a server launch can return to the single-player menu.
-    let worlds = if development.is_none() {
-        world_lease::for_game(&game).map_err(|e| format!("Cannot secure saved worlds: {e}"))?
-    } else {
-        Vec::new()
-    };
-    let evidence = if regular {
-        quick_play::prepare(&mut cmd, root, &row, &game, temp.path(), world_id)?
-    } else {
-        None
-    };
+    cmd.stdout(log.output()?).stderr(log.output()?);
+    if regular {
+        quick_play::prepare(&mut cmd, root, &row, &run.view, &run.temp, world_id)?;
+    }
+    if cancel.load(Ordering::Acquire) {
+        return Err("Cancelled".into());
+    }
     #[cfg(unix)]
-    let spawned = world_lease::spawn(cmd, root, &instance_guard, &worlds);
+    let spawned = world_lease::spawn(cmd, root, &instance_guard, &run.leases);
     #[cfg(not(unix))]
     let spawned = cmd.spawn();
     let mut child = spawned.map_err(|e| format!("Could not start Java: {e}"))?;
+    let registration_request = reconnect::Attempt {
+        id,
+        attempt: &attempt,
+        attempted_at,
+        demo: identity.is_none(),
+        promote: regular,
+        log: &candidate_log,
+    };
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    let registration = reconnect::register(root, id, child.id(), identity.is_none());
+    let registration = match reconnect::register(root, registration_request, child.id()) {
+        Ok(record) => record,
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("Could not register game: {error}"));
+        }
+    };
     #[cfg(windows)]
     let registration =
-        match windows::handoff(root, &game, id, &mut child, identity.is_none(), &worlds) {
-            Ok(record) => Some(record),
+        match windows::handoff(root, &game, registration_request, &mut child, &run.leases) {
+            Ok(record) => record,
             Err(error) => {
-                drop(child.stdin.take());
+                let _ = child.kill();
                 let _ = child.wait();
                 return Err(format!("Could not transfer game locks: {error}"));
             }
         };
-    let session = Session {
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        _registration: registration,
-        _instance: instance_guard,
+    let published_log = match log.publish() {
+        Ok(file) => file,
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            registration.abort();
+            return Err(error.to_string());
+        }
     };
-    let sent = identity.map(|(_, token)| child.stdin.take().unwrap().write_all(token.as_bytes()));
-    if matches!(sent, Some(Err(_))) {
+    drop(published_log);
+    let worlds = match run.arm() {
+        Ok(leases) => leases,
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            registration.abort();
+            return Err(error);
+        }
+    };
+    // The wrapper cannot invoke any game main (including demo) before this byte.
+    let sent = child
+        .stdin
+        .take()
+        .ok_or_else(|| io::Error::other("No game input"))
+        .and_then(|mut input| {
+            input.write_all(&[1])?;
+            if let Some((_, token)) = identity {
+                input.write_all(token.as_bytes())?;
+            }
+            Ok(())
+        });
+    if sent.is_err() {
+        let _ = child.kill();
         let _ = child.wait();
         return Err("Could not deliver Minecraft credentials.".into());
     }
+    let session = Session {
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        registration,
+        instance: instance_guard,
+        worlds,
+        game: game.clone(),
+    };
     drop(preparation);
-    report(Phase::Running(child.id()), 0, 0, 0, 0);
+    report(Phase::Running(child.id(), attempt), 0, 0, 0, 0);
     let status = child.wait().map_err(message)?;
-    if check_exit(&game, status)? && regular && !cancel.load(Ordering::Acquire) {
-        let target = evidence
-            .as_deref()
-            .and_then(|file| quick_play::confirmed(root, &row, file));
-        drop(worlds);
-        quick_play::settle(root, id, target, session)?;
-    }
-    Ok(())
+    let result = check_exit(&game, status);
+    let promote = matches!(result, Ok(true)) && regular && !cancel.load(Ordering::Acquire);
+    quick_play::settle(root, id, None, session, promote)?;
+    result.map(|_| ())
 }
 
 #[cfg(all(test, unix))]
@@ -805,6 +961,19 @@ mod tests {
     }
 
     #[test]
+    fn attempt_log_replaces_previous_log_only_when_published() {
+        let game = tempfile::tempdir().unwrap();
+        let launcher = game.path().join("launcher.log");
+        fs::write(&launcher, b"previous").unwrap();
+        let attempt = uuid::Uuid::now_v7().to_string();
+        let candidate = AttemptLog::new(game.path(), &attempt).unwrap();
+        fs::write(candidate.path(), b"candidate").unwrap();
+        assert_eq!(fs::read(&launcher).unwrap(), b"previous");
+        drop(candidate.publish().unwrap());
+        assert_eq!(fs::read(&launcher).unwrap(), b"candidate");
+    }
+
+    #[test]
     fn direct_access_is_independent_of_unrelated_corrupt_records() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
@@ -813,18 +982,6 @@ mod tests {
         fs::write(root.join("instances").join(format!("{bad}.json")), b"{").unwrap();
         assert_eq!(instance(root, &id).unwrap().id, id);
         assert!(instance(root, &bad).is_err());
-    }
-
-    #[test]
-    fn separate_instances_can_run_but_not_twice() {
-        let root = tempfile::tempdir().unwrap();
-        let first = create_instance(root.path());
-        let second = create_instance(root.path());
-        let guard = instance_lock(root.path(), &first).unwrap();
-        assert!(instance_lock(root.path(), &first).is_err());
-        assert!(instance_lock(root.path(), &second).is_ok());
-        drop(guard);
-        assert!(instance_lock(root.path(), &first).is_ok());
     }
 
     #[cfg(unix)]
@@ -890,7 +1047,7 @@ mod tests {
         assert_eq!(fs::read_to_string(options).unwrap(), "custom");
     }
 
-    fn installation(major: u32, kind: &str, index: &str) -> Installation {
+    pub(super) fn installation(major: u32, kind: &str, index: &str) -> Installation {
         Installation {
             java: "java".into(),
             libraries: vec![],
@@ -1022,11 +1179,6 @@ mod tests {
                 .launch,
             settings
         );
-        for player in migration::develop(root, &id, 2, 1024, None).unwrap() {
-            assert_eq!(player.launch.min_memory_mb, 1024);
-            assert_eq!(player.launch.width, settings.width);
-            assert!(library::save_launch(root, &player.id, settings).is_err());
-        }
     }
 
     #[test]
@@ -1164,8 +1316,8 @@ mod tests {
                         .windows(2)
                         .any(|pair| pair == ["--username", "Player"])
                 );
-                assert_eq!(demo_args.contains(&"AuthenticatedLaunch"), cfg!(windows));
-                assert_eq!(demo_args.contains(&"--wait-for-launcher"), cfg!(windows));
+                assert!(demo_args.contains(&"AuthenticatedLaunch"));
+                assert!(demo_args.contains(&"--wait-for-launcher"));
                 assert_eq!(
                     demo_args.contains(&"net.fabricmc.loader.impl.launch.knot.KnotClient"),
                     fabric
@@ -1224,12 +1376,8 @@ mod tests {
                 [temp.clone(), client.clone()]
             );
             let mut entry = args[cp + 2..].iter().copied();
-            if cfg!(windows) || profile.is_some() {
-                assert_eq!(entry.next(), Some("AuthenticatedLaunch"));
-            }
-            if cfg!(windows) {
-                assert_eq!(entry.next(), Some("--wait-for-launcher"));
-            }
+            assert_eq!(entry.next(), Some("AuthenticatedLaunch"));
+            assert_eq!(entry.next(), Some("--wait-for-launcher"));
             assert_eq!(entry.next(), Some("net.neoforged.fml.startup.Client"));
             if profile.is_none() {
                 assert_eq!(entry.next(), Some("--demo"));
@@ -1272,51 +1420,6 @@ mod tests {
         }
     }
     #[test]
-    fn offline_preserves_world_owner_and_isolates_development_players() {
-        let root = tempfile::tempdir().unwrap();
-        let owner = accounts::Profile {
-            id: "1234567890abcdef1234567890abcdef".into(),
-            name: "Owner".into(),
-        };
-        validate_launch(&Launch::Offline(&owner.id), true, None).unwrap();
-        let mut ids = std::collections::HashSet::new();
-        for slot in 1..=2 {
-            let row = instance(root.path(), &create_instance(root.path())).unwrap();
-            let normal = local_player(owner.clone(), None);
-            assert_eq!((&normal.name, &normal.id), (&owner.name, &owner.id));
-            let dev = format!("Dev{slot}");
-            let server = (slot == 2).then_some("localhost:25565");
-            let player = local_player(owner.clone(), Some(&dev));
-            assert_ne!(player.id, owner.id);
-            assert!(ids.insert(player.id.clone()));
-            assert_eq!(player.id, local_player(owner.clone(), Some(&dev)).id);
-            let cmd = command(
-                installation(25, "release", "34"),
-                &row,
-                Path::new("game"),
-                Path::new("cache"),
-                Path::new("temp"),
-                Some((&player.name, &player.id)),
-                server,
-            )
-            .unwrap();
-            let args: Vec<_> = cmd.get_args().map(|a| a.to_str().unwrap()).collect();
-            assert!(!args.contains(&"--demo"));
-            assert!(args.windows(2).any(|a| a == ["--username", &dev]));
-            if let Some(server) = server {
-                assert!(
-                    args.windows(2)
-                        .any(|a| a == ["--quickPlayMultiplayer", server])
-                );
-            } else {
-                assert!(!args.contains(&"--quickPlayMultiplayer"));
-            }
-            assert!(!args.contains(&owner.name.as_str()));
-            assert!(!args.contains(&owner.id.as_str()));
-        }
-    }
-
-    #[test]
     fn server_override_requires_an_ordinary_player_launch() {
         let server = Some("play.example.org:25565");
         for mode in [
@@ -1324,56 +1427,49 @@ mod tests {
             Launch::Profile("account"),
             Launch::Offline("account"),
         ] {
-            validate_launch(&mode, false, server).unwrap();
-            assert!(validate_launch(&mode, false, Some("host:0")).is_err());
-            assert!(validate_launch(&mode, true, server).is_err());
+            validate_launch(&mode, server).unwrap();
+            assert!(validate_launch(&mode, Some("host:0")).is_err());
         }
-        assert!(validate_launch(&Launch::Demo, true, server).is_err());
-        assert!(validate_launch(&Launch::Demo, false, server).is_err());
-        assert!(validate_launch(&Launch::Verify, false, server).is_err());
+        assert!(validate_launch(&Launch::Demo, server).is_err());
+        assert!(validate_launch(&Launch::Verify, server).is_err());
     }
 
     #[test]
-    fn development_demo_joins_the_local_server() {
-        assert!(validate_launch(&Launch::Profile("account"), true, None).is_err());
-        assert!(validate_launch(&Launch::Verify, true, None).is_err());
-        validate_launch(&Launch::Demo, true, None).unwrap();
-
-        let root = tempfile::tempdir().unwrap();
-        let id = create_instance(root.path());
-        let row = instance(root.path(), &id).unwrap();
-        let cmd = command(
-            installation(25, "release", "34"),
-            &row,
-            Path::new("game"),
-            Path::new("cache"),
-            Path::new("temp"),
-            None,
-            Some("localhost:25566"),
-        )
-        .unwrap();
-        let args: Vec<_> = cmd.get_args().map(|s| s.to_str().unwrap()).collect();
-        assert!(args.contains(&"--demo"));
-        assert!(args.windows(2).any(|a| a == ["--username", "Player"]));
-        assert!(!args.contains(&"DevPlayer2"));
-        assert!(args.windows(2).any(|a| a == ["--accessToken", "0"]));
-        assert!(
-            args.windows(2)
-                .any(|a| a == ["--quickPlayMultiplayer", "localhost:25566"])
-        );
-        assert_eq!(args.contains(&"AuthenticatedLaunch"), cfg!(windows));
-        assert_eq!(args.contains(&"--wait-for-launcher"), cfg!(windows));
-    }
-
-    #[test]
-    fn development_sessions_leave_play_history_unchanged() {
-        let root = tempfile::tempdir().unwrap();
-        let root = root.path();
+    fn legacy_player_is_not_launchable_and_its_files_are_untouched() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
         let id = create_instance(root);
-        record_played(root, &id, true).unwrap();
-        assert_eq!(instance(root, &id).unwrap().last_played, 0);
-        record_played(root, &id, false).unwrap();
-        assert!(instance(root, &id).unwrap().last_played > 0);
+        let marker = root.join("development").join(format!("{id}.json"));
+        fs::create_dir(marker.parent().unwrap()).unwrap();
+        fs::write(&marker, b"old marker").unwrap();
+        assert!(instance_lock(root, &id).is_err());
+        assert!(!root.join("games").join(&id).exists());
+        assert_eq!(fs::read(marker).unwrap(), b"old marker");
+    }
+
+    #[test]
+    fn failed_preflight_cannot_replace_prior_diagnostics() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let id = create_instance(root);
+        let game = game_dir(root, &id).unwrap();
+        fs::write(game.join("launcher.log"), b"previous failure").unwrap();
+        let err = run(
+            root,
+            &id,
+            Launch::Verify,
+            false,
+            &AtomicBool::new(false),
+            &|_, _, _, _, _| {},
+            Destination {
+                server: Some("bad host"),
+                world_id: None,
+            },
+        )
+        .unwrap_err();
+        assert!(!err.is_empty());
+        assert_eq!(log_report(&game).unwrap().text, "previous failure");
+        assert!(!root.join("sessions").exists());
     }
 
     #[test]

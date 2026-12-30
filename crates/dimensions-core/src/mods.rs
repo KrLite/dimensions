@@ -365,6 +365,21 @@ pub(crate) fn validate_neo(
     neo_mod::validate(&enabled, target)
 }
 
+pub(crate) fn ensure_settled(game: &Path) -> Result<(), String> {
+    crate::swap::ensure_settled(game)
+}
+
+pub(crate) fn recover(game: &Path) -> Result<(), String> {
+    let lock_path = game.join(".mods.lock");
+    if crate::swap::ensure_settled(game).is_ok()
+        && matches!(lock_path.symlink_metadata(), Err(error) if error.kind() == ErrorKind::NotFound)
+    {
+        return Ok(());
+    }
+    let _lock = lock(game).map_err(|error| error.to_string())?;
+    crate::swap::recover_locked(game)
+}
+
 pub fn import(game: &Path, source: &Path, target: Target) -> Result<(), String> {
     install(game, source, target).map_err(|e| e.to_string())
 }
@@ -384,6 +399,7 @@ fn install(game: &Path, source: &Path, target: Target) -> io::Result<()> {
     // Validate exactly the bytes being published, not a second read of the source.
     staged.as_file().sync_all()?;
     let _lock = lock(game)?;
+    crate::swap::recover_locked(game).map_err(io::Error::other)?;
     match target {
         Target::Fabric => check_duplicate(&dir, filename, &inspect(staged.as_file())?.id, false)?,
         Target::NeoForge(neo) => {
@@ -394,8 +410,7 @@ fn install(game: &Path, source: &Path, target: Target) -> io::Result<()> {
             validate_neo(&dir, entries, None, &neo)?;
         }
     }
-    staged.persist_noclobber(dir.join(filename))?;
-    Ok(())
+    crate::swap::publish(game, vec![(staged, dir.join(filename))]).map_err(io::Error::other)
 }
 
 pub fn toggle(game: &Path, filename: &str, loader: Target) -> Result<(), String> {
@@ -427,6 +442,7 @@ fn switch(
     let jar = jar_name(filename)?;
     let dir = directory(game, false)?;
     let _lock = lock(game)?;
+    crate::swap::recover_locked(game).map_err(io::Error::other)?;
     if let Some((minecraft, dependency, loader_version)) = repair {
         let current =
             list(game, Target::Fabric, minecraft, loader_version).map_err(io::Error::other)?;
@@ -460,8 +476,10 @@ fn switch(
         dir.join(jar)
     };
     match target.symlink_metadata() {
-        Err(e) if e.kind() == ErrorKind::NotFound => fs::rename(source, target),
-        Err(e) => Err(e),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            crate::swap::rename(game, &source, &target).map_err(io::Error::other)
+        }
+        Err(error) => Err(error),
         Ok(_) => Err(io::Error::other("Mod destination already exists")),
     }
 }
@@ -588,6 +606,21 @@ mod tests {
         jar(&bad, &[("fabric.mod.json", LEAF)]);
         toggle(&game, "bad.jar", neo()).unwrap();
         assert!(toggle(&game, "bad.jar.disabled", neo()).is_err());
+    }
+
+    #[test]
+    fn clean_recovery_and_settled_probe_create_no_artifacts() {
+        let root = tempfile::tempdir().unwrap();
+        let missing = root.path().join("missing");
+        ensure_settled(&missing).unwrap();
+        recover(&missing).unwrap();
+        assert!(!missing.exists());
+
+        let game = root.path().join("game");
+        fs::create_dir(&game).unwrap();
+        ensure_settled(&game).unwrap();
+        recover(&game).unwrap();
+        assert!(fs::read_dir(&game).unwrap().next().is_none());
     }
 
     #[test]

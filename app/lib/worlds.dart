@@ -133,8 +133,9 @@ class _WorldsState extends State<_Worlds> {
               else
                 Text(t.worlds.sourceInstance(source: label(source))),
               for (final target in targets)
-                Card(
-                  isSelected: selected == target,
+                ChoiceSurface(
+                  shape: AppShape.md,
+                  selected: selected == target,
                   fill: context.colorScheme.choiceFill(selected == target),
                   onPressed: () => update(() => selected = target),
                   child: ListRow(
@@ -285,15 +286,11 @@ class _WorldsState extends State<_Worlds> {
         ? items
         : items.where((world) => world.matches(query)).toList(growable: false);
     if (visible.isEmpty) {
-      return Center(
-        child: Semantics(
-          liveRegion: true,
-          child: Text(
-            items.isEmpty
-                ? t.worlds.noWorldsOrBackups
-                : t.worlds.noMatchingWorldsOrBackups,
-          ),
-        ),
+      return EmptyState(
+        items.isEmpty
+            ? t.worlds.noWorldsOrBackups
+            : t.worlds.noMatchingWorldsOrBackups,
+        icon: items.isEmpty ? _globe : Glyphs.search,
       );
     }
     final canCopy = _worldTargets(widget.row.id, widget.rows).isNotEmpty;

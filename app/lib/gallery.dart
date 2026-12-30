@@ -44,7 +44,8 @@ class _GalleryState extends State<_Gallery> {
   }
 
   Future<void> view(List<String> paths, int index) {
-    final gallery = ModalRoute.of<void>(context)!;
+    final onCover = widget.onCover;
+    var toHome = false;
     final duration = context.motionDuration(const Duration(milliseconds: 180));
     return Navigator.push<void>(
       context,
@@ -52,16 +53,21 @@ class _GalleryState extends State<_Gallery> {
         transitionDuration: duration,
         reverseTransitionDuration: duration,
         pageBuilder: (_, _, _) => Theme(
-          data: ThemeData(brightness: Brightness.dark),
+          data: appTheme(
+            Brightness.dark,
+            seed: _currentSeed(_preferences.value),
+          ),
           child: _PhotoViewer(
             paths: paths,
             initial: index,
-            gallery: gallery,
-            onCover: widget.onCover,
+            onCover: (path) async {
+              await onCover(path);
+              toHome = true;
+            },
           ),
         ),
         transitionsBuilder: (_, animation, _, child) {
-          final motion = photoMotion(animation, toHome: !gallery.isActive);
+          final motion = photoMotion(animation, toHome: toHome);
           return FadeTransition(
             opacity: motion.opacity,
             child: ScaleTransition(scale: motion.scale, child: child),
@@ -97,7 +103,14 @@ class _GalleryState extends State<_Gallery> {
     }
     final paths = snapshot.requireData;
     if (paths.isEmpty) {
-      return Center(child: Text(t.gallery.noScreenshotsYet));
+      return EmptyState(
+        t.gallery.noScreenshotsYet,
+        icon: const Glyph([
+          GlyphBox(3, 4, 21, 20, 3, role: GlyphRole.line),
+          GlyphCircle(8, 9, 1.5, role: GlyphRole.line),
+          GlyphPath('M5 19 L14 10 L21 17', role: GlyphRole.line),
+        ]),
+      );
     }
     final width = (260 * MediaQuery.devicePixelRatioOf(context)).ceil();
     return GridView.builder(
@@ -140,61 +153,25 @@ class _GalleryState extends State<_Gallery> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    void close() => Navigator.pop(context);
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false):
-            close,
-      },
-      child: Focus(
-        autofocus: true,
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1080, maxHeight: 720),
-              child: Surface(
-                color: context.surfaceLevel.colorOf(context.colorScheme),
-                shape: AppShape.all(AppCorner.alert),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-                  child: Column(
-                    spacing: 10,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              t.common.screenshots,
-                              style: AppTextStyle.headline.of(context),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          TextButton(
-                            onPressed: folder,
-                            child: Text(t.common.openFolder),
-                          ),
-                          TextButton(
-                            onPressed: close,
-                            child: Text(t.common.close),
-                          ),
-                        ],
-                      ),
-                      Expanded(
-                        child: FutureBuilder(future: photos, builder: grid),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    spacing: 8,
+    children: [
+      Wrap(
+        alignment: WrapAlignment.end,
+        children: [
+          TextButton(
+            onPressed: () => setState(load),
+            child: Text(t.common.refresh),
           ),
-        ),
+          TextButton(onPressed: folder, child: Text(t.common.openFolder)),
+        ],
       ),
-    );
-  }
+      Expanded(
+        child: FutureBuilder(future: photos, builder: grid),
+      ),
+    ],
+  );
 }
 
 String photoName(String path) =>
@@ -226,12 +203,10 @@ class _PhotoViewer extends StatefulWidget {
   const _PhotoViewer({
     required this.paths,
     required this.initial,
-    required this.gallery,
     required this.onCover,
   });
   final List<String> paths;
   final int initial;
-  final ModalRoute<void> gallery;
   final Future<void> Function(String) onCover;
 
   @override
@@ -260,10 +235,7 @@ class _PhotoViewerState extends State<_PhotoViewer> {
       return;
     }
     if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
-    // Remove the grid and its scrim under the opaque viewer before fading it.
-    Navigator.of(context)
-      ..removeRoute(widget.gallery)
-      ..pop();
+    Navigator.pop(context);
   }
 
   @override

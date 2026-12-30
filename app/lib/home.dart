@@ -235,6 +235,7 @@ class _HomeState extends State<Home> {
           children: [
             Flexible(
               child: FilledButton.icon(
+                key: ValueKey(onPlay != null),
                 onPressed: onPlay,
                 style: ButtonStyle.from(
                   foregroundColor: const Color(0xff12132a),
@@ -244,15 +245,20 @@ class _HomeState extends State<Home> {
                   minimumSize: Size(compact ? 156 : 182, height),
                   fixedSize: Size.fromHeight(height),
                   padding: EdgeInsets.symmetric(horizontal: compact ? 18 : 28),
-                  textStyle: TextStyle(
+                  textStyle: Theme.of(context).displayTextStyle.copyWith(
                     fontSize: compact ? 18 : 20,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
                 icon: const GlyphIcon(_play, size: 21),
-                label: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(playLabel, maxLines: 1),
+                label: Semantics(
+                  label: playLabel,
+                  excludeSemantics: true,
+                  child: Text(
+                    playLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
               ),
             ),

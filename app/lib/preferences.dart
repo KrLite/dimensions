@@ -1,5 +1,26 @@
 part of 'main.dart';
 
+class _SettingHeading extends StatelessWidget {
+  const _SettingHeading(this.icon, this.title, {required this.trailing});
+  final Glyph icon;
+  final String title;
+  final List<Widget> trailing;
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(minHeight: 40),
+    child: Row(
+      children: [
+        GlyphIcon(icon, size: 20),
+        const SizedBox(width: 8),
+        Expanded(child: Text(title, style: context.listTitleStyle)),
+        const SizedBox(width: 8),
+        ...trailing,
+      ],
+    ),
+  );
+}
+
 class _MemorySlider extends StatefulWidget {
   const _MemorySlider({
     required this.title,
@@ -68,9 +89,10 @@ class _MemorySliderState extends State<_MemorySlider> {
     final text = '${widget.value.round()} MB';
     return Column(
       children: [
-        Row(
-          children: [
-            Expanded(child: Text(widget.title, style: context.listTitleStyle)),
+        _SettingHeading(
+          _memoryGlyph,
+          widget.title,
+          trailing: [
             Tooltip(
               message: '1024–32768 MB',
               child: SizedBox(
@@ -215,34 +237,48 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
   Future<void> save({
     String? language,
     String? appearance,
+    String? accent,
+    int? customHue,
     String? appIcon,
     String? darkAppIcon,
     bool? useDarkAppIcon,
     int? memory,
     String? motion,
     List<JavaRuntimeSetting>? javaRuntimes,
-    String? games,
+  }) => write(
+    () => settingsPatch(
+      preview: _preview,
+      patch: AppSettingsPatch(
+        language: language,
+        appearance: appearance,
+        accent: accent,
+        customHue: customHue,
+        appIcon: appIcon,
+        darkAppIcon: darkAppIcon,
+        useDarkAppIcon: useDarkAppIcon,
+        memoryMb: memory,
+        motion: motion,
+        javaRuntimes: javaRuntimes,
+      ),
+    ),
+  );
+
+  Future<void> write(
+    Future<AppSettings> Function() command, {
+    bool refreshOnError = false,
   }) async {
     if (saving) return;
     setState(() => saving = true);
-    final config = widget.config;
-    final next = AppSettings(
-      language: language ?? config.language,
-      appearance: appearance ?? config.appearance,
-      appIcon: appIcon ?? config.appIcon,
-      darkAppIcon: darkAppIcon ?? config.darkAppIcon,
-      useDarkAppIcon: useDarkAppIcon ?? config.useDarkAppIcon,
-      memoryMb: memory ?? config.memoryMb,
-      motion: motion ?? config.motion,
-      javaRuntimes: javaRuntimes ?? config.javaRuntimes,
-      games: games ?? config.games,
-    );
     try {
       await widget.guard(() async {
-        await pendingWrites.run(
-          () => settingsSave(preview: _preview, value: next),
-        );
-        _preferences.value = next;
+        try {
+          _preferences.value = await pendingWrites.run(command);
+        } catch (e) {
+          if (refreshOnError && _isBridgeError(e)) {
+            _preferences.value = await settingsGet(preview: _preview);
+          }
+          rethrow;
+        }
       });
     } finally {
       if (mounted) {
@@ -255,7 +291,8 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
   }
 
   Future<void> move(String destination) async {
-    if (destination == widget.config.games) return;
+    final expectedSource = widget.config.games;
+    if (destination == expectedSource) return;
     final label = destination.isEmpty
         ? t.preferences.defaultFolderDescription
         : destination;
@@ -276,19 +313,22 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
         child: Text(t.preferences.moveGameFilesWarning(label: label)),
       ),
     );
-    if (ok == true && mounted) await save(games: destination);
+    if (ok != true || !mounted) return;
+    await write(
+      () => relocateGames(
+        preview: _preview,
+        expectedSource: expectedSource,
+        destination: destination,
+      ),
+      refreshOnError: true,
+    );
   }
 
   bool showJava = false;
 
-  Future<void> setJava(int major, String path) async {
-    final entries = [
-      for (final runtime in widget.config.javaRuntimes)
-        if (runtime.major != major) runtime,
-      JavaRuntimeSetting(major: major, path: path),
-    ]..sort((a, b) => a.major.compareTo(b.major));
-    await save(javaRuntimes: entries);
-  }
+  Future<void> setJava(int major, String path) => save(
+    javaRuntimes: [JavaRuntimeSetting(major: major, path: path)],
+  );
 
   Future<void> pickJava([int? expected]) => widget.guard(() async {
     final path = await getDirectoryPath(confirmButtonText: t.common.chooseJdk);
@@ -347,6 +387,27 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
                 value: config.appearance,
                 select: (v) => save(appearance: v),
               ),
+              ValueListenableBuilder<int?>(
+                valueListenable: _huePreview,
+                builder: (_, hue, _) => _AccentPicker(
+                  selected: Accent.values.byName(config.accent),
+                  hue: hue ?? config.customHue,
+                  select: (option) {
+                    if (option.name != config.accent) {
+                      unawaited(save(accent: option.name));
+                    }
+                  },
+                  commit: (value) async {
+                    try {
+                      if (value != config.customHue) {
+                        await save(customHue: value);
+                      }
+                    } finally {
+                      _huePreview.value = null;
+                    }
+                  },
+                ),
+              ),
               _AppIconPicker(
                 title: t.preferences.appIcon,
                 value: config.appIcon,
@@ -398,7 +459,7 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
                 ),
               ),
               location(t.preferences.gameDirectory, config.games),
-              PressSurface(
+              ChoiceSurface(
                 shape: AppShape.none,
                 fill: const Color(0x00000000),
                 onPressed: () => setState(() => showJava = !showJava),
@@ -455,7 +516,9 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
           _SettingsGroup(
             title: t.preferences.developerTools,
             children: [
-              Card(
+              ChoiceSurface(
+                fill: Colors.transparent,
+                shape: AppShape.none,
                 onPressed: widget.onGradle,
                 child: ListRow(
                   leading: const GlyphIcon(_terminal),
@@ -470,6 +533,24 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
     );
   }
 }
+
+const _memoryGlyph = Glyph([
+  GlyphBox(2, 6, 22, 18, 2, role: GlyphRole.line),
+  GlyphPath(
+    'M2 14 H22 M6 10 H8 M11 10 H13 M16 10 H18 M7 14 V18 M12 14 V18 M17 14 V18',
+    role: GlyphRole.line,
+  ),
+]);
+const _appGlyph = Glyph([
+  GlyphBox(3, 3, 21, 21, 5, role: GlyphRole.line),
+  GlyphBox(8, 8, 16, 16, 2, role: GlyphRole.line),
+]);
+const _moonGlyph = Glyph([
+  GlyphPath(
+    'M10 3 C5 4 2 9 3 14 C5 23 17 24 21 14 C14 17 7 11 10 3 Z',
+    role: GlyphRole.line,
+  ),
+]);
 
 const _globe = Glyph([
   GlyphCircle(12, 12, 9, role: GlyphRole.line),
@@ -587,7 +668,7 @@ class _SettingMenu<T> extends StatelessWidget {
       trailing: Builder(
         builder: (anchor) => Semantics(
           label: title,
-          child: PressSurface(
+          child: ChoiceSurface(
             shape: AppShape.md,
             fill: context.colorScheme.surfaceContainerHigh,
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
@@ -666,7 +747,9 @@ class _NetworkOptionsState extends State<_NetworkOptions> {
     setState(() => saving = true);
     try {
       await widget.guard(() async {
-        await saveDownloadSettings(preview: _preview, value: next);
+        await pendingWrites.run(
+          () => saveDownloadSettings(preview: _preview, value: next),
+        );
         if (mounted) setState(() => saved = next);
       });
     } finally {
@@ -818,9 +901,10 @@ class _AppIconPicker extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: Row(
-              children: [
-                Expanded(child: Text(title, style: context.listTitleStyle)),
+            child: _SettingHeading(
+              toggle == null ? _appGlyph : _moonGlyph,
+              title,
+              trailing: [
                 if (enabled)
                   Text(names[value]!, style: context.listSubtitleStyle),
                 if (toggle != null) ...[
@@ -904,11 +988,16 @@ class _Appearance extends StatelessWidget {
   const _Appearance({required this.value, required this.select});
   final String value;
   final ValueChanged<String> select;
-  static final light = _theme(Brightness.light).colorScheme;
-  static final dark = _theme(Brightness.dark).colorScheme;
   @override
   Widget build(BuildContext context) {
     final colors = context.colorScheme;
+    final seed = _currentSeed(_preferences.value);
+    final light = colors.brightness == Brightness.light
+        ? colors
+        : appTheme(Brightness.light, seed: seed).colorScheme;
+    final dark = colors.brightness == Brightness.dark
+        ? colors
+        : appTheme(Brightness.dark, seed: seed).colorScheme;
     return Padding(
       padding: const EdgeInsets.all(12),
       child: Row(
@@ -920,7 +1009,7 @@ class _Appearance extends StatelessWidget {
             ('dark', t.preferences.dark),
           ])
             Expanded(
-              child: PressSurface(
+              child: ChoiceSurface(
                 shape: AppShape.all(13),
                 selected: value == key,
                 onPressed: () => select(key),
@@ -931,8 +1020,8 @@ class _Appearance extends StatelessWidget {
                   children: [
                     ClipRRect(
                       borderRadius: BorderRadius.circular(8),
-                      child: SizedBox(
-                        height: 55,
+                      child: AspectRatio(
+                        aspectRatio: 16 / 10,
                         child: Stack(
                           fit: StackFit.expand,
                           children: [

@@ -1,5 +1,5 @@
 use super::{Instance, Loader, change, load, metadata, scan, valid_id};
-use crate::{preferences, runtime};
+use crate::{migration, preferences, runtime};
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
@@ -7,11 +7,12 @@ use std::{
 };
 
 mod recovery;
+pub use recovery::RecoveryPreview;
 #[cfg(test)]
 mod tests;
 
 const COPY: &str = "Cannot confirm this instance is free of worlds. Change the version in an independent copy instead.";
-const INACTIVE: &str = "Select an active, non-development instance";
+const INACTIVE: &str = "Select an active, regular instance";
 
 #[derive(PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Profile {
@@ -45,21 +46,37 @@ pub fn undo_version(root: &Path, id: &str) -> Result<Instance, String> {
 
 pub fn can_undo_version(root: &Path, id: &str) -> Result<bool, String> {
     let record = load(&root.join("instances"), id)?;
+    let game = game_path(root, id)?;
     Ok(record.previous_profile.is_some()
         && !record.instance.archived
-        && !record.instance.development
-        && regular_instance(root, id)?
-        && safe_game(&game_path(root, id)?, None))
+        && !migration::legacy_player(root, &record.instance)?
+        && safe_game(&game, None))
 }
 
-// A malformed development marker must not turn a temporary player into a regular instance.
-fn regular_instance(root: &Path, id: &str) -> Result<bool, String> {
-    let marker = root.join("development").join(format!("{id}.json"));
-    match preferences::checked_metadata(&marker) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(true),
-        Err(e) => Err(e.to_string()),
-        Ok(_) => Ok(false),
+/// Reviews verified environment snapshots recorded before a version change.
+/// The returned confirmation binds restoration to the exact archive bytes.
+pub fn version_backups(root: &Path, id: &str) -> Result<Vec<RecoveryPreview>, String> {
+    if !valid_id(id) {
+        return Err(INACTIVE.into());
     }
+    let record = load(&root.join("instances"), id)?;
+    if record.instance.archived || migration::legacy_player(root, &record.instance)? {
+        return Err(INACTIVE.into());
+    }
+    let game = game_path(root, id)?;
+    let _guard = runtime::instance_lock(root, id)?;
+    recovery::previews(&game, id)
+}
+
+/// Restores a reviewed snapshot into a newly named, independent instance.
+/// It never changes the source instance or restores worlds.
+pub fn restore_version_backup(
+    root: &Path,
+    preview: &RecoveryPreview,
+    name: String,
+    confirmation: &str,
+) -> Result<Instance, String> {
+    recovery::restore(root, preview, name, confirmation)
 }
 
 // Unlike runtime::game_dir, a safety probe must not create or follow the game directory.
@@ -127,7 +144,7 @@ fn switch(
     requested: Option<Profile>,
     prepare: impl FnOnce(&Path, &str, &Loader) -> Result<(), String>,
 ) -> Result<Instance, String> {
-    if !valid_id(id) || !regular_instance(root, id)? {
+    if !valid_id(id) {
         return Err(INACTIVE.into());
     }
     let game = game_path(root, id)?;
@@ -135,6 +152,7 @@ fn switch(
         return Err(COPY.into());
     }
     let guard = runtime::instance_lock(root, id)?;
+    crate::mod_queue::ensure_settled(&game)?;
     let check_game = || -> Result<(), String> {
         if game_path(root, id)? != game || !safe_game(&game, Some(&guard)) {
             return Err(COPY.into());
@@ -143,7 +161,7 @@ fn switch(
     };
     let instances = root.join("instances");
     let before = load(&instances, id)?;
-    if before.instance.archived || before.instance.development {
+    if before.instance.archived || migration::legacy_player(root, &before.instance)? {
         return Err(INACTIVE.into());
     }
     let undo = requested.is_none();
@@ -161,14 +179,14 @@ fn switch(
         version: before.instance.version,
         loader: before.instance.loader,
     };
-    let recovery = recovery::stage(&game, &original)
+    let recovery = recovery::stage(&game, id, &original)
         .map_err(|e| format!("Cannot back up mods and settings: {e}"))?;
     // Downloads and file copies must not hold the library lock. Merge only the profile
     // into the latest record, including any intervening edits to launch preferences.
     let mut superseded = false;
     let mut result = change(&instances, id, |record| {
         let row = &mut record.instance;
-        if row.archived || row.development || !regular_instance(root, id)? {
+        if row.archived || migration::legacy_player(root, row)? {
             return Err(INACTIVE.into());
         }
         if !original.matches(row) || (undo && record.previous_profile.as_ref() != Some(&target)) {

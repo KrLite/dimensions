@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import 'motion.dart';
 import 'strings.dart';
 
 class StepIndicator extends StatelessWidget {
@@ -20,7 +21,9 @@ class StepIndicator extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colorScheme;
-    final duration = context.motionDuration(const Duration(milliseconds: 280));
+    final duration = Motion.fadesOnly(context)
+        ? const Duration(milliseconds: 100)
+        : context.motionDuration(const Duration(milliseconds: 280));
     final style = AppTextStyle.headline.of(context);
     final title = labels[current];
     final naturalWidth =
@@ -38,10 +41,11 @@ class StepIndicator extends StatelessWidget {
           final width = box.maxWidth;
           if (width <= 0) return const SizedBox.shrink();
           final dot = math.min(32.0, width / (count + 3));
-          final capsule = math.min(
-            naturalWidth,
+          final available = math.max(
+            dot,
             width - (count - 1) * (dot + math.min(14.0, dot / 3)),
           );
+          final capsule = math.min(naturalWidth, available);
           // The last node always represents instance details. Split its
           // incoming track in two when the optional loader version appears.
           return TweenAnimationBuilder<double>(
@@ -67,18 +71,33 @@ class StepIndicator extends StatelessWidget {
                         tween: Tween(end: !leaving && i <= current ? 1 : 0),
                         duration: duration,
                         curve: Curves.easeInOutCubic,
-                        builder: (_, fraction, _) => CustomPaint(
-                          size: const Size.fromHeight(8),
-                          painter: _Track(
-                            extra ? fraction * reveal : fraction,
-                            colors.primary,
-                            colors.outlineVariant,
-                          ),
-                        ),
+                        builder: (_, fraction, _) {
+                          final contracting = slots > count;
+                          final merging =
+                              contracting &&
+                              current >= count - 1 &&
+                              (extra || last);
+                          final mergedFraction = extra
+                              ? (2 * (1 - reveal)).clamp(0.0, 1.0)
+                              : (2 * (1 - reveal) - 1).clamp(0.0, 1.0);
+                          return CustomPaint(
+                            size: const Size.fromHeight(8),
+                            painter: _Track(
+                              merging
+                                  ? mergedFraction
+                                  : extra
+                                  ? fraction * reveal
+                                  : fraction,
+                              colors.primary,
+                              colors.outlineVariant,
+                            ),
+                          );
+                        },
                       ),
                     ),
                   );
                 }
+                final progress = extra ? reveal : 1.0;
                 final step = _Step(
                   dot: dot,
                   capsule: capsule,
@@ -92,23 +111,17 @@ class StepIndicator extends StatelessWidget {
                   onPressed: i < current && onBack != null
                       ? () => onBack!(i)
                       : null,
+                  progress: progress,
                 );
-                final progress = extra ? reveal : 1.0;
                 children.add(
                   ExcludeSemantics(
                     key: ValueKey(id),
                     excluding: leaving,
-                    child: ClipRect(
-                      clipBehavior: progress == 1 ? Clip.none : Clip.hardEdge,
-                      child: Align(
-                        widthFactor: progress,
-                        child: Opacity(
-                          opacity: leaving
-                              ? (2 * progress - 1).clamp(0.0, 1.0)
-                              : progress,
-                          child: step,
-                        ),
-                      ),
+                    child: Opacity(
+                      opacity: leaving
+                          ? (2 * progress - 1).clamp(0.0, 1.0)
+                          : progress,
+                      child: step,
                     ),
                   ),
                 );
@@ -134,102 +147,124 @@ class _Step extends StatelessWidget {
     required this.duration,
     required this.style,
     required this.onPressed,
+    required this.progress,
   });
   final String label;
-  final double dot, capsule;
+  final double dot, capsule, progress;
   final int index, current, count, number;
   final Duration duration;
   final TextStyle style;
   final VoidCallback? onPressed;
 
-  // Clear the title before contraction and wait for the available width on
-  // expansion. A digit can remain visible through the middle of the morph.
-  static Widget _fade(Widget child, Animation<double> animation) {
-    final title = child.key == const ValueKey(true);
-    return FadeTransition(
-      opacity: animation.drive(
-        CurveTween(
-          curve: title
-              ? const Interval(.73, 1, curve: Curves.easeInOut)
-              : const Interval(.28, .62, curve: Curves.easeInOut),
+  // Outgoing content is completely gone before incoming content appears, so
+  // changing a step number can never paint two digits over each other.
+  static Widget _fade(Widget child, Animation<double> animation) =>
+      FadeTransition(
+        opacity: animation.drive(
+          CurveTween(curve: const Interval(.5, 1, curve: Curves.easeInOut)),
         ),
-      ),
-      child: child,
-    );
-  }
+        child: child,
+      );
 
   @override
   Widget build(BuildContext context) {
     final colors = context.colorScheme;
     final reached = index <= current;
     final active = current == index;
-    final child = AnimatedContainer(
-      width: active ? capsule : dot,
-      height: dot,
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: active ? capsule : dot),
       duration: duration,
       curve: Curves.easeInOutCubic,
-      decoration: BoxDecoration(
-        color: reached ? colors.primary : colors.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(reached ? 18 : 9),
-      ),
-      alignment: Alignment.center,
-      child: AnimatedSwitcher(
-        duration: duration,
-        transitionBuilder: _fade,
-        child: active
-            ? OverflowBox(
-                key: const ValueKey(true),
-                minWidth: 0,
-                maxWidth: math.max(0, capsule - 16),
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: style.copyWith(color: colors.onPrimary),
-                ),
-              )
-            : Text(
-                '$number',
-                key: ValueKey(number),
-                maxLines: 1,
-                style: style.copyWith(
-                  color: reached ? colors.onPrimary : colors.onSurfaceVariant,
-                ),
-              ),
-      ),
-    );
-    return Semantics(
-      label: t.common.stepProgress(
-        number: index + 1,
-        count: count,
-        label: label,
-      ),
-      liveRegion: active,
-      header: active,
-      button: onPressed != null,
-      onTap: onPressed,
-      excludeSemantics: true,
-      // Tooltip elides its subtree for an empty message. Keep the animated
-      // surface mounted when the step changes between a title and a button.
-      child: Stack(
-        children: [
-          child,
-          if (!active)
-            Positioned.fill(
-              child: Tooltip(
-                message: label,
-                child: PressSurface(
-                  onPressed: onPressed,
-                  inert: onPressed == null,
-                  shape: AppShape.full,
-                  fill: const Color(0x00000000),
-                  ringColor: colors.onSurface,
-                  child: const SizedBox.expand(),
-                ),
-              ),
+      builder: (context, baseWidth, _) {
+        final width = baseWidth * progress;
+        final titleOpacity = progress == 1
+            ? 1.0
+            : const Interval(
+                .73,
+                1,
+                curve: Curves.easeInOut,
+              ).transform(progress);
+        final child = SizedBox(
+          width: width,
+          height: dot,
+          child: AnimatedContainer(
+            duration: duration,
+            curve: Curves.easeInOutCubic,
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              color: reached ? colors.primary : colors.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(reached ? 18 : 9),
             ),
-        ],
-      ),
+            alignment: Alignment.center,
+            child: AnimatedSwitcher(
+              duration: duration,
+              transitionBuilder: _fade,
+              child: active
+                  ? OverflowBox(
+                      key: const ValueKey(true),
+                      minWidth: 0,
+                      maxWidth: capsule,
+                      child: Opacity(
+                        key: ValueKey(('title-opacity', label)),
+                        opacity: titleOpacity,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          child: Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: style.copyWith(color: colors.onPrimary),
+                          ),
+                        ),
+                      ),
+                    )
+                  : Text(
+                      '$number',
+                      key: ValueKey(number),
+                      maxLines: 1,
+                      style: style.copyWith(
+                        color: reached
+                            ? colors.onPrimary
+                            : colors.onSurfaceVariant,
+                      ),
+                    ),
+            ),
+          ),
+        );
+        return Semantics(
+          label: t.common.stepProgress(
+            number: index + 1,
+            count: count,
+            label: label,
+          ),
+          liveRegion: active,
+          header: active,
+          button: onPressed != null,
+          onTap: onPressed,
+          excludeSemantics: true,
+          // Tooltip elides its subtree for an empty message. Keep the animated
+          // surface mounted when the step changes between a title and a button.
+          child: Stack(
+            children: [
+              child,
+              if (!active)
+                Positioned.fill(
+                  child: Tooltip(
+                    message: label,
+                    child: PressSurface(
+                      onPressed: onPressed,
+                      inert: onPressed == null,
+                      shape: AppShape.full,
+                      fill: const Color(0x00000000),
+                      ringColor: colors.onSurface,
+                      child: const SizedBox.expand(),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

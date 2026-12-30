@@ -1,8 +1,52 @@
 import 'package:flutter/widgets.dart';
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import 'download_manager.dart';
+import 'edge_fade.dart';
+import 'identity.dart';
+import 'pack_media.dart';
 import 'strings.dart';
+import 'transfer_card.dart';
+
+class DownloadProgress extends StatelessWidget {
+  const DownloadProgress({super.key, required this.manager});
+  final DownloadManager manager;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: manager,
+    builder: (context, _) {
+      final job = manager.jobs.where((job) => job.active).firstOrNull;
+      final value = job == null || job.total == 0 ? null : job.done / job.total;
+      return SizedBox(
+        height: 34,
+        child: AnimatedSwitcher(
+          duration: context.motionDuration(const Duration(milliseconds: 180)),
+          switchInCurve: Curves.easeOut,
+          switchOutCurve: Curves.easeIn,
+          child: job == null
+              ? null
+              : Tooltip(
+                  message: t.transfers.overallProgress,
+                  child: Row(
+                    spacing: 10,
+                    children: [
+                      Expanded(child: LinearProgressIndicator(value: value)),
+                      if (value != null)
+                        Text(
+                          '${(value * 100).floor()}%',
+                          style: context.listCaptionStyle,
+                          maxLines: 1,
+                        ),
+                    ],
+                  ),
+                ),
+        ),
+      );
+    },
+  );
+}
 
 class PackDownloads extends StatelessWidget {
   const PackDownloads({required this.manager, super.key});
@@ -12,25 +56,10 @@ class PackDownloads extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final jobs = manager.jobs;
-    final active = jobs.where((job) => job.stage.active);
-    final current = active.firstOrNull;
-    final overall = current == null || current.total == 0
-        ? null
-        : current.done / current.total;
-
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (current != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            child: _Progress(
-              label: t.transfers.overallProgress,
-              detail: overall == null ? null : '${(overall * 100).floor()}%',
-              value: overall,
-            ),
-          ),
         for (final job in jobs)
           Padding(
             key: ObjectKey(job),
@@ -42,153 +71,222 @@ class PackDownloads extends StatelessWidget {
   }
 }
 
-extension on DownloadStage {
-  bool get active => switch (this) {
+extension on DownloadJob {
+  bool get active => switch (stage) {
     DownloadStage.queued ||
     DownloadStage.running ||
     DownloadStage.cancelling => true,
     _ => false,
   };
+
+  String get status => switch (stage) {
+    DownloadStage.queued => t.transfers.queued,
+    DownloadStage.running when file != null => t.modpacks.downloading,
+    DownloadStage.running when total == 0 && request is PackInstall =>
+      t.transfers.preparing,
+    DownloadStage.running => t.transfers.installing,
+    DownloadStage.cancelling => t.common.cancelling,
+    DownloadStage.cancelled => t.transfers.cancelled,
+    DownloadStage.failed => t.transfers.failed,
+    DownloadStage.completed => t.transfers.completed,
+  };
+
+  String? get count =>
+      total > 0 ? t.modpacks.installProgress(done: done, total: total) : null;
+  String get bytes => fileTotal == 0
+      ? transferSize(fileDone)
+      : '${transferSize(fileDone)} / ${transferSize(fileTotal)}';
 }
 
 class _DownloadCard extends StatelessWidget {
   const _DownloadCard({required this.manager, required this.job});
-
   final DownloadManager manager;
   final DownloadJob job;
 
+  void details(BuildContext context) => showFloatingDialog<void>(
+    context: context,
+    child: AlertDialog(
+      title: t.common.details,
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(t.common.close),
+        ),
+      ],
+      child: ListenableBuilder(
+        listenable: manager,
+        builder: (context, _) => SelectionArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            spacing: 8,
+            children: [
+              Text(job.request.name, style: context.listTitleStyle),
+              Text(job.status),
+              if (job.count case final count?) Text(count),
+              if (job.file case final file?) ...[Text(file), Text(job.bytes)],
+              if (job.error case final error?)
+                Text(error, style: TextStyle(color: context.colorScheme.error)),
+              if (job.request case PackInstall(:final selected)
+                  when selected.isNotEmpty) ...[
+                Text(t.modpacks.optionalFiles, style: context.listTitleStyle),
+                Text(selected.join('\n')),
+              ],
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
-    final stage = job.stage;
-    final name = job.request.name;
-    final status = switch (stage) {
-      DownloadStage.queued => t.transfers.queued,
-      DownloadStage.running =>
-        job.total == 0 && job.request is PackInstall && job.file == null
-            ? t.transfers.preparing
-            : t.transfers.installing,
-      DownloadStage.cancelling => t.common.cancelling,
-      DownloadStage.cancelled => t.transfers.cancelled,
-      DownloadStage.failed => t.transfers.failed,
-      DownloadStage.completed => t.transfers.completed,
-    };
-    return Card(
-      inert: true,
-      child: Column(
-        children: [
-          ListRow(
-            title: Tooltip(
-              message: name,
-              child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
-            ),
-            subtitle: Text(status),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Column(
+    final failed = job.stage == DownloadStage.failed;
+    final file = job.active ? job.file : null;
+    return TransferCard(
+      icon: _DownloadIcon(job: job, preview: manager.preview),
+      title: job.request.name,
+      status: job.status,
+      count: job.count,
+      failed: failed,
+      onDetails: () => details(context),
+      onCancel: job.canCancel ? () => manager.cancel(job) : null,
+      body: file == null && job.error == null
+          ? null
+          : Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               spacing: 8,
               children: [
-                if (job.total > 0 && stage != DownloadStage.completed)
-                  Text(
-                    t.modpacks.installProgress(
-                      done: job.done,
-                      total: job.total,
-                    ),
-                  ),
-                if (job.file case final file? when stage.active)
-                  _Progress(
-                    label: file,
-                    filename: true,
-                    detail: job.fileTotal == 0
-                        ? _size(job.fileDone)
-                        : '${_size(job.fileDone)} / ${_size(job.fileTotal)}',
+                if (file != null) ...[
+                  LinearProgressIndicator(
                     value: job.fileTotal == 0
                         ? null
                         : (job.fileDone / job.fileTotal).clamp(0.0, 1.0),
                   ),
-                if (job.error case final error?) Text(error),
+                  _FileLine(file: file, bytes: job.bytes),
+                ],
+                if (job.error case final error?)
+                  MarqueeLine(error, style: AppTextStyle.footnote.of(context)),
               ],
+            ),
+      actions: [
+        if (!job.active)
+          TransferAction(
+            t.common.remove,
+            FontAwesomeIcons.trashCan,
+            secondary: true,
+            onPressed: () => manager.remove(job),
+          ),
+        if (failed || job.stage == DownloadStage.cancelled)
+          TransferAction(
+            t.common.retry,
+            FontAwesomeIcons.arrowRotateRight,
+            onPressed: () => manager.retry(job),
+          ),
+      ],
+    );
+  }
+}
+
+class _DownloadIcon extends StatefulWidget {
+  const _DownloadIcon({required this.job, required this.preview});
+  final DownloadJob job;
+  final bool preview;
+
+  @override
+  State<_DownloadIcon> createState() => _DownloadIconState();
+}
+
+class _DownloadIconState extends State<_DownloadIcon> {
+  // The card is keyed by job. Keep even a failed lookup stable across progress.
+  late final file = switch (widget.job.request.iconUrl) {
+    final url? when url.isNotEmpty => PackMedia(
+      preview: widget.preview,
+    ).file(url, 'icon'),
+    _ => null,
+  };
+
+  Widget fallback(BuildContext context) {
+    final request = widget.job.request;
+    if (request case PackInstall(:final icon) when icon.isNotEmpty) {
+      return InstanceIcon(
+        icon,
+        preview: widget.preview,
+        size: TransferCard.iconSize,
+      );
+    }
+    final colors = context.colorScheme;
+    return ColoredBox(
+      color: widget.job.stage == DownloadStage.failed
+          ? colors.secondaryContainer
+          : colors.primaryContainer,
+      child: Center(
+        child: FaIcon(
+          request is PackInstall
+              ? FontAwesomeIcons.box
+              : FontAwesomeIcons.puzzlePiece,
+          size: 20,
+          color: colors.onPrimaryContainer,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pending = file;
+    if (pending == null) return fallback(context);
+    return FutureBuilder(
+      future: pending,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const SizedBox.shrink();
+        }
+        final local = snapshot.data;
+        return local == null
+            ? fallback(context)
+            : Image.file(
+                local,
+                cacheWidth: 192,
+                fit: BoxFit.contain,
+                excludeFromSemantics: true,
+                errorBuilder: (context, _, _) => fallback(context),
+              );
+      },
+    );
+  }
+}
+
+class _FileLine extends StatelessWidget {
+  const _FileLine({required this.file, required this.bytes});
+  final String file, bytes;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = AppTextStyle.footnote
+        .of(context)
+        .copyWith(color: context.colorScheme.onSurfaceVariant);
+    return LayoutBuilder(
+      builder: (context, bounds) => Row(
+        spacing: 12,
+        children: [
+          Expanded(child: MarqueeLine(file, style: style)),
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: bounds.maxWidth * .58),
+            child: Text(
+              bytes,
+              style: style,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
           ),
-          if (stage == DownloadStage.cancelling ||
-              stage.active && !job.canCancel)
-            const SizedBox(height: 16)
-          else
-            Wrap(
-              spacing: 12,
-              children: [
-                if (stage == DownloadStage.failed ||
-                    stage == DownloadStage.cancelled)
-                  TextButton(
-                    onPressed: () => manager.retry(job),
-                    child: Text(t.common.retry),
-                  ),
-                if (stage.active)
-                  TextButton(
-                    onPressed: () => manager.cancel(job),
-                    child: Text(t.common.cancel),
-                  )
-                else
-                  TextButton(
-                    onPressed: () => manager.remove(job),
-                    child: Text(t.common.remove),
-                  ),
-              ],
-            ),
         ],
       ),
     );
   }
 }
 
-class _Progress extends StatelessWidget {
-  const _Progress({
-    required this.label,
-    required this.detail,
-    required this.value,
-    this.filename = false,
-  });
-
-  final String label;
-  final String? detail;
-  final double? value;
-  final bool filename;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    label: label,
-    value: detail,
-    excludeSemantics: true,
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: 6,
-      children: [
-        Wrap(
-          alignment: WrapAlignment.spaceBetween,
-          spacing: 8,
-          children: [
-            if (filename)
-              Tooltip(
-                message: label,
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              )
-            else
-              Text(label),
-            if (detail != null) Text(detail!),
-          ],
-        ),
-        LinearProgressIndicator(value: value),
-      ],
-    ),
-  );
-}
-
-String _size(int bytes) {
+String transferSize(int bytes) {
   const units = ['B', 'KiB', 'MiB', 'GiB'];
   var value = bytes.toDouble();
   var index = 0;

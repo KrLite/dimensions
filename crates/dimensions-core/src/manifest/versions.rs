@@ -4,6 +4,7 @@ use serde::Deserialize;
 use sha1::{Digest, Sha1};
 use std::{
     collections::HashSet,
+    io::ErrorKind,
     path::{Path, PathBuf},
 };
 use ureq::{Body, http::Response};
@@ -175,11 +176,13 @@ struct Entry<'a> {
     sha1: &'a str,
 }
 
-fn entries(bytes: &[u8]) -> Result<Vec<Entry<'_>>, String> {
+fn entries(bytes: &[u8]) -> Result<Vec<Entry<'_>>, CatalogFailure> {
     let Catalog { versions } = serde_json::from_slice(bytes)
-        .map_err(|e| format!("Invalid Minecraft version catalog: {e}"))?;
+        .map_err(|e| CatalogFailure::content(format!("Invalid Minecraft version catalog: {e}")))?;
     if versions.is_empty() {
-        return Err("Empty Minecraft version catalog".into());
+        return Err(CatalogFailure::content(
+            "Empty Minecraft version catalog".into(),
+        ));
     }
     let mut ids = HashSet::with_capacity(versions.len());
     for entry in &versions {
@@ -211,15 +214,16 @@ fn entries(bytes: &[u8]) -> Result<Vec<Entry<'_>>, String> {
                 name == id || (id.contains(' ') && name == id.replace(' ', "%20"))
             })
         {
-            return Err("Invalid Minecraft version catalog entry".into());
+            return Err(CatalogFailure::terminal(
+                "Invalid Minecraft version catalog entry".into(),
+            ));
         }
     }
     Ok(versions)
 }
 
 fn metadata_request() -> impl Fn(&str) -> Result<Response<Body>, ureq::Error> {
-    let agent = network::metadata_agent();
-    move |url| agent.get(url).call()
+    network::metadata_get
 }
 
 fn read_metadata(
@@ -256,41 +260,82 @@ pub(super) fn fetch_version(
         Ok(bytes)
     };
     if mirror
-        && let Some(response) = download::mirror_package(url, request)
+        && let Some(response) = download::mirror_package(url, request)?
         && let Ok(bytes) = verified(Ok(response))
     {
         return Ok(bytes);
     }
+    crate::operation::checkpoint()?;
     verified(request(url))
+}
+
+struct CatalogFailure {
+    message: String,
+    repairable: bool,
+}
+
+impl CatalogFailure {
+    fn content(message: String) -> Self {
+        Self {
+            message,
+            repairable: true,
+        }
+    }
+
+    fn terminal(message: String) -> Self {
+        Self {
+            message,
+            repairable: false,
+        }
+    }
 }
 
 fn with_catalog<T>(
     cache: &Path,
     refresh: bool,
     select: impl FnOnce(&[Entry<'_>]) -> T,
-) -> Result<Option<T>, String> {
+) -> Result<Option<T>, CatalogFailure> {
     let path = Path::new(CATALOG);
     let fetch = refresh && !download::offline();
+    // Inspect the managed destination before requesting a replacement. Invalid
+    // catalog content is repairable; path, permission and sharing errors are not.
+    let local = match cache::read(cache, path, CATALOG_LIMIT) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == ErrorKind::InvalidData => {
+            if !fetch {
+                return Err(CatalogFailure::content(error.to_string()));
+            }
+            None
+        }
+        Err(error) => return Err(CatalogFailure::terminal(error.to_string())),
+    };
     let bytes = if fetch {
         // This is the trust root for version hashes, not a pinned package.
         let request = metadata_request();
-        read_metadata(request(MANIFEST), CATALOG_LIMIT)?
-    } else if let Some(bytes) =
-        cache::read(cache, path, CATALOG_LIMIT).map_err(|e| e.to_string())?
-    {
+        crate::operation::checkpoint().map_err(CatalogFailure::terminal)?;
+        read_metadata(request(MANIFEST), CATALOG_LIMIT).map_err(CatalogFailure::terminal)?
+    } else if let Some(bytes) = local {
         bytes
     } else {
         return Ok(None);
     };
-    let rows = entries(&bytes)?;
+    let rows = entries(&bytes).map_err(|failure| {
+        if fetch {
+            CatalogFailure::terminal(failure.message)
+        } else {
+            failure
+        }
+    })?;
     if fetch {
-        cache::write(cache, path, &bytes).map_err(|e| e.to_string())?;
+        crate::operation::checkpoint().map_err(CatalogFailure::terminal)?;
+        cache::write(cache, path, &bytes)
+            .map_err(|error| CatalogFailure::terminal(error.to_string()))?;
     }
     Ok(Some(select(&rows)))
 }
 
 pub fn catalog(cache: &Path, refresh: bool) -> Result<Vec<GameVersion>, String> {
-    let rows = with_catalog(cache, refresh, |entries| {
+    let rows = match with_catalog(cache, refresh, |entries| {
         entries
             .iter()
             .map(|row| GameVersion {
@@ -299,7 +344,11 @@ pub fn catalog(cache: &Path, refresh: bool) -> Result<Vec<GameVersion>, String> 
                 supported: supported_id(row.id),
             })
             .collect()
-    })?;
+    }) {
+        Ok(rows) => rows,
+        Err(failure) if failure.repairable => None,
+        Err(failure) => return Err(failure.message),
+    };
     Ok(rows.unwrap_or_else(|| {
         BUNDLED
             .iter()
@@ -319,36 +368,46 @@ fn checksum(cache: &Path, id: &str, bundled: Option<&Bundled>) -> Result<String,
             .find(|row| row.id == id)
             .map(|row| row.sha1.to_owned())
     };
-    if let Some(sha1) = with_catalog(cache, false, lookup)?.flatten() {
-        return Ok(sha1);
-    }
-    if let Some(row) = bundled {
-        return Ok(row.sha1.into());
+    match with_catalog(cache, false, |entries| lookup(entries)) {
+        Ok(Some(Some(sha1))) => return Ok(sha1),
+        Ok(_) => {
+            if let Some(row) = bundled {
+                return Ok(row.sha1.into());
+            }
+        }
+        Err(failure) if failure.repairable => {
+            if download::offline() {
+                return bundled.map(|row| row.sha1.into()).ok_or(failure.message);
+            }
+        }
+        Err(failure) => return Err(failure.message),
     }
     if download::offline() {
         return Err(format!(
             "Minecraft {id} is not in the offline version catalog"
         ));
     }
-    with_catalog(cache, true, lookup)?
+    with_catalog(cache, true, |entries| lookup(entries))
+        .map_err(|failure| failure.message)?
         .flatten()
         .ok_or_else(|| format!("Unknown Minecraft version: {id}"))
 }
 
 pub fn resolve(cache: &Path, id: &str) -> Result<Release, String> {
-    metadata(cache, id, None, None).map(|(release, _)| release)
+    metadata(cache, id, None, None, false).map(|(release, _)| release)
 }
 
 pub(crate) fn resolve_for_launch(cache: &Path, id: &str, mirror: bool) -> Result<Release, String> {
-    metadata(cache, id, None, Some(mirror)).map(|(release, _)| release)
+    metadata(cache, id, None, Some(mirror), false).map(|(release, _)| release)
 }
 
 pub(crate) fn resolve_from(cache: &Path, id: &str, launcher: &Path) -> Result<Release, String> {
-    metadata(cache, id, Some(launcher), None).map(|(release, _)| release)
+    metadata(cache, id, Some(launcher), None, false).map(|(release, _)| release)
 }
 
 pub(crate) fn cached_client(cache: &Path, id: &str) -> Result<Option<Artifact>, String> {
-    let (_, client) = download::cache_only(true, || metadata(cache, id, None, None))?;
+    // A missing client pin allows legacy JAR extraction; a damaged pin must not.
+    let (_, client) = download::cache_only(true, || metadata(cache, id, None, None, true))?;
     Ok(client.map(|file| file.artifact(format!("versions/{id}/{id}.jar").into())))
 }
 
@@ -357,12 +416,23 @@ fn metadata(
     id: &str,
     launcher: Option<&Path>,
     mirror: Option<bool>,
+    verify_client: bool,
 ) -> Result<(Release, Option<Download>), String> {
     let (major, kind) = available(id, std::env::consts::OS, std::env::consts::ARCH)
         .ok_or_else(|| format!("Unsupported Minecraft version: {id}"))?;
     let path = PathBuf::from(format!("versions/{id}/{id}.json"));
     let bundled = BUNDLED.iter().chain(&IMPORT_PINS).find(|row| row.id == id);
-    let local = cache::read(cache, &path, VERSION_LIMIT).map_err(|e| e.to_string())?;
+    let local = match cache::read(cache, &path, VERSION_LIMIT) {
+        Ok(bytes) => bytes,
+        Err(error)
+            if error.kind() == ErrorKind::InvalidData
+                && !verify_client
+                && (bundled.is_some() || !download::offline()) =>
+        {
+            None
+        }
+        Err(error) => return Err(error.to_string()),
+    };
     let digest = |bytes: &[u8]| format!("{:x}", Sha1::digest(bytes));
     let local_sha1 = local.as_deref().map(digest);
     // An installed pre-catalog version remains verifiable offline even after
@@ -377,7 +447,10 @@ fn metadata(
     };
     let url = format!("{META}/{sha1}/{id}.json");
     let (index, size, client) = if let Some(row) = bundled.filter(|row| row.sha1 == sha1)
-        && (launcher.is_some() || (download::offline() && local.is_none()))
+        && (launcher.is_some()
+            || (download::offline()
+                && (local.is_none()
+                    || (!verify_client && local_sha1.as_deref() != Some(row.sha1)))))
     {
         // Imports can still use the bundled index as an asset hint, and old
         // installations may only have a client JAR for the panorama reader.
@@ -391,9 +464,17 @@ fn metadata(
         if bytes.is_none()
             && let Some(launcher) = launcher
         {
-            bytes = cache::read(launcher, &path, VERSION_LIMIT)
-                .map_err(|e| e.to_string())?
-                .filter(|bytes| digest(bytes).eq_ignore_ascii_case(&sha1));
+            crate::operation::checkpoint()?;
+            if let Some(external) =
+                cache::read(launcher, &path, VERSION_LIMIT).map_err(|e| e.to_string())?
+            {
+                if !digest(&external).eq_ignore_ascii_case(&sha1) {
+                    return Err(format!(
+                        "Minecraft {id} metadata SHA-1 mismatch in launcher cache"
+                    ));
+                }
+                bytes = Some(external);
+            }
         }
         let fetched = bytes.is_none();
         let bytes = if let Some(bytes) = bytes {
@@ -412,6 +493,7 @@ fn metadata(
         };
         let version = validated(id, &bytes, &Platform::host()?)?;
         if fetched {
+            crate::operation::checkpoint()?;
             cache::write(cache, &path, &bytes).map_err(|e| e.to_string())?;
         }
         (

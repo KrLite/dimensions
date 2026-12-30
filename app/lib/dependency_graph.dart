@@ -3,6 +3,7 @@ import 'dart:math' show max, min;
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import 'empty_state.dart';
 import 'selection.dart';
 import 'src/rust/api.dart';
 import 'strings.dart';
@@ -31,12 +32,7 @@ class _DependencyGraphState extends State<DependencyGraph> {
     final plan = widget.plan;
     final releases = plan.releases;
     if (releases.isEmpty) {
-      return Center(
-        child: Text(
-          t.dependencies.noFilesToInstall,
-          style: context.listSubtitleStyle,
-        ),
-      );
+      return EmptyState(t.dependencies.noFilesToInstall, icon: packageGlyph);
     }
     final colors = context.colorScheme;
     final pending = plan.files.toSet();

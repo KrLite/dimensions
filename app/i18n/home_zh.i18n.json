@@ -1,5 +1,7 @@
 {
   "editInstance": "编辑实例",
+  "continueWorld": "继续游玩「${name: String}」",
+  "joinServer": "加入「${name: String}」",
   "nextInstances": "下一组实例",
   "previousInstances": "上一组实例",
   "recentlyPlayed": "最近游玩"

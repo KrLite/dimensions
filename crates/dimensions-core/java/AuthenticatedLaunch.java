@@ -15,8 +15,7 @@ public final class AuthenticatedLaunch {
         }
 
         if (arguments[0].equals("--wait-for-launcher")) {
-            // Windows: do not enter Minecraft until both child leases and the
-            // reconnect record are published. EOF means the launcher exited.
+            // EOF before registration and the durable game view means the launcher exited.
             if (System.in.read() != 1) throw new IllegalStateException("Launch cancelled");
             arguments = Arrays.copyOfRange(arguments, 1, arguments.length);
             if (arguments.length > 1 && arguments[1].equals("--demo")) {

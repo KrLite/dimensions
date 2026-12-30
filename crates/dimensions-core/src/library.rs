@@ -10,9 +10,13 @@ use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 use uuid::Uuid;
 
+pub mod branch;
+mod groups;
 mod icon;
 mod launch;
 mod pin;
+pub(crate) mod settlement;
+pub use groups::{edit_group, groups, organize};
 pub use icon::{instance_icon_bytes, store_instance_icon};
 pub use launch::{JavaSettings, LaunchSettings, save_java, save_launch};
 
@@ -134,7 +138,7 @@ mod instance_loader {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Instance {
     pub id: String,
     pub name: String,
@@ -149,8 +153,12 @@ pub struct Instance {
     pub java: JavaSettings,
     #[serde(default)]
     pub launch: LaunchSettings,
-    #[serde(default)]
-    pub(crate) development: bool,
+    #[serde(
+        rename = "development",
+        default,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub(crate) legacy_player: bool,
     #[serde(default)]
     pub last_played: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -163,6 +171,8 @@ pub struct Instance {
     pub group: String,
     #[serde(default)]
     pub template: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    branch: Option<branch::Link>,
 }
 
 fn default_memory_mb() -> u32 {
@@ -170,7 +180,10 @@ fn default_memory_mb() -> u32 {
 }
 
 mod version;
-pub use version::{can_undo_version, change_version, undo_version};
+pub use version::{
+    RecoveryPreview, can_undo_version, change_version, restore_version_backup, undo_version,
+    version_backups,
+};
 
 #[derive(Serialize, Deserialize)]
 struct Record {
@@ -182,6 +195,8 @@ struct Record {
     pin_order: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     previous_profile: Option<version::Profile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    settled_attempt: Option<settlement::Key>,
 }
 
 fn metadata(path: &Path) -> io::Result<fs::Metadata> {
@@ -238,6 +253,7 @@ pub(crate) fn removal_instance(root: &Path, id: &str) -> Result<Instance, String
 }
 
 fn scan(root: &Path, mut visit: impl FnMut(Record)) -> Result<(), String> {
+    let pending = branch::pending_ids(root.parent().ok_or("Invalid instance directory")?)?;
     for entry in fs::read_dir(root).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
         let filename = entry.file_name();
@@ -249,18 +265,27 @@ fn scan(root: &Path, mut visit: impl FnMut(Record)) -> Result<(), String> {
         }
         #[cfg(windows)]
         metadata(&entry.path()).map_err(|e| e.to_string())?;
-        visit(read_record(&entry.path(), id)?);
+        if !pending.contains(id) {
+            visit(read_record(&entry.path(), id)?);
+        }
     }
     Ok(())
 }
 
 pub fn list(root: &Path) -> Result<Vec<Instance>, String> {
+    read_library(root, || read_list(root))
+}
+
+fn read_library<T>(
+    root: &Path,
+    read: impl Fn() -> Result<Vec<T>, String>,
+) -> Result<Vec<T>, String> {
     match check_root(root) {
         Ok(()) => (),
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e.to_string()),
     }
-    shared(root, || read_list(root))
+    shared(root, read)
 }
 
 pub(crate) fn lookup(root: &Path, id: &str) -> Result<Instance, String> {
@@ -337,6 +362,7 @@ pub fn create(
 
 pub fn duplicate(root: &Path, id: &str, name: String) -> Result<Instance, String> {
     let source = load(root, id)?.instance;
+    regular(root, &source)?;
     create_record(
         root,
         Creation::new(name, source.icon, None)?,
@@ -344,7 +370,6 @@ pub fn duplicate(root: &Path, id: &str, name: String) -> Result<Instance, String
         source.loader,
         source.memory_mb,
         (source.java, source.launch),
-        false,
     )
 }
 
@@ -369,15 +394,7 @@ pub fn create_with_layout(
 ) -> Result<Instance, String> {
     let target = Creation::new(name, icon, group)?;
     target.validate_icon(root.parent().ok_or("Invalid instance directory")?)?;
-    create_record(
-        root,
-        target,
-        version,
-        loader,
-        memory_mb,
-        Default::default(),
-        false,
-    )
+    create_record(root, target, version, loader, memory_mb, Default::default())
 }
 
 pub(crate) struct Creation {
@@ -419,15 +436,7 @@ impl Creation {
         loader: Loader,
         memory_mb: u32,
     ) -> Result<Instance, String> {
-        create_record(
-            root,
-            self,
-            version,
-            loader,
-            memory_mb,
-            Default::default(),
-            false,
-        )
+        create_record(root, self, version, loader, memory_mb, Default::default())
     }
 }
 
@@ -438,7 +447,6 @@ pub(crate) fn create_record(
     loader: Loader,
     memory_mb: u32,
     (java, launch): (JavaSettings, LaunchSettings),
-    development: bool,
 ) -> Result<Instance, String> {
     let name = settings(name, memory_mb)?;
     launch.validate(memory_mb)?;
@@ -455,7 +463,8 @@ pub(crate) fn create_record(
         memory_mb,
         java,
         launch,
-        development,
+        legacy_player: false,
+        branch: None,
         last_played: 0,
         last_target: None,
         pinned: false,
@@ -477,6 +486,10 @@ fn stage(root: &Path, value: &impl Serialize) -> io::Result<NamedTempFile> {
 fn publish(root: &Path, instance: &Instance) -> io::Result<()> {
     fs::create_dir_all(root)?;
     check_root(root)?;
+    // Group membership must not change between a rename's scan and commit.
+    let _lock = (!instance.group.is_empty())
+        .then(|| edit_lock(root))
+        .transpose()?;
     stage(root, instance)?.persist_noclobber(root.join(format!("{}.json", instance.id)))?;
     Ok(())
 }
@@ -490,11 +503,12 @@ fn lock_exists(path: &Path) -> io::Result<bool> {
     }
 }
 
-// Removal and restore move records intact. Preserve the ordering before a
-// record can leave the scan, without changing the reviewed record's hash.
+// Preserve pin order and implicit groups before a record can leave the scan,
+// without changing the reviewed record's hash.
 pub(crate) fn lock(root: &Path) -> io::Result<File> {
     let guard = edit_lock(root)?;
     pin::checkpoint(root)?;
+    groups::checkpoint(root)?;
     Ok(guard)
 }
 
@@ -519,6 +533,14 @@ fn replace(root: &Path, path: &Path, record: &Record) -> io::Result<()> {
     Ok(())
 }
 
+fn regular(root: &Path, row: &Instance) -> Result<(), String> {
+    branch::ensure_ready(root.parent().ok_or("Invalid instance directory")?, row)?;
+    if crate::migration::legacy_player(root.parent().ok_or("Invalid instance directory")?, row)? {
+        return Err("Select a regular instance".into());
+    }
+    Ok(())
+}
+
 fn change(
     root: &Path,
     id: &str,
@@ -526,6 +548,7 @@ fn change(
 ) -> Result<Instance, String> {
     let _lock = edit_lock(root).map_err(|e| e.to_string())?;
     let mut record = load(root, id)?;
+    regular(root, &record.instance)?;
     edit(&mut record)?;
     replace(root, &root.join(format!("{id}.json")), &record).map_err(|e| e.to_string())?;
     Ok(record.instance)
@@ -563,46 +586,40 @@ fn validate_group(group: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn organize(root: &Path, ids: &[String], group: &str) -> Result<(), String> {
-    let group = group.trim();
-    validate_group(group)?;
-    if ids.is_empty() {
-        return Ok(());
-    }
-    edit_selection(root, ids.iter().map(String::as_str), |row| {
-        if row.group == group {
-            return false;
-        }
-        group.clone_into(&mut row.group);
-        true
-    })
-}
-
 pub fn set_template(root: &Path, id: &str, value: bool) -> Result<(), String> {
-    edit_selection(root, std::iter::once(id), |row| {
-        std::mem::replace(&mut row.template, value) != value
+    edit_selection(root, std::iter::once(id), |instances, mut rows| {
+        if rows[0].instance.template == value {
+            return Ok(());
+        }
+        rows[0].instance.template = value;
+        write_batch(instances, &rows, None)
     })
 }
 
 fn editable(root: &Path, row: &Instance) -> Result<(), String> {
-    if row.archived || crate::migration::development(root, row)?.is_some() {
-        return Err("Select an active, non-development instance".into());
+    branch::ensure_ready(root, row)?;
+    if row.archived || crate::migration::legacy_player(root, row)? {
+        return Err("Select an active, regular instance".into());
     }
     Ok(())
+}
+
+fn games_directory(root: &Path) -> Result<std::path::PathBuf, String> {
+    let configured = crate::preferences::load(root)?.games;
+    Ok(if configured.is_empty() {
+        root.join("games")
+    } else {
+        configured.into()
+    })
 }
 
 fn edit_selection<'a>(
     root: &Path,
     ids: impl Iterator<Item = &'a str>,
-    edit: impl Fn(&mut Instance) -> bool,
+    edit: impl FnOnce(&Path, Vec<Record>) -> Result<(), String>,
 ) -> Result<(), String> {
     let instances = root.join("instances");
-    let configured = crate::preferences::load(root)?.games;
-    let games = if configured.is_empty() {
-        root.join("games")
-    } else {
-        configured.into()
-    };
+    let games = games_directory(root)?;
     // Take game locks before the library lock, in the same order as a launch.
     // A metadata edit must not create a game directory or seed a runtime lock.
     let mut seen = HashSet::new();
@@ -616,16 +633,14 @@ fn edit_selection<'a>(
         targets.push((id, guard));
     }
     let _lock = edit_lock(&instances).map_err(|e| e.to_string())?;
-    let mut changes = Vec::new();
+    let mut rows = Vec::with_capacity(targets.len());
     for (id, guard) in &targets {
-        let mut record = load(&instances, id)?;
+        let record = load(&instances, id)?;
         editable(root, &record.instance)?;
         guard.verify().map_err(|e| e.to_string())?;
-        if edit(&mut record.instance) {
-            changes.push(record);
-        }
+        rows.push(record);
     }
-    write_batch(&instances, &changes)
+    edit(&instances, rows)
 }
 
 pub fn batch_archive(root: &Path, ids: &[String], archived: bool) -> Result<(), String> {
@@ -640,6 +655,7 @@ pub fn batch_archive(root: &Path, ids: &[String], archived: bool) -> Result<(), 
             continue;
         }
         let mut record = load(root, id)?;
+        regular(root, &record.instance)?;
         let instance = &mut record.instance;
         if instance.archived == archived && !(archived && instance.pinned) {
             continue;
@@ -650,46 +666,62 @@ pub fn batch_archive(root: &Path, ids: &[String], archived: bool) -> Result<(), 
         }
         changes.push(record);
     }
-    write_batch(root, &changes)
+    write_batch(root, &changes, None)
 }
 
-fn write_batch(root: &Path, changes: &[Record]) -> Result<(), String> {
+fn write_batch(
+    root: &Path,
+    changes: &[Record],
+    names: Option<&groups::Names>,
+) -> Result<(), String> {
+    // Commit the registry last: if it fails the old registry is still intact,
+    // and even a single member must be rolled back.
+    let commit = || match names {
+        Some(names) => groups::save(root, names).map_err(|e| e.to_string()),
+        None => Ok(()),
+    };
     if changes.is_empty() {
-        return Ok(());
+        return commit();
     }
-    if let [record] = changes {
+    if let ([record], None) = (changes, names) {
         let path = root.join(format!("{}.json", record.instance.id));
         return replace(root, &path, record).map_err(|e| e.to_string());
     }
     // Replacements never modify the old inode. Keep it for byte-exact rollback
     // without needing to allocate disk space for another copy on failure.
     let backups = tempfile::tempdir_in(root).map_err(|e| e.to_string())?;
-    for (index, record) in changes.iter().enumerate() {
-        let id = &record.instance.id;
-        let path = root.join(format!("{id}.json"));
-        let backup = backups.path().join(id);
-        let result = fs::hard_link(&path, backup).and_then(|()| replace(root, &path, record));
-        if let Err(error) = result {
-            let mut message = format!("{id}: {error}");
-            let mut failed = false;
-            for previous in changes[..index].iter().rev() {
-                let id = &previous.instance.id;
-                let target = root.join(format!("{id}.json"));
-                if let Err(e) = fs::rename(backups.path().join(id), target) {
-                    failed = true;
-                    message.push_str(&format!("; rollback of {id} failed: {e}"));
-                }
+    let mut written = 0;
+    let result = changes
+        .iter()
+        .try_for_each(|record| {
+            let id = &record.instance.id;
+            let path = root.join(format!("{id}.json"));
+            let backup = backups.path().join(id);
+            fs::hard_link(&path, backup)
+                .and_then(|()| replace(root, &path, record))
+                .map_err(|e| format!("{id}: {e}"))?;
+            written += 1;
+            Ok(())
+        })
+        .and_then(|()| commit());
+    result.map_err(|mut message| {
+        let mut failed = false;
+        for previous in changes[..written].iter().rev() {
+            let id = &previous.instance.id;
+            let target = root.join(format!("{id}.json"));
+            if let Err(e) = fs::rename(backups.path().join(id), target) {
+                failed = true;
+                message.push_str(&format!("; rollback of {id} failed: {e}"));
             }
-            if failed {
-                message.push_str(&format!("; originals kept in {}", backups.keep().display()));
-            }
-            return Err(message);
         }
-    }
-    Ok(())
+        if failed {
+            message.push_str(&format!("; originals kept in {}", backups.keep().display()));
+        }
+        message
+    })
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum PlayedTarget {
     World(String),
     Server { id: String, address: String },
@@ -704,14 +736,19 @@ pub(crate) fn record_success(
     id: &str,
     target: Option<PlayedTarget>,
 ) -> Result<(), String> {
-    change(root, id, |record| {
-        record.instance.last_target = target;
-        record.instance.last_played = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|e| e.to_string())?
-            .as_millis() as u64;
-        Ok(())
-    })?;
+    let completed_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_millis() as u64;
+    settlement::record(
+        root,
+        id,
+        settlement::Key {
+            completed_at,
+            attempt: uuid::Uuid::now_v7().to_string(),
+        },
+        target,
+    )?;
     Ok(())
 }
 
@@ -899,6 +936,7 @@ mod tests {
             icon: None,
             group: String::new(),
             last_target: None,
+            branch: None,
             ..original
         };
         assert_eq!(
@@ -1091,11 +1129,13 @@ mod tests {
         assert!(list(root).unwrap()[0].pinned);
         let archived = serde_json::json!({
             "id": b, "name": "B", "version": "26.3", "fabric": false,
-            "archived": true, "pinned": true, "pin_order": 9
+            "archived": true, "pinned": true, "pin_order": 9, "group": "Old"
         });
         let path = root.join(format!("{b}.json"));
         fs::write(&path, archived.to_string()).unwrap();
+        assert_eq!(groups(root).unwrap(), ["Old"]);
         let receipt = remove(dir.path(), &b);
+        assert_eq!(groups(root).unwrap(), ["Old"]);
         assert!(!list(root).unwrap()[0].pinned);
         let pinned = update(root, &a, "A".into(), 2048, false, true).unwrap();
         crate::removal::restore(dir.path(), &receipt.removal_id).unwrap();
@@ -1147,7 +1187,7 @@ mod tests {
             record.instance.archived = true;
         }
         fs::remove_file(root.join(format!("{}.json", b.id))).unwrap();
-        assert!(write_batch(root, &changes).is_err());
+        assert!(write_batch(root, &changes, None).is_err());
         assert_eq!(fs::read(path).unwrap(), original);
     }
 

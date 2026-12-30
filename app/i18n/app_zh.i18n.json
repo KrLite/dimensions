@@ -1,7 +1,6 @@
 {
   "add": "添加",
   "closeActiveSession": "请先关闭「${instance: String}」的当前会话。",
-  "compareLogs": "对照日志",
   "confirmQuit": "退出 Dimensions？",
   "dimensionsPreview": "Dimensions 预览版",
   "duplicateOfflinePlayer": "该离线玩家已存在。",

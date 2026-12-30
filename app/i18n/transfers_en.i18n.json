@@ -1,6 +1,9 @@
 {
   "interrupted": "The download ended before the instance was saved.",
   "queued": "Queued",
+  "unconfirmed": "Connection unconfirmed",
+  "recheck": "Check again",
+  "settlementPending": "Saving session results",
   "completed": "Installed",
   "cancelled": "Cancelled",
   "failed": "Download failed",
@@ -16,6 +19,5 @@
   "resume": "Resume",
   "saveWorldBeforeQuit": "Save your world first. Dimensions will ask Minecraft to quit.",
   "showGame": "Show Game",
-  "verified": "Verified",
   "verifiedSpeed": "${speed: String}/s verified"
 }

@@ -9,7 +9,9 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import 'app_theme.dart';
 import 'download_manager.dart';
+import 'empty_state.dart';
 import 'game_tags.dart';
 import 'pack_catalog.dart';
 import 'filtered_list.dart';
@@ -18,6 +20,7 @@ import 'pack_controls.dart';
 import 'pack_filter_menu.dart';
 import 'pack_results.dart';
 import 'pending_writes.dart';
+import 'selection.dart';
 import 'src/rust/api.dart';
 import 'strings.dart';
 
@@ -93,8 +96,9 @@ class _PackBrowserState extends State<PackBrowser> {
   String get provider => widget.curseforge ? 'CurseForge' : 'Modrinth';
   final query = TextEditingController();
   final scroll = ScrollController();
+  final versionScroll = ScrollController();
   (bool, bool) get source => (widget.preview, widget.curseforge);
-  int offset = 0;
+  int? nextOffset;
   bool stale = false;
   List<PackProject> projects = const [];
   PackSort sort = PackSort.relevance;
@@ -108,6 +112,7 @@ class _PackBrowserState extends State<PackBrowser> {
   PackProject? preview;
   List<PackRelease> releases = const [];
   String? path;
+  ArchiveTransfer? archiveTransfer;
   Timer? debounce;
   int request = 0;
   String? activity;
@@ -132,8 +137,10 @@ class _PackBrowserState extends State<PackBrowser> {
   @override
   void dispose() {
     debounce?.cancel();
+    cancelArchive();
     query.dispose();
     scroll.dispose();
+    versionScroll.dispose();
     super.dispose();
   }
 
@@ -210,7 +217,8 @@ class _PackBrowserState extends State<PackBrowser> {
   void loadPage({bool reset = false}) {
     if (!reset && (stale || activity != null)) return;
     if (reset) stale = true;
-    final start = reset ? 0 : offset;
+    final start = reset ? 0 : nextOffset;
+    if (start == null) return;
     final cf = widget.curseforge;
     final text = query.text.trim();
     final order = sort.key;
@@ -248,13 +256,14 @@ class _PackBrowserState extends State<PackBrowser> {
         final unique = {
           if (!reset)
             for (final item in projects) item.id: item,
-          for (final item in page) item.id: item,
+          for (final item in page.projects) item.id: item,
         };
         projects = unique.values.toList(growable: false);
         preview = unique[preview?.id] ?? projects.firstOrNull;
-        offset = start + page.length;
+        nextOffset = page.nextOffset;
         stale = false;
-        more = page.length == 30;
+        more = nextOffset != null;
+        if (projects.isEmpty && more) scheduleMicrotask(loadPage);
       },
       () => loadPage(reset: reset),
     );
@@ -302,6 +311,7 @@ class _PackBrowserState extends State<PackBrowser> {
 
   void revisit(int index) {
     debounce?.cancel();
+    cancelArchive();
     setState(() {
       request++;
       path = null;
@@ -317,23 +327,44 @@ class _PackBrowserState extends State<PackBrowser> {
     if (index == 0) widget.onBack();
   }
 
+  void cancelArchive() {
+    final transfer = archiveTransfer;
+    archiveTransfer = null;
+    transfer?.cancel();
+  }
+
   void download(PackRelease release) {
     if (activity != null) return;
+    cancelArchive();
     downloading = true;
+    final events = widget.curseforge
+        ? fetchCurseforge(
+            kind: 'modpack',
+            preview: widget.preview,
+            project: project!.id,
+            version: release.id,
+          )
+        : fetchPack(
+            preview: widget.preview,
+            project: project!.id,
+            version: release.id,
+          );
+    final transfer = ArchiveTransfer(
+      events,
+      preview: widget.preview,
+      cancel: (preview, id) =>
+          cancelOperation(preview: preview, operationId: id),
+    );
+    archiveTransfer = transfer;
     load(
       t.modpacks.downloadingModpack,
-      () => widget.curseforge
-          ? fetchCurseforge(
-              kind: 'modpack',
-              preview: widget.preview,
-              project: project!.id,
-              version: release.id,
-            )
-          : fetchPack(
-              preview: widget.preview,
-              project: project!.id,
-              version: release.id,
-            ),
+      () async {
+        try {
+          return await transfer.result;
+        } finally {
+          if (identical(archiveTransfer, transfer)) archiveTransfer = null;
+        }
+      },
       (file) => path = file,
       () => download(release),
     );
@@ -384,6 +415,7 @@ class _PackBrowserState extends State<PackBrowser> {
           ? _PackDialog(
               path: path!,
               preview: widget.preview,
+              iconUrl: item?.iconUrl,
               submit: widget.submit,
               onInstalling: (value) => setState(() => installing = value),
               onBack: () => revisit(2),
@@ -479,15 +511,22 @@ class _PackBrowserState extends State<PackBrowser> {
         child: TextButton(onPressed: retry, child: Text(t.common.retry)),
       );
     }
+    final loading = activity;
+    if (loading == null) {
+      return EmptyState(
+        empty,
+        icon: preview == null ? Glyphs.search : packageGlyph,
+      );
+    }
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         spacing: 8,
         children: [
-          if (activity != null) const ActivityIndicator(size: 20),
+          const ActivityIndicator(size: 20),
           Semantics(
             liveRegion: true,
-            child: Text(activity ?? empty, style: context.listSubtitleStyle),
+            child: Text(loading, style: context.listSubtitleStyle),
           ),
         ],
       ),
@@ -508,6 +547,7 @@ class _PackBrowserState extends State<PackBrowser> {
           selected: selected,
           scroll: scroll,
           details: describe,
+          preview: widget.preview,
           curseforge: widget.curseforge,
           choose: (item) => setState(() => preview = item),
           open: openLink,
@@ -553,7 +593,7 @@ class _PackBrowserState extends State<PackBrowser> {
       child: PopupAnchor(
         bare: true,
         placement: PopupPlacement.overAnchorStart,
-        targetBuilder: (open) => PressSurface(
+        targetBuilder: (open) => ChoiceSurface(
           shape: AppShape.md,
           fill: context.colorScheme.surfaceContainerHigh,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
@@ -580,8 +620,13 @@ class _PackBrowserState extends State<PackBrowser> {
               checked: channels.isEmpty,
               onPressed: () => change(null),
             ),
-            for (final type in ['release', 'beta', 'alpha'])
+            for (final (index, type) in const [
+              'release',
+              'beta',
+              'alpha',
+            ].indexed)
               PopupMenuItem(
+                section: index == 0 ? const PopupMenuSection() : null,
                 label: channelLabel(type),
                 checked: channels.contains(type),
                 onPressed: () => change(type),
@@ -600,19 +645,19 @@ class _PackBrowserState extends State<PackBrowser> {
               .where((r) => channels.contains(r.releaseType))
               .toList(growable: false);
     final selectedId = selectedRelease?.id;
-    if (releases.isEmpty) return status(t.modpacks.noVersionsAvailable);
-    return FadedScroll(
-      child: ListView.separated(
-        key: PageStorageKey(('versions', project!.id)),
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        itemCount: releases.length,
-        separatorBuilder: (_, _) => const SizedBox(height: 6),
-        itemBuilder: (context, index) {
-          final release = releases[index];
-          final selected = selectedId == release.id;
-          final name = release.name.isEmpty ? release.number : release.name;
-          final colors = context.colorScheme;
-          return SelectionSurface(
+    return FilteredList<PackRelease>(
+      key: PageStorageKey(('versions', project!.id)),
+      items: releases,
+      id: (release) => release.id,
+      scroll: versionScroll,
+      extent: 70,
+      empty: releases.isEmpty ? status(t.modpacks.noVersionsAvailable) : null,
+      row: (release) {
+        final selected = selectedId == release.id;
+        final name = release.name.isEmpty ? release.number : release.name;
+        final colors = context.colorScheme;
+        return Center(
+          child: SelectionSurface(
             selected: selected,
             height: 64,
             corner: 12,
@@ -669,9 +714,9 @@ class _PackBrowserState extends State<PackBrowser> {
                 ],
               ),
             ),
-          );
-        },
-      ),
+          ),
+        );
+      },
     );
   }
 }
@@ -717,39 +762,41 @@ class _PackFeedback extends StatelessWidget {
           duration: context.motionDuration(const Duration(milliseconds: 160)),
           child: error == null
               ? const SizedBox.shrink()
-              : Card(
-                  inert: true,
-                  isError: true,
-                  child: ListRow(
-                    title: Semantics(
-                      liveRegion: true,
-                      child: Tooltip(
-                        message: error!,
-                        child: Text(
-                          error!,
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
+              : ErrorPalette(
+                  child: Card(
+                    inert: true,
+                    isError: true,
+                    child: ListRow(
+                      title: Semantics(
+                        liveRegion: true,
+                        child: Tooltip(
+                          message: error!,
+                          child: Text(
+                            error!,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ),
-                    ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (retry != null)
-                          TextButton(
-                            onPressed: retry,
-                            child: Text(t.common.retry),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (retry != null)
+                            TextButton(
+                              onPressed: retry,
+                              child: Text(t.common.retry),
+                            ),
+                          IconButton(
+                            icon: GlyphIcon(
+                              Glyphs.close,
+                              color: context.colorScheme.onErrorContainer,
+                              size: 17,
+                            ),
+                            tooltip: t.modpacks.dismissNotice,
+                            onPressed: close,
                           ),
-                        IconButton(
-                          icon: GlyphIcon(
-                            Glyphs.close,
-                            color: context.colorScheme.onErrorContainer,
-                            size: 17,
-                          ),
-                          tooltip: t.modpacks.dismissNotice,
-                          onPressed: close,
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -781,6 +828,7 @@ class _PackDialog extends StatefulWidget {
     required this.path,
     required this.preview,
     required this.submit,
+    this.iconUrl,
     this.onInstalling,
     this.onBack,
   });
@@ -788,14 +836,27 @@ class _PackDialog extends StatefulWidget {
   final ValueChanged<bool>? onInstalling;
   final VoidCallback? onBack;
   final String path;
+  final String? iconUrl;
   final bool preview;
 
   @override
   State<_PackDialog> createState() => _PackDialogState();
 }
 
+class _PackDraft extends InstanceDraft {
+  _PackDraft(this.iconUrl);
+  String? iconUrl;
+
+  // Even choosing the default grass block explicitly replaces the pack artwork.
+  @override
+  set preset(String? value) {
+    super.preset = value;
+    iconUrl = null;
+  }
+}
+
 class _PackDialogState extends State<_PackDialog> {
-  final draft = InstanceDraft();
+  late final draft = _PackDraft(widget.iconUrl);
   TextEditingController get name => draft.name;
   final selected = <String>{};
   PackReview? review;
@@ -845,6 +906,7 @@ class _PackDialogState extends State<_PackDialog> {
         group: draft.group.text.trim(),
         selected: selected,
         icon: await draft.resolveIcon(widget.preview),
+        iconUrl: draft.iconUrl,
       );
       if (!mounted) return;
       final box = submitButton.currentContext?.findRenderObject() as RenderBox?;

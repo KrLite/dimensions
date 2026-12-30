@@ -3,6 +3,32 @@ use crate::{download, loader_catalog, manifest, modrinth, mods, pack};
 use std::{sync::atomic::AtomicBool, thread};
 use ureq::ProxyProtocol;
 
+#[test]
+fn media_resolver_only_accepts_public_or_tls_authenticated_tun_addresses() {
+    for denied in [
+        "0.0.0.0",
+        "10.0.0.1",
+        "100.64.0.1",
+        "127.0.0.1",
+        "169.254.1.1",
+        "172.16.0.1",
+        "192.168.0.1",
+        "192.0.2.1",
+        "198.51.100.1",
+        "203.0.113.1",
+        "224.0.0.1",
+        "::1",
+        "fc00::1",
+        "fe80::1",
+        "2001:db8::1",
+    ] {
+        assert!(!public_ip(denied.parse().unwrap()), "accepted {denied}");
+    }
+    for allowed in ["1.1.1.1", "198.18.0.1", "2606:4700:4700::1111"] {
+        assert!(public_ip(allowed.parse().unwrap()), "rejected {allowed}");
+    }
+}
+
 fn settings(proxy: &str, offline: bool) -> Settings {
     Settings {
         proxy: proxy.into(),
@@ -101,6 +127,101 @@ fn invalid_input_never_replaces_settings_or_exposes_credentials() {
         assert!(!load(root).unwrap_err().contains("secret"));
         assert!(with_settings::<()>(root, || panic!("invalid settings ran action")).is_err());
     }
+}
+
+#[test]
+fn refresh_invalidates_requests_queued_before_offline_switch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    save(root, settings("direct", false)).unwrap();
+    with_settings(root, || {
+        assert!(!offline());
+        save(root, settings("direct", true))?;
+        assert!(!offline());
+        refresh()?;
+        assert!(offline());
+        assert!(metadata_agent().get("https://127.0.0.1:1").call().is_err());
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn stale_agents_stop_before_io_and_new_clients_use_the_new_proxy() {
+    use std::net::TcpListener;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let old = TcpListener::bind("127.0.0.1:0").unwrap();
+    let new = TcpListener::bind("127.0.0.1:0").unwrap();
+    old.set_nonblocking(true).unwrap();
+    let old_proxy = format!("http://{}", old.local_addr().unwrap());
+    let new_proxy = format!("http://{}", new.local_addr().unwrap());
+    save(root, settings(&old_proxy, false)).unwrap();
+    with_settings(root, || {
+        let stale = metadata_agent();
+        save(root, settings(&new_proxy, false))?;
+        let error = stale.get("https://example.com/").call().unwrap_err();
+        assert!(matches!(error, ureq::Error::Io(e) if e.kind() == ErrorKind::PermissionDenied));
+        assert!(old.accept().is_err());
+
+        let accepted = thread::spawn(move || new.accept().unwrap().1);
+        assert!(metadata_get("https://example.com/").is_err());
+        assert_eq!(accepted.join().unwrap().ip().to_string(), "127.0.0.1");
+        assert!(old.accept().is_err());
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn stale_agents_stop_before_io_after_offline_switch() {
+    use std::net::TcpListener;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
+    proxy.set_nonblocking(true).unwrap();
+    save(
+        root,
+        settings(&format!("http://{}", proxy.local_addr().unwrap()), false),
+    )
+    .unwrap();
+    with_settings(root, || {
+        let stale = metadata_agent();
+        save(root, settings("direct", true))?;
+        assert!(stale.get("https://example.com/").call().is_err());
+        assert!(proxy.accept().is_err());
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn captured_context_restores_root_routing_and_offline_on_another_thread() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("preview");
+    save(&root, settings("direct", true)).unwrap();
+    assert_eq!(data_root(), None);
+    with_settings(&root, || {
+        let context = capture();
+        let expected = root.clone();
+        thread::spawn(move || {
+            assert_eq!(data_root(), None);
+            context.run(|| {
+                assert_eq!(data_root().as_deref(), Some(expected.as_path()));
+                assert!(offline());
+                assert!(metadata_agent().config().proxy().is_none());
+            });
+            assert_eq!(data_root(), None);
+            assert!(!offline());
+        })
+        .join()
+        .unwrap();
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(data_root(), None);
 }
 
 #[test]

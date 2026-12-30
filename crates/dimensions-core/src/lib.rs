@@ -1,7 +1,6 @@
-//! Home launch selection. History is supplied newest first.
-
 pub mod accounts;
 pub mod assets;
+pub mod continue_target;
 pub mod curseforge;
 mod diagnostics;
 mod download;
@@ -14,14 +13,17 @@ mod jre;
 pub mod library;
 pub mod loader_catalog;
 pub mod manifest;
+pub mod media;
 mod microsoft;
 pub mod migration;
+pub mod mod_queue;
 pub mod modrinth;
 pub mod mods;
 pub mod neo;
 mod neo_mod;
 mod neo_patch;
 pub mod network;
+pub mod operation;
 pub mod pack;
 pub mod panorama;
 pub mod preferences;
@@ -32,10 +34,12 @@ pub mod quilt;
 pub mod removal;
 pub mod requirements;
 pub mod reuse;
+pub mod run_config;
 pub mod runtime;
 pub mod server_book;
 mod swap;
 pub mod world_index;
+mod world_trust;
 pub mod worlds;
 
 pub fn loader_versions(
@@ -48,6 +52,7 @@ pub fn loader_versions(
     }
     match loader {
         "fabric" => fabric::versions(cache, game).or_else(|error| {
+            operation::checkpoint()?;
             let cached = download::cache_only(true, || fabric::versions(cache, game))?;
             if cached.is_empty() {
                 Err(error)
@@ -101,78 +106,6 @@ pub fn prepare_instance(
     Ok(())
 }
 
-pub fn runtime_memory_mb() -> u32 {
-    #[cfg(unix)]
-    {
-        // SAFETY: sysconf only queries fixed system properties.
-        let (pages, size) = unsafe {
-            (
-                libc::sysconf(libc::_SC_PHYS_PAGES),
-                libc::sysconf(libc::_SC_PAGESIZE),
-            )
-        };
-        if pages > 0 && size > 0 {
-            return ((pages as u64 * size as u64) >> 20) as u32;
-        }
-    }
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-        let mut state = MEMORYSTATUSEX {
-            dwLength: size_of::<MEMORYSTATUSEX>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: the initialized size matches the supplied output buffer.
-        if unsafe { GlobalMemoryStatusEx(&mut state) } != 0 {
-            return (state.ullTotalPhys >> 20) as u32;
-        }
-    }
-    0
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Target<'a> {
-    Instance(&'a str),
-    World(&'a str),
-    Server(&'a str),
-}
-
-pub enum Outcome {
-    Failed,
-    InstanceStarted,
-    TargetEntered,
-}
-
-pub enum SessionKind {
-    Regular,
-    Temporary,
-    Development,
-}
-
-pub struct Launch<'a> {
-    pub instance: &'a str,
-    pub target: Target<'a>,
-    pub kind: SessionKind,
-    pub outcome: Outcome,
-}
-
-pub fn continue_target<'a>(
-    pinned: Option<Target<'a>>,
-    history: &[Launch<'a>],
-) -> Option<Target<'a>> {
-    pinned.or_else(|| {
-        history
-            .iter()
-            .find_map(|launch| match (&launch.kind, &launch.outcome) {
-                (SessionKind::Regular, Outcome::TargetEntered) => Some(launch.target),
-                (SessionKind::Regular, Outcome::InstanceStarted) => {
-                    Some(Target::Instance(launch.instance))
-                }
-                _ => None,
-            })
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,33 +121,5 @@ mod tests {
         assert!(loader_versions(tmp.path(), "1.12.2", "liteloader").is_err());
         assert!(loader_versions(tmp.path(), "1.20.1", "unknown").is_err());
         assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
-    }
-
-    #[test]
-    fn only_confirmed_regular_play_promotes_a_world() {
-        let launch = |kind, outcome| Launch {
-            instance: "fabric",
-            target: Target::World("valley"),
-            kind,
-            outcome,
-        };
-        let history = [
-            launch(SessionKind::Regular, Outcome::Failed),
-            launch(SessionKind::Development, Outcome::TargetEntered),
-            launch(SessionKind::Temporary, Outcome::TargetEntered),
-            launch(SessionKind::Regular, Outcome::InstanceStarted),
-            launch(SessionKind::Regular, Outcome::TargetEntered),
-        ];
-        assert_eq!(continue_target(None, &history[..3]), None);
-        assert_eq!(
-            continue_target(None, &history),
-            Some(Target::Instance("fabric"))
-        );
-        assert_eq!(
-            continue_target(None, &history[4..]),
-            Some(Target::World("valley"))
-        );
-        let pin = Some(Target::Server("offline"));
-        assert_eq!(continue_target(pin, &history), pin);
     }
 }

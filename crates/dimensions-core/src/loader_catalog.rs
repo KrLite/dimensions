@@ -36,10 +36,7 @@ pub(crate) fn fetch(url: &str) -> Result<ureq::Body, String> {
     if crate::download::offline() {
         return Err("Loader metadata is unavailable offline".into());
     }
-    let response = crate::network::metadata_agent()
-        .get(url)
-        .call()
-        .map_err(|e| e.to_string())?;
+    let response = crate::network::metadata_get(url).map_err(|e| e.to_string())?;
     if response.status() != 200 {
         return Err(format!(
             "Loader request failed (HTTP {})",

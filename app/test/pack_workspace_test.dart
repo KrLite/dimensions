@@ -27,6 +27,14 @@ const _installed = Instance(
 );
 
 class _Bridge extends Fake implements RustLibApi {
+  @override
+  Future<void> crateApiRecoverBranches({required bool preview}) async {}
+
+  @override
+  Future<ContinueTarget?> crateApiContinueTarget({
+    required bool preview,
+  }) async => null;
+
   int searches = 0, releases = 0, downloads = 0, inspections = 0, lists = 0;
   final attempts = <StreamController<PackEvent>>[];
   List<Instance> instances = const [];
@@ -34,6 +42,8 @@ class _Bridge extends Fake implements RustLibApi {
   @override
   Future<AppSettings> crateApiSettingsGet({required bool preview}) async =>
       const AppSettings(
+        accent: 'purple',
+        customHue: 261,
         appIcon: 'obsidian',
         darkAppIcon: 'obsidian',
         useDarkAppIcon: false,
@@ -46,7 +56,8 @@ class _Bridge extends Fake implements RustLibApi {
       );
 
   @override
-  Future<List<RunningGame>> crateApiRunningGames({
+  Future<List<SessionProbe>> crateApiSessionProbes({
+    required List<TrackedSession> tracked,
     required bool preview,
   }) async => const [];
 
@@ -64,6 +75,10 @@ class _Bridge extends Fake implements RustLibApi {
   Future<bool> crateApiMirrorEnabled({required bool preview}) async => false;
 
   @override
+  Future<List<String>> crateApiInstanceGroups({required bool preview}) async =>
+      const [];
+
+  @override
   Future<List<InstanceLayout>> crateApiInstanceLayouts({
     required bool preview,
   }) async => const [];
@@ -75,7 +90,7 @@ class _Bridge extends Fake implements RustLibApi {
   }) async => const [];
 
   @override
-  Future<List<PackProject>> crateApiSearchModpacks({
+  Future<PackPage> crateApiSearchModpacks({
     required bool preview,
     required bool curseforge,
     required String query,
@@ -90,15 +105,21 @@ class _Bridge extends Fake implements RustLibApi {
     searches++;
     expect(curseforge, isFalse);
     expect(releaseTypes, isEmpty);
-    return [
-      PackProject(
-        id: 'test-project',
-        title: 'Sky',
-        description: 'Sky islands',
-        author: 'Test',
-        downloads: BigInt.one,
-      ),
-    ];
+    expect(offset, searches == 1 ? 0 : 30);
+    if (searches == 1) {
+      return const PackPage(projects: [], nextOffset: 30);
+    }
+    return PackPage(
+      projects: [
+        PackProject(
+          id: 'test-project',
+          title: 'Sky',
+          description: 'Sky islands',
+          author: 'Test',
+          downloads: BigInt.one,
+        ),
+      ],
+    );
   }
 
   @override
@@ -136,14 +157,22 @@ class _Bridge extends Fake implements RustLibApi {
   }
 
   @override
-  Future<String> crateApiFetchPack({
+  Stream<PackEvent> crateApiFetchPack({
     required bool preview,
     required String project,
     required String version,
-  }) async {
+  }) async* {
     downloads++;
     expect((project, version), ('test-project', 'test-beta'));
-    return _archive;
+    yield PackEvent(
+      operationId: 'archive-$downloads',
+      published: true,
+      archive: _archive,
+      fileDone: 0,
+      fileTotal: 0,
+      done: 0,
+      total: 0,
+    );
   }
 
   @override
@@ -228,7 +257,7 @@ void main() {
           ),
         );
         expect(find.text('Sky One'), findsNothing);
-        expect((bridge.searches, bridge.releases), (1, 1));
+        expect((bridge.searches, bridge.releases), (2, 1));
         await tap(find.text('Sky Two'));
         await tap(find.text(t.modpacks.download));
         expect(bridge.attempts, isEmpty);
@@ -246,8 +275,10 @@ void main() {
         expect(first.hasListener, isTrue);
 
         Future<void> checkDrawer(StreamController<PackEvent> attempt) async {
+          final operationId = 'install-${bridge.attempts.indexOf(attempt) + 1}';
           attempt.add(
-            const PackEvent(
+            PackEvent(
+              operationId: operationId,
               file: _optional,
               fileDone: 10,
               fileTotal: 20,
@@ -292,11 +323,13 @@ void main() {
         bridge.instances = const [_installed];
         retry.add(
           const PackEvent(
+            operationId: 'install-2',
             fileDone: 20,
             fileTotal: 20,
             done: 2,
             total: 2,
             instance: _installed,
+            published: true,
           ),
         );
         await retry.close();

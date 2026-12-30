@@ -1,11 +1,58 @@
+import 'dart:async';
+
+import 'package:dimensions/pack.dart';
 import 'package:dimensions/pack_body.dart';
+import 'package:dimensions/pack_catalog.dart';
 import 'package:dimensions/pack_filter_menu.dart';
 import 'package:dimensions/pack_results.dart';
 import 'package:dimensions/src/rust/api.dart';
+import 'package:dimensions/src/rust/frb_generated.dart';
 import 'package:dimensions/strings.dart' as i18n;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:prism_ui/prism_ui.dart';
+
+class _SearchBridge extends Fake implements RustLibApi {
+  final searches = <Completer<PackPage>>[];
+
+  @override
+  Future<PackPage> crateApiSearchModpacks({
+    required bool preview,
+    required bool curseforge,
+    required String query,
+    required int offset,
+    required String sort,
+    required List<String> tags,
+    required List<String> loaders,
+    required List<String> versions,
+    required List<String> releaseTypes,
+    required bool openSource,
+  }) {
+    expect(offset, 0);
+    final result = Completer<PackPage>();
+    searches.add(result);
+    return result.future;
+  }
+
+  @override
+  Future<PackDetails> crateApiModpackDetails({
+    required bool preview,
+    required bool curseforge,
+    required String project,
+  }) async => const PackDetails(body: '', links: []);
+}
+
+PackPage _page(String id) => PackPage(
+  projects: [
+    PackProject(
+      id: id,
+      title: id,
+      description: '',
+      author: '',
+      downloads: BigInt.zero,
+    ),
+  ],
+);
 
 void main() {
   test('localized download milestones never round up', () {
@@ -18,6 +65,57 @@ void main() {
     localizationsDelegates: const [i18n.PrismStrings()],
     home: Center(child: child),
   );
+
+  testWidgets('stale search results and errors cannot replace a newer query', (
+    tester,
+  ) async {
+    final bridge = _SearchBridge();
+    RustLib.initMock(api: bridge);
+    addTearDown(RustLib.dispose);
+    await tester.pumpWidget(
+      shell(
+        SizedBox(
+          width: 900,
+          height: 700,
+          child: PackBrowser(
+            preview: false,
+            curseforge: false,
+            onBack: () {},
+            custom: null,
+            submit: (_, _) {},
+            catalog: PackCatalog(),
+          ),
+        ),
+      ),
+    );
+
+    final search = find.byType(EditableText);
+    await tester.enterText(search, 'old');
+    await tester.pump(const Duration(milliseconds: 301));
+    expect(bridge.searches, hasLength(1));
+    await tester.enterText(search, 'new');
+    await tester.pump(const Duration(milliseconds: 301));
+    expect(bridge.searches, hasLength(2));
+    bridge.searches[1].complete(_page('New result'));
+    await tester.pumpAndSettle();
+    bridge.searches[0].completeError('Old failure');
+    await tester.pumpAndSettle();
+    expect(find.text('New result'), findsWidgets);
+    expect(find.textContaining('Old failure'), findsNothing);
+
+    await tester.enterText(search, 'retry');
+    await tester.pump(const Duration(milliseconds: 301));
+    bridge.searches[2].completeError('Temporary failure');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(i18n.t.common.retry));
+    await tester.pump();
+    expect(bridge.searches, hasLength(4));
+    bridge.searches[3].complete(_page('Retried result'));
+    await tester.pumpAndSettle();
+    expect(find.text('Retried result'), findsWidgets);
+    expect(find.textContaining('Temporary failure'), findsNothing);
+  });
+
   for (final cf in [false, true]) {
     testWidgets('filter subpages and active count $cf', (t) async {
       final selection = PackFilterSelection();

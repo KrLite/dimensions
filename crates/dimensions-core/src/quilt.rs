@@ -1,7 +1,6 @@
 use std::{collections::BTreeMap, path::Path};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use ureq::Agent;
 
 use crate::{
     download::{self, Artifact},
@@ -44,10 +43,16 @@ pub(crate) fn compatible(java: u32, loader: &str) -> bool {
     release(loader).is_some_and(|v| java < 25 || v >= [0, 30, 0])
 }
 
-fn cached<T: DeserializeOwned>(cache: &Path, path: &str, game: &str) -> Option<T> {
-    let bytes = manifest::cache::read(cache, Path::new(path), LIMIT).ok()??;
-    let (id, value): (&str, T) = serde_json::from_slice(&bytes).ok()?;
-    (id == game).then_some(value)
+fn cached<T: DeserializeOwned>(cache: &Path, path: &str, game: &str) -> Result<Option<T>, String> {
+    let Some(bytes) =
+        manifest::cache::read(cache, Path::new(path), LIMIT).map_err(|e| e.to_string())?
+    else {
+        return Ok(None);
+    };
+    let Ok((id, value)) = serde_json::from_slice::<(&str, T)>(&bytes) else {
+        return Ok(None);
+    };
+    Ok((id == game).then_some(value))
 }
 
 fn store(cache: &Path, path: &str, game: &str, value: &impl Serialize) -> Result<(), String> {
@@ -86,19 +91,26 @@ fn catalog(game: &str) -> Result<Vec<String>, String> {
 pub fn versions(cache: &Path, game: &str) -> Result<Vec<String>, String> {
     let java = manifest::java_major(game).ok_or("Unsupported Minecraft version")?;
     let path = format!("versions/quilt/{game}.json");
+    // Inspect the managed destination before requesting a replacement. Invalid
+    // JSON is repairable content; path, permission and sharing errors are not.
+    let cached = cached::<Vec<String>>(cache, &path, game)?;
     let error = if download::offline() {
         format!("Quilt versions for Minecraft {game} are not cached")
     } else {
         match catalog(game) {
             Ok(mut versions) => {
                 versions.retain(|v| compatible(java, v));
+                crate::operation::checkpoint()?;
                 store(cache, &path, game, &versions)?;
                 return Ok(versions);
             }
-            Err(error) => error,
+            Err(error) => {
+                crate::operation::checkpoint()?;
+                error
+            }
         }
     };
-    if let Some(versions) = cached::<Vec<String>>(cache, &path, game)
+    if let Some(versions) = cached
         && versions.iter().all(|v| compatible(java, v))
     {
         return Ok(versions);
@@ -118,32 +130,30 @@ pub fn resolve(cache: &Path, game: &str, loader: &str) -> Result<Vec<Artifact>, 
         return Ok(libraries());
     }
     let path = format!("versions/quilt/{game}/{loader}.json");
-    if let Some(mut profile) = cached::<Profile>(cache, &path, game)
-        && let Ok(files) = profile.artifacts(game, loader, None)
+    if let Some(mut profile) = cached::<Profile>(cache, &path, game)?
+        && let Ok(files) = profile.artifacts(game, loader, false)
     {
         return Ok(files);
     }
     if download::offline() {
         return Err(format!("Quilt {loader} for Minecraft {game} is not cached"));
     }
-    let agent = crate::network::metadata_agent();
     // The selected loader endpoint includes checksums and works even when
     // Quilt has not published a launcher /profile/json for the game yet.
-    let mut profile: Profile = get(&agent, &format!("{META}/{game}/{loader}"))?
+    let mut profile: Profile = get(&format!("{META}/{game}/{loader}"))?
         .with_config()
         .limit(LIMIT)
         .read_json()
         .map_err(|_| INVALID)?;
-    let files = profile.artifacts(game, loader, Some(&agent))?;
+    let files = profile.artifacts(game, loader, true)?;
+    crate::operation::checkpoint()?;
     store(cache, &path, game, &profile)?;
     Ok(files)
 }
 
-fn get(agent: &Agent, url: &str) -> Result<ureq::Body, String> {
-    let response = agent
-        .get(url)
-        .call()
-        .map_err(|e| format!("Could not fetch {url}: {e}"))?;
+fn get(url: &str) -> Result<ureq::Body, String> {
+    let response =
+        crate::network::metadata_get(url).map_err(|e| format!("Could not fetch {url}: {e}"))?;
     if response.status() != 200 {
         return Err(format!(
             "Could not fetch {url} (HTTP {})",
@@ -277,6 +287,18 @@ mod tests {
             assert_eq!(versions(cache, "26.3").unwrap(), releases);
             assert!(versions(cache, "1.21.11").is_err());
         });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shared_catalog_file_is_not_treated_as_repairable_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::NamedTempFile::new().unwrap();
+        let path = dir.path().join("versions/quilt/26.3.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::hard_link(outside.path(), &path).unwrap();
+        let error = download::cache_only(true, || versions(dir.path(), "26.3")).unwrap_err();
+        assert!(error.contains("link"), "{error}");
     }
 
     #[test]

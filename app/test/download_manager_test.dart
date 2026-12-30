@@ -15,14 +15,14 @@ PackInstall _pack(String name, [Iterable<String> selected = const []]) =>
       selected: selected,
     );
 
-const _init = PackEvent(done: 0, total: 0, fileDone: 0, fileTotal: 0);
-const _progress = PackEvent(
-  done: 2,
-  total: 5,
-  file: 'mods/map.jar',
-  fileDone: 128,
-  fileTotal: 1024,
+const _mod = ModInstall(
+  target: 'instance',
+  name: 'Map mod',
+  project: 'map',
+  digest: 'plan',
+  repair: 'report',
 );
+
 const _instance = Instance(
   id: 'map',
   name: 'Map',
@@ -33,29 +33,65 @@ const _instance = Instance(
   memoryMb: 2048,
   lastPlayed: 0,
 );
-const _published = PackEvent(
-  done: 5,
-  total: 5,
-  fileDone: 0,
-  fileTotal: 0,
-  instance: _instance,
+
+PackEvent _event(
+  String operationId, {
+  int done = 0,
+  int total = 0,
+  String? file,
+  int fileDone = 0,
+  int fileTotal = 0,
+  OperationFailure? failure,
+  Instance? instance,
+  String? archive,
+  bool? published,
+}) => PackEvent(
+  operationId: operationId,
+  done: done,
+  total: total,
+  file: file,
+  fileDone: fileDone,
+  fileTotal: fileTotal,
+  failure: failure,
+  instance: instance,
+  archive: archive,
+  published: published,
+);
+
+OperationFailure _failure(
+  String category,
+  String message, {
+  String stage = 'install',
+  String? file,
+}) => OperationFailure(
+  category: category,
+  stage: stage,
+  file: file,
+  message: message,
 );
 
 class _Native {
   final starts = <(bool, InstallRequest)>[];
-  final mods = <Completer<void>>[];
   final streams = <StreamController<PackEvent>>[];
-  final signals = <Completer<void>>[];
+  final cancels = <(bool, String)>[];
+  final signals = <Completer<bool>>[];
 
-  Stream<PackEvent> install(bool preview, PackInstall request) {
+  Stream<PackEvent> install(bool preview, PackInstall request) =>
+      _start(preview, request);
+
+  Stream<PackEvent> mod(bool preview, ModInstall request) =>
+      _start(preview, request);
+
+  Stream<PackEvent> _start(bool preview, InstallRequest request) {
     starts.add((preview, request));
     final stream = StreamController<PackEvent>();
     streams.add(stream);
     return stream.stream;
   }
 
-  Future<void> cancel() {
-    final signal = Completer<void>();
+  Future<bool> cancel({required bool preview, required String operationId}) {
+    cancels.add((preview, operationId));
+    final signal = Completer<bool>();
     signals.add(signal);
     return signal.future;
   }
@@ -77,12 +113,7 @@ void main() {
       preview: true,
       onInstalled: installed.add,
       onModInstalled: changed.add,
-      mod: (preview, request) {
-        native.starts.add((preview, request));
-        final pending = Completer<void>();
-        native.mods.add(pending);
-        return pending.future;
-      },
+      mod: native.mod,
       onFailure: failures.add,
       install: native.install,
       cancelInstall: native.cancel,
@@ -91,7 +122,7 @@ void main() {
   });
 
   test(
-    'publication holds the write and FIFO slot until stream close',
+    'publication holds the FIFO and write slot until stream close',
     () async {
       final jobs = manager.jobs;
       final first = manager.enqueue(_pack('Map'));
@@ -101,11 +132,7 @@ void main() {
       expect(jobs.clear, throwsUnsupportedError);
       expect(first.stage, DownloadStage.running);
       expect(second.stage, DownloadStage.queued);
-      expect(manager.busy, isTrue);
       expect(pendingWrites.busy, isTrue);
-      manager.remove(first);
-      manager.remove(second);
-      expect(jobs, [first, second]);
 
       final updates = <(int, int, String?, int, int)>[];
       manager.addListener(() {
@@ -117,27 +144,44 @@ void main() {
           first.fileTotal,
         ));
       });
-      stream.add(_progress);
+      stream.add(
+        _event(
+          'pack-1',
+          done: 2,
+          total: 5,
+          file: 'mods/map.jar',
+          fileDone: 128,
+          fileTotal: 1024,
+        ),
+      );
       await pumpEventQueue(times: 1);
       expect(updates.last, (2, 5, 'mods/map.jar', 128, 1024));
-      stream.add(_published);
+      stream.add(
+        _event(
+          'pack-1',
+          done: 5,
+          total: 5,
+          instance: _instance,
+          published: true,
+        ),
+      );
       await pumpEventQueue(times: 1);
       await manager.cancel(first);
-      expect(native.signals, isEmpty);
-      expect(native.starts, [(true, first.request)]);
+      expect(native.cancels, isEmpty);
       expect(first.stage, DownloadStage.running);
       expect(installed, isEmpty);
+      expect(second.stage, DownloadStage.queued);
       expect(pendingWrites.busy, isTrue);
 
       await stream.close();
       await pumpEventQueue(times: 1);
       expect(installed, [_instance]);
-      expect(first.instance, _instance);
       expect(first.stage, DownloadStage.completed);
       expect(second.stage, DownloadStage.running);
       expect(native.starts.last, (true, second.request));
-      manager.remove(first);
-      expect(jobs, [second]);
+      native.streams.last.add(
+        _event('pack-2', instance: _instance, published: true),
+      );
       await native.streams.last.close();
       await pumpEventQueue(times: 1);
       expect(manager.busy, isFalse);
@@ -146,74 +190,101 @@ void main() {
   );
 
   test(
-    'early cancellation waits for init and gates the next install',
+    'cancel before the first event sends once after the operation ID',
     () async {
       final first = manager.enqueue(_pack('Map'));
       final skipped = manager.enqueue(_pack('Skip'));
       final next = manager.enqueue(_pack('Next'));
-      final stream = native.streams.single;
       await manager.cancel(skipped);
       expect(skipped.stage, DownloadStage.cancelled);
+
       final cancel = manager.cancel(first);
       final duplicate = manager.cancel(first);
       expect(first.stage, DownloadStage.cancelling);
-      expect(native.signals, isEmpty);
-      stream.add(_init);
-      stream.add(_progress);
+      expect(native.cancels, isEmpty);
+      final stream = native.streams.single;
+      stream.add(_event('pack-1'));
       await pumpEventQueue(times: 1);
-      final ack = native.signals.single;
+      expect(native.cancels, [(true, 'pack-1')]);
+      stream.add(
+        _event('pack-1', failure: _failure('cancelled', 'Import cancelled')),
+      );
       await stream.close();
       await pumpEventQueue(times: 1);
       expect(next.stage, DownloadStage.queued);
       expect(pendingWrites.busy, isTrue);
-      ack.complete();
+
+      native.signals.single.complete(true);
       await Future.wait([cancel, duplicate]);
       await pumpEventQueue(times: 1);
       expect(first.stage, DownloadStage.cancelled);
-      expect(native.starts, [(true, first.request), (true, next.request)]);
-      await manager.cancel(first);
-      await manager.cancel(skipped);
-      expect(native.signals, hasLength(1));
-      expect(failures, isEmpty);
+      expect(first.error, isNull);
+      expect(next.stage, DownloadStage.running);
+      expect(native.cancels, hasLength(1));
+      native.streams.last.add(
+        _event('pack-2', instance: _instance, published: true),
+      );
       await native.streams.last.close();
       await pumpEventQueue(times: 1);
     },
   );
 
+  test('terminal event before a pending cancel never sends it', () async {
+    final first = manager.enqueue(_pack('Map'));
+    final next = manager.enqueue(_pack('Next'));
+    final cancel = manager.cancel(first);
+    final stream = native.streams.single;
+    stream.add(
+      _event(
+        'pack-1',
+        failure: _failure(
+          'verification',
+          'Checksum mismatch',
+          stage: 'verify',
+          file: 'mods/map.jar',
+        ),
+      ),
+    );
+    await stream.close();
+    await cancel;
+    await pumpEventQueue(times: 1);
+    expect(native.cancels, isEmpty);
+    expect(first.stage, DownloadStage.failed);
+    expect(first.error, 'Checksum mismatch');
+    expect(first.failure?.stage, 'verify');
+    expect(first.failure?.file, 'mods/map.jar');
+    expect(failures, [first]);
+    expect(next.stage, DownloadStage.running);
+    await native.streams.last.close();
+    await pumpEventQueue(times: 1);
+  });
+
   test(
-    'a pre-init failure never signals cancellation into the next job',
+    'stream close before an ID releases a pending cancel without sending',
     () async {
-      final first = manager.enqueue(_pack('Map'));
-      final next = manager.enqueue(_pack('Next'));
-      final cancel = manager.cancel(first);
-      final stream = native.streams.single;
-      stream.addError('lock unavailable');
-      await pumpEventQueue(times: 1);
-      expect(failures, isEmpty);
-      expect(next.stage, DownloadStage.queued);
-      await stream.close();
+      final job = manager.enqueue(_pack('Map'));
+      final cancel = manager.cancel(job);
+      await native.streams.single.close();
       await cancel;
       await pumpEventQueue(times: 1);
-      expect(first.stage, DownloadStage.failed);
-      expect(first.error, 'lock unavailable');
-      expect(failures, [first]);
-      expect(native.signals, isEmpty);
-      expect(next.stage, DownloadStage.running);
-      await native.streams.last.close();
-      await pumpEventQueue(times: 1);
+      expect(native.cancels, isEmpty);
+      expect(job.stage, DownloadStage.failed);
+      expect(job.error, isNotEmpty);
+      expect(failures, [job]);
     },
   );
 
   test('publication wins over a late cancellation error', () async {
     final job = manager.enqueue(_pack('Map'));
     final stream = native.streams.single;
-    stream.add(_init);
+    stream.add(_event('pack-1'));
     await pumpEventQueue(times: 1);
     final cancel = manager.cancel(job);
-    stream.add(_published);
+    expect(native.cancels, [(true, 'pack-1')]);
+    stream.add(_event('pack-1', instance: _instance, published: true));
     await stream.close();
     await pumpEventQueue(times: 1);
-    expect(manager.busy, isTrue);
+    expect(pendingWrites.busy, isTrue);
     native.signals.single.completeError('too late');
     await cancel;
     await pumpEventQueue(times: 1);
@@ -221,112 +292,114 @@ void main() {
     expect(job.error, isNull);
     expect(installed, [_instance]);
     expect(failures, isEmpty);
-    expect(manager.busy, isFalse);
+    expect(pendingWrites.busy, isFalse);
   });
 
-  test('cancel rejection leaves the active install cancellable', () async {
+  test('cancel rejection leaves the operation cancellable', () async {
     final job = manager.enqueue(_pack('Map'));
     final stream = native.streams.single;
-    stream.add(_init);
+    stream.add(_event('pack-1'));
     await pumpEventQueue(times: 1);
-    final cancel = manager.cancel(job);
-    native.signals.single.completeError('not accepted');
-    await cancel;
+    final rejected = manager.cancel(job);
+    native.signals.single.complete(false);
+    await rejected;
     expect(job.stage, DownloadStage.running);
-    expect(job.error, 'not accepted');
-    expect(failures, isEmpty);
-    final again = manager.cancel(job);
-    native.signals.last.complete();
-    await again;
-    expect(job.stage, DownloadStage.cancelling);
-    expect(pendingWrites.busy, isTrue);
+    expect(job.error, isNull);
+    expect(job.canCancel, isTrue);
+
+    final accepted = manager.cancel(job);
+    native.signals.last.complete(true);
+    await accepted;
+    stream.add(
+      _event('pack-1', failure: _failure('cancelled', 'Import cancelled')),
+    );
     await stream.close();
     await pumpEventQueue(times: 1);
     expect(job.stage, DownloadStage.cancelled);
-    expect(job.error, isNull);
+    expect(native.cancels, [(true, 'pack-1'), (true, 'pack-1')]);
   });
 
   test(
-    'install failure survives cancel and retries the reviewed snapshot',
+    'failure survives cancel and retry receives a new operation ID',
     () async {
       final selected = ['map'];
       final request = _pack('Map', selected);
       selected.clear();
       expect(request.selected.clear, throwsUnsupportedError);
       final job = manager.enqueue(request);
-      final next = manager.enqueue(_pack('Next'));
       final stream = native.streams.single;
-      stream.add(_progress);
+      stream.add(
+        _event(
+          'pack-old',
+          done: 2,
+          total: 5,
+          failure: _failure('verification', 'Bad digest'),
+        ),
+      );
       await pumpEventQueue(times: 1);
-      final cancel = manager.cancel(job);
-      stream.addError('bad digest');
       await stream.close();
-      native.signals.single.complete();
-      await cancel;
       await pumpEventQueue(times: 1);
       expect(job.stage, DownloadStage.failed);
-      expect(job.error, 'bad digest');
+      expect(job.operationId, 'pack-old');
       expect(failures, [job]);
+
       final retry = manager.retry(job)!;
       expect(manager.retry(job), isNull);
-      expect(failures.single, job);
-      expect(manager.jobs, [next, retry]);
-      expect(retry.stage, DownloadStage.queued);
-      expect(retry.error, isNull);
-      expect(retry.done, 0);
-      expect(retry.file, isNull);
-      native.streams.last.add(_published);
+      expect(retry.request, same(request));
+      native.streams.last.add(_event('pack-new'));
+      await pumpEventQueue(times: 1);
+      expect(retry.operationId, 'pack-new');
+      expect(retry.operationId, isNot(job.operationId));
+      native.streams.last.add(
+        _event('pack-new', instance: _instance, published: true),
+      );
       await native.streams.last.close();
       await pumpEventQueue(times: 1);
-      expect(native.starts.last, (true, request));
+      expect(retry.stage, DownloadStage.completed);
       expect((retry.request as PackInstall).selected, ['map']);
-      native.streams.last.add(_published);
-      await native.streams.last.close();
-      await pumpEventQueue(times: 1);
-      expect(installed, [_instance, _instance]);
-      expect(failures, [job]);
+      expect(installed, [_instance]);
+      expect(native.cancels, isEmpty);
     },
   );
 
-  test('confirmed mods and repairs share the queue without using pack cancellation', () async {
-    const request = ModInstall(
-      target: 'instance',
-      name: 'Map',
-      project: 'map',
-      digest: 'plan',
-      repair: 'report',
-    );
-    final job = manager.enqueue(request);
-    final next = manager.enqueue(_pack('Pack'));
-    await manager.cancel(job);
-    expect(native.signals, isEmpty);
-    expect(next.stage, DownloadStage.queued);
-    native.mods.single.completeError('verification failed');
-    await pumpEventQueue();
-    expect(failures, [job]);
-    final retry = manager.retry(job)!;
-    expect(identical(retry.request, request), isTrue);
-    native.streams.single.add(_published);
-    await native.streams.single.close();
-    await pumpEventQueue();
-    expect(changed, isEmpty);
-    native.mods.last.complete();
-    await pumpEventQueue();
-    expect(changed, ['instance']);
-    expect(manager.busy, isFalse);
-  });
-
   test(
-    'a silent disconnect without a cancellation is a retryable failure',
+    'mods use operation cancellation and publish only after close and ack',
     () async {
-      final job = manager.enqueue(_pack('Map'));
-      native.streams.single.add(_progress);
+      final job = manager.enqueue(_mod);
+      final next = manager.enqueue(_pack('Pack'));
+      expect(job.canCancel, isTrue);
+      final cancel = manager.cancel(job);
+      native.streams.single.add(_event('mod-1'));
+      await pumpEventQueue(times: 1);
+      expect(native.cancels, [(true, 'mod-1')]);
+      native.streams.single.add(
+        _event('mod-1', failure: _failure('cancelled', 'Install cancelled')),
+      );
       await native.streams.single.close();
-      await pumpEventQueue();
-      expect(job.stage, DownloadStage.failed);
-      expect(failures, [job]);
-      expect(job.error, isNotEmpty);
-      expect(installed, isEmpty);
+      await pumpEventQueue(times: 1);
+      expect(next.stage, DownloadStage.queued);
+      native.signals.single.complete(true);
+      await cancel;
+      await pumpEventQueue(times: 1);
+      expect(job.stage, DownloadStage.cancelled);
+      expect(next.stage, DownloadStage.running);
+
+      native.streams.last.add(
+        _event('pack-1', instance: _instance, published: true),
+      );
+      await native.streams.last.close();
+      await pumpEventQueue(times: 1);
+      final retry = manager.retry(job)!;
+      native.streams.last.add(
+        _event('mod-2', archive: '/cache/map.jar', published: true),
+      );
+      expect(changed, isEmpty);
+      await native.streams.last.close();
+      await pumpEventQueue(times: 1);
+      expect(retry.stage, DownloadStage.completed);
+      expect(retry.operationId, 'mod-2');
+      expect(retry.archive, '/cache/map.jar');
+      expect(changed, ['instance']);
     },
   );
 
@@ -338,7 +411,6 @@ void main() {
     }
     expect(manager.jobs, hasLength(22));
     expect(manager.jobs.take(2), [first, next]);
-    expect(manager.busy, isTrue);
     await native.streams.single.close();
     await pumpEventQueue(times: 1);
     expect(next.stage, DownloadStage.running);

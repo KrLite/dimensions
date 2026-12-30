@@ -1,15 +1,106 @@
+import 'dart:async';
+import 'dart:ui' show AppExitResponse;
+
+import 'package:dimensions/home.dart';
+import 'package:dimensions/identity.dart';
 import 'package:dimensions/main.dart' show Workspace;
+import 'package:dimensions/motion.dart';
+import 'package:dimensions/pending_writes.dart';
 import 'package:dimensions/src/rust/api.dart';
 import 'package:dimensions/src/rust/frb_generated.dart';
 import 'package:dimensions/strings.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import 'ply_checkpoint.dart';
+
 class _Bridge extends Fake implements RustLibApi {
+  @override
+  Future<void> crateApiRecoverBranches({required bool preview}) async {}
+
+  ContinueTarget? continuation;
+  Completer<ContinueTarget>? pendingRevalidate;
+  Completer<WorldTarget>? pendingWorld;
+  WorldTarget? worldTarget;
+  int continueCalls = 0, revalidateCalls = 0, worldCalls = 0, launchCalls = 0;
+
+  @override
+  Future<ContinueTarget?> crateApiContinueTarget({
+    required bool preview,
+  }) async {
+    continueCalls++;
+    return continuation;
+  }
+
+  @override
+  Future<ContinueTarget> crateApiRevalidateContinue({
+    required bool preview,
+    required ContinueTarget target,
+  }) {
+    revalidateCalls++;
+    return pendingRevalidate?.future ?? Future.value(continuation ?? target);
+  }
+
+  @override
+  Future<WorldTarget> crateApiResolveLibraryWorld({
+    required bool preview,
+    required String id,
+    String? instanceId,
+  }) {
+    worldCalls++;
+    return pendingWorld?.future ??
+        Future.value(
+          worldTarget ??
+              WorldTarget(
+                instanceId: instanceId ?? continuation!.instanceId,
+                worldId: id,
+                folder: 'Valley',
+                direct: true,
+                requiresCopy: false,
+              ),
+        );
+  }
+
   String? failure;
   String signInError = 'Sign-in unavailable';
+  Completer<OfflineSkin>? pendingSkin;
+  List<SessionProbe>? recovery;
+  Completer<List<SessionProbe>>? pendingProbe;
+  int probeCount = 0;
+  StreamController<Progress>? launchEvents;
+
+  @override
+  Stream<Progress> crateApiLaunch({
+    required String id,
+    required bool preview,
+    String? account,
+    required bool demo,
+    required bool offline,
+    required bool mirror,
+    String? server,
+    String? worldId,
+  }) {
+    launchCalls++;
+    return (launchEvents ??= StreamController<Progress>()).stream;
+  }
+
+  @override
+  Future<SessionReport> crateApiSessionLog({
+    required bool preview,
+    required String id,
+  }) async =>
+      const SessionReport(text: '', culprit: -1, issues: [], advice: '');
+  List<Instance> instances = [];
+
+  @override
+  Future<List<String>> crateApiPanorama({
+    required bool preview,
+    required String version,
+  }) async => [];
 
   Future<T> read<T>(String step, T value) async {
     if (step == failure) throw '$step unavailable';
@@ -20,6 +111,8 @@ class _Bridge extends Fake implements RustLibApi {
   Future<AppSettings> crateApiSettingsGet({required bool preview}) => read(
     'settings',
     const AppSettings(
+      accent: 'purple',
+      customHue: 261,
       appIcon: 'obsidian',
       darkAppIcon: 'obsidian',
       useDarkAppIcon: false,
@@ -33,40 +126,139 @@ class _Bridge extends Fake implements RustLibApi {
   );
 
   @override
-  Future<List<RunningGame>> crateApiRunningGames({required bool preview}) =>
-      read('games', const [
-        RunningGame(id: 'client', pid: 42, started: 1, demo: false),
-      ]);
+  Future<List<SessionProbe>> crateApiSessionProbes({
+    required bool preview,
+    required List<TrackedSession> tracked,
+  }) {
+    probeCount++;
+    return pendingProbe?.future ??
+        read(
+          'games',
+          recovery ??
+              const [
+                SessionProbe(
+                  id: 'client',
+                  attempt: 'initial',
+                  pid: 42,
+                  started: 1,
+                  demo: false,
+                  ownership: SessionOwnership.owned,
+                  settlement: SessionSettlement.pending,
+                ),
+              ],
+        );
+  }
 
   @override
   Future<List<Instance>> crateApiListInstances({required bool preview}) =>
-      read('instances', const <Instance>[]);
+      read('instances', instances);
 
-  @override
-  Future<List<Instance>> crateApiDevelopmentInstances({
-    required bool preview,
-  }) => read('clients', const <Instance>[]);
+  List<Profile> profiles = const [
+    Profile(id: 'local', name: 'Alex', selected: true, local: true),
+    Profile(
+      id: '00000000000000000000000000000000',
+      name: 'Steve',
+      selected: false,
+      local: false,
+    ),
+  ];
 
   @override
   Future<List<Profile>> crateApiAccountsList({required bool preview}) =>
-      read('accounts', const [
-        Profile(id: 'local', name: 'Alex', selected: true, local: true),
+      read('accounts', profiles);
+
+  @override
+  Future<List<Profile>> crateApiChooseProfile({
+    required bool preview,
+    required String id,
+    required bool remove,
+  }) async {
+    profiles = [
+      for (final profile in profiles)
         Profile(
-          id: '00000000000000000000000000000000',
-          name: 'Steve',
-          selected: false,
-          local: false,
+          id: profile.id,
+          name: profile.name,
+          selected: !remove && profile.id == id,
+          local: profile.local,
         ),
-      ]);
+    ];
+    return profiles;
+  }
 
   @override
   Future<bool> crateApiMirrorEnabled({required bool preview}) =>
       read('mirror', false);
 
   @override
+  Future<List<LocalPack>> crateApiListPacks({
+    required String id,
+    required bool preview,
+    required bool shaders,
+  }) async => const [];
+
+  @override
+  Future<List<String>> crateApiListScreenshots({
+    required String id,
+    required bool preview,
+  }) async => const [];
+
+  final groups = <String, String>{};
+  final emptyGroups = <String>{};
+
+  @override
+  Future<List<String>> crateApiInstanceGroups({required bool preview}) async =>
+      {
+        ...emptyGroups,
+        ...groups.values.where((name) => name.isNotEmpty),
+      }.toList();
+
+  @override
+  Future<void> crateApiEditInstanceGroup({
+    required bool preview,
+    String? previous,
+    String? name,
+  }) async {
+    if (previous != null) {
+      emptyGroups.remove(previous);
+      groups.updateAll((_, value) => value == previous ? name ?? '' : value);
+    }
+    if (name != null) emptyGroups.add(name);
+  }
+
+  @override
   Future<List<InstanceLayout>> crateApiInstanceLayouts({
     required bool preview,
-  }) async => [];
+  }) async => [
+    for (final (index, row) in instances.indexed)
+      InstanceLayout(
+        id: row.id,
+        group: groups[row.id] ?? '',
+        template: false,
+        icon: const [
+          'grass',
+          'bee',
+          'amethyst_block',
+          'panda',
+          'diamond_sword',
+          'bookshelf',
+          'cherry_log',
+          'chicken',
+        ][index % 8],
+      ),
+  ];
+
+  @override
+  Future<void> crateApiGroupInstances({
+    required bool preview,
+    required List<String> ids,
+    required String group,
+  }) async {
+    for (final id in ids) {
+      final old = groups[id];
+      if (old != null && old.isNotEmpty) emptyGroups.add(old);
+      groups[id] = group;
+    }
+  }
 
   @override
   Future<List<Profile>> crateApiSignIn({required bool preview}) async =>
@@ -91,7 +283,8 @@ class _Bridge extends Fake implements RustLibApi {
     required String name,
     required bool slim,
     String? path,
-  }) => read('save', OfflineSkin(name: name, slim: slim));
+  }) =>
+      pendingSkin?.future ?? read('save', OfflineSkin(name: name, slim: slim));
 }
 
 void main() {
@@ -99,7 +292,11 @@ void main() {
   setUpAll(() => RustLib.initMock(api: bridge));
   tearDownAll(RustLib.dispose);
 
-  Future<void> open(WidgetTester tester, {String? failure}) async {
+  Future<void> open(
+    WidgetTester tester, {
+    String? failure,
+    String motion = 'full',
+  }) async {
     bridge.failure = failure;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('dev.krlite.dimensions/icon'),
@@ -108,11 +305,19 @@ void main() {
     await tester.pumpWidget(
       PrismApp(
         localizationsDelegates: const [PrismStrings()],
-        builder: (context, child) => ViewScope(
-          size: MediaQuery.sizeOf(context),
-          isMobile: false,
-          child: child!,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(disableAnimations: motion != 'full'),
+          child: Motion(
+            reduced: motion == 'reduced',
+            child: ViewScope(
+              size: MediaQuery.sizeOf(context),
+              isMobile: false,
+              child: child!,
+            ),
+          ),
         ),
+        liquidGlass: LiquidGlassQuality.standard,
         home: const Workspace(),
       ),
     );
@@ -130,14 +335,7 @@ void main() {
     await tap(tester, find.text('Sign in with Microsoft'));
   }
 
-  for (final step in [
-    'settings',
-    'games',
-    'instances',
-    'clients',
-    'accounts',
-    'mirror',
-  ]) {
+  for (final step in ['settings', 'games', 'instances', 'accounts', 'mirror']) {
     testWidgets('Home can retry $step after navigating away', (tester) async {
       await open(tester, failure: step);
       expect(find.text('$step unavailable'), findsOneWidget);
@@ -150,6 +348,704 @@ void main() {
       expect(find.text('$step unavailable'), findsNothing);
     });
   }
+
+  testWidgets('continue target waits for probe settlement before first frame', (
+    tester,
+  ) async {
+    bridge.instances = const [
+      Instance(
+        id: 'owner',
+        name: 'Survival',
+        version: '26.3',
+        loader: 'Vanilla',
+        archived: false,
+        pinned: false,
+        memoryMb: 2048,
+        lastPlayed: 1,
+      ),
+    ];
+    bridge.continuation = const ContinueTarget(
+      instanceId: 'owner',
+      worldId: 'physical-world-id',
+      worldName: 'Valley',
+    );
+    final probes = bridge.pendingProbe = Completer<List<SessionProbe>>();
+    final before = bridge.continueCalls;
+    addTearDown(() {
+      bridge.instances = [];
+      bridge.continuation = null;
+      bridge.pendingProbe = null;
+    });
+
+    await tester.pumpWidget(
+      PrismApp(
+        localizationsDelegates: const [PrismStrings()],
+        builder: (context, child) => ViewScope(
+          size: MediaQuery.sizeOf(context),
+          isMobile: false,
+          child: child!,
+        ),
+        liquidGlass: LiquidGlassQuality.standard,
+        home: const Workspace(),
+      ),
+    );
+    await tester.pump();
+    expect(bridge.continueCalls, before);
+    expect(find.text('Continue Valley'), findsNothing);
+    probes.complete(const []);
+    await tester.pumpAndSettle();
+    expect(bridge.continueCalls, before + 1);
+    expect(find.text('Continue Valley'), findsOneWidget);
+    expect(find.bySemanticsLabel('Continue Valley'), findsOneWidget);
+    await plyCheckpoint('continue world');
+  });
+
+  testWidgets(
+    'long continue target is ellipsized visually but announced whole',
+    (tester) async {
+      const world = 'A very long world name that cannot fit on the main button';
+      bridge.instances = const [
+        Instance(
+          id: 'owner',
+          name: 'Survival',
+          version: '26.3',
+          loader: 'Vanilla',
+          archived: false,
+          pinned: false,
+          memoryMb: 2048,
+          lastPlayed: 1,
+        ),
+      ];
+      bridge.recovery = const [];
+      bridge.continuation = const ContinueTarget(
+        instanceId: 'owner',
+        worldId: 'physical-world-id',
+        worldName: world,
+      );
+      addTearDown(() {
+        bridge.instances = [];
+        bridge.recovery = null;
+        bridge.continuation = null;
+      });
+      await open(tester);
+      const label = 'Continue $world';
+      expect(find.bySemanticsLabel(label), findsOneWidget);
+      final text = tester.widget<Text>(find.text(label));
+      expect(text.maxLines, 1);
+      expect(text.overflow, TextOverflow.ellipsis);
+    },
+  );
+
+  testWidgets(
+    'library selection does not replace continue, home selection does',
+    (tester) async {
+      bridge.instances = const [
+        Instance(
+          id: 'a',
+          name: 'Alpha',
+          version: '26.3',
+          loader: 'Vanilla',
+          archived: false,
+          pinned: true,
+          memoryMb: 2048,
+          lastPlayed: 2,
+        ),
+        Instance(
+          id: 'b',
+          name: 'Beta',
+          version: '26.3',
+          loader: 'Vanilla',
+          archived: false,
+          pinned: false,
+          memoryMb: 2048,
+          lastPlayed: 1,
+        ),
+      ];
+      bridge.recovery = const [];
+      bridge.continuation = const ContinueTarget(instanceId: 'a');
+      addTearDown(() {
+        bridge.instances = [];
+        bridge.recovery = null;
+        bridge.continuation = null;
+      });
+      await open(tester);
+      await tap(tester, find.text('Library'));
+      await tap(tester, find.text('Beta').hitTestable().first);
+      await tap(tester, find.widgetWithText(ConnectedButton, 'Home'));
+      expect(tester.widget<Home>(find.byType(Home)).current.id, 'a');
+      await tap(
+        tester,
+        find
+            .descendant(of: find.byType(Home), matching: find.text('Beta'))
+            .hitTestable()
+            .first,
+      );
+      expect(tester.widget<Home>(find.byType(Home)).current.id, 'b');
+    },
+  );
+
+  for (final mode in ['full', 'reduced', 'off']) {
+    testWidgets('archive transition reverses without an extra dock ($mode)', (
+      tester,
+    ) async {
+      addTearDown(() {
+        bridge.instances = [];
+        bridge.recovery = null;
+      });
+      bridge.recovery = const [];
+      bridge.instances = [
+        for (final archived in [false, true])
+          Instance(
+            id: '$archived',
+            name: archived ? 'Old Realm' : 'Active Realm',
+            version: '26.3',
+            loader: 'Vanilla',
+            archived: archived,
+            pinned: false,
+            memoryMb: 2048,
+            lastPlayed: 0,
+          ),
+      ];
+      await open(tester, motion: mode);
+      await tap(tester, find.text('Library'));
+      final active = find.text('Active Realm');
+      final old = find.text('Old Realm');
+      final add = find.text(t.common.newInstance);
+      final pane = find
+          .ancestor(of: add, matching: find.byType(LiquidGlass))
+          .first;
+      final initial = tester.getRect(pane);
+      final origin = tester.getCenter(active);
+      Future<void> toggle(String label) async {
+        await tester.tap(find.byTooltip(label));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 55));
+      }
+
+      await toggle(t.library.archived);
+      expect(add.hitTestable(), findsNothing);
+      expect(active.hitTestable(), findsNothing);
+      if (mode == 'off') {
+        expect(add, findsNothing);
+        expect(active, findsNothing);
+      } else {
+        expect(tester.getSize(pane), initial.size);
+        if (mode == 'reduced') {
+          expect(tester.getRect(pane), initial);
+          expect(tester.getCenter(active), origin);
+        } else {
+          expect(tester.getRect(pane).left, greaterThan(initial.left));
+          expect(tester.getCenter(active).dx, lessThan(origin.dx));
+          await plyCheckpoint('archive outgoing');
+        }
+      }
+      await toggle(t.common.allInstances);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(pane), initial);
+      expect(old, findsNothing);
+      expect(active.hitTestable(), findsOneWidget);
+      await tap(tester, find.byTooltip(t.library.archived));
+      expect(add, findsNothing);
+      expect(old, findsOneWidget);
+      expect(find.byTooltip(t.common.restore).hitTestable(), findsOneWidget);
+      if (mode == 'full') await plyCheckpoint('archived');
+      await toggle(t.common.allInstances);
+      if (mode == 'full') {
+        expect(tester.getSize(pane), initial.size);
+        await tester.pump(const Duration(milliseconds: 90));
+        await plyCheckpoint('archive returning');
+      }
+      await tester.pumpAndSettle();
+      expect(tester.getRect(pane), initial);
+      expect(old, findsNothing);
+    });
+  }
+
+  testWidgets(
+    'manage empty groups and move the last member without losing it',
+    (tester) async {
+      bridge.recovery = const [];
+      bridge.instances = const [
+        Instance(
+          id: 'a',
+          name: 'Survival',
+          version: '26.3',
+          loader: 'Vanilla',
+          archived: false,
+          pinned: false,
+          memoryMb: 2048,
+          lastPlayed: 0,
+        ),
+      ];
+      bridge.groups['a'] = 'Original';
+      addTearDown(() {
+        bridge.groups.clear();
+        bridge.emptyGroups.clear();
+        bridge.instances = [];
+        bridge.recovery = null;
+      });
+      await open(tester);
+      await tap(tester, find.text('Library'));
+      Future<void> menu(String label) async {
+        await tester.tap(
+          find.text(label),
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryMouseButton,
+        );
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> save(String name) async {
+        await tester.enterText(find.byType(EditableText), name);
+        await tester.pumpAndSettle();
+        await tap(tester, find.text(t.common.save));
+      }
+
+      expect(find.text(t.library.ungrouped), findsNothing);
+      await tap(tester, find.byTooltip(t.library.addGroup));
+      await tester.enterText(find.byType(EditableText), ' Original ');
+      await tester.pumpAndSettle();
+      expect(find.text(t.library.groupExists), findsOneWidget);
+      await save('  Projects  ');
+      expect(find.text('Projects'), findsOneWidget);
+      await menu('Projects');
+      await plyCheckpoint('empty group menu');
+      await tap(tester, find.text(t.library.renameGroup));
+      await save('Archive tests');
+      expect(find.text('Projects'), findsNothing);
+      await menu('Survival');
+      await plyCheckpoint('instance context menu');
+      expect(find.text(t.common.instanceDetails), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      Future<void> move(String target) async {
+        final drag = await tester.startGesture(
+          tester.getCenter(find.text('Survival')),
+          kind: PointerDeviceKind.mouse,
+        );
+        await drag.moveBy(const Offset(30, 0));
+        await tester.pumpAndSettle();
+        await drag.moveTo(tester.getCenter(find.text(target)));
+        await tester.pumpAndSettle();
+        await drag.up();
+        await tester.pumpAndSettle();
+      }
+
+      await move('Archive tests');
+      expect(bridge.groups['a'], 'Archive tests');
+      expect(find.text('Original'), findsOneWidget);
+      await move(t.library.ungrouped);
+      expect(bridge.groups['a'], '');
+      expect(
+        tester.getCenter(find.text(t.library.ungrouped)).dy,
+        lessThan(tester.getCenter(find.text('Archive tests')).dy),
+      );
+      await move('Archive tests');
+      await tap(tester, find.byTooltip(t.library.archived));
+      expect(find.text('Original'), findsNothing);
+      await tap(tester, find.byTooltip(t.common.allInstances));
+      await menu('Original');
+      await tap(tester, find.text(t.library.deleteGroup));
+      await tap(tester, find.text(t.library.deleteGroup).last);
+      expect(find.text('Original'), findsNothing);
+      await menu('Archive tests');
+      await tap(tester, find.text(t.library.deleteGroup));
+      await plyCheckpoint('delete group confirmation');
+      await tap(tester, find.text(t.library.deleteGroup).last);
+      expect(find.text('Archive tests'), findsNothing);
+      expect(find.text(t.library.ungrouped), findsOneWidget);
+      expect(find.text('Survival'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'grouped library keeps the source interactive during inspection',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1160, 780);
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        bridge.groups.clear();
+        bridge.emptyGroups.clear();
+        bridge.instances = [];
+        bridge.recovery = null;
+      });
+      bridge.recovery = const [];
+      const names = [
+        'Survival',
+        'Bee Garden',
+        'Vanilla Plus',
+        'Bamboo Grove',
+        'Skyblock',
+        'Create',
+        'Cherry Hills',
+        'Caverns',
+        'Alpine',
+        'Test World',
+      ];
+      bridge.instances = [
+        for (final (i, name) in names.indexed)
+          Instance(
+            id: '$i',
+            name: name,
+            version: i < 3 ? '26.3' : '1.21.11',
+            loader: 'Vanilla',
+            archived: false,
+            pinned: i == 0,
+            memoryMb: 2048,
+            lastPlayed: 0,
+          ),
+      ];
+      for (var i = 0; i < names.length; i++) {
+        bridge.groups['$i'] = i < 3
+            ? 'Adventure'
+            : i < 9
+            ? 'Creative'
+            : '';
+      }
+      await tester.pumpWidget(const SizedBox());
+      final context = tester.element(find.byType(SizedBox));
+      await tester.runAsync(() async {
+        final layouts = await bridge.crateApiInstanceLayouts(preview: false);
+        await Future.wait([
+          for (final layout in layouts)
+            precacheImage(
+              AssetImage('assets/icons/${layout.icon}.png'),
+              context,
+            ),
+        ]);
+      });
+      await open(tester);
+      expect(find.byTooltip(t.library.searchInstances), findsNothing);
+      await tap(tester, find.text('Library'));
+      expect(find.byTooltip(t.library.launchOptions), findsNothing);
+      expect(find.text(t.library.ungrouped), findsOneWidget);
+      expect(
+        tester.getCenter(find.text(t.library.ungrouped)).dy,
+        lessThan(tester.getCenter(find.text('Adventure')).dy),
+      );
+      expect(
+        tester.getTopLeft(find.text('Survival')).dy,
+        tester.getTopLeft(find.text('Vanilla Plus')).dy,
+      );
+      await plyCheckpoint('instance grid');
+      await tap(tester, find.byTooltip(t.library.archived));
+      expect(find.text(t.library.noArchivedInstances), findsOneWidget);
+      await tap(tester, find.byTooltip(t.common.allInstances));
+      final tools = find.byTooltip(t.library.listView);
+      expect(tester.getSize(tools).height, 44);
+      final dock = find
+          .ancestor(
+            of: find.text(t.common.newInstance),
+            matching: find.byType(LiquidGlass),
+          )
+          .first;
+      final old = tester.getRect(dock);
+      await tester.tap(find.byTooltip(t.common.select));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      final selectionDock = find
+          .ancestor(
+            of: find.text(t.library.selectVisible),
+            matching: find.byType(LiquidGlass),
+          )
+          .first;
+      final mid = tester.getRect(selectionDock);
+      await plyCheckpoint('selection transition');
+      await tester.pumpAndSettle();
+      final expanded = tester.getRect(selectionDock);
+      expect(mid.right, closeTo(old.right, .1));
+      expect(mid.width, inExclusiveRange(old.width, expanded.width));
+      await tap(tester, find.text('Bee Garden'));
+      await plyCheckpoint('selection');
+      await tester.tap(find.byTooltip(t.common.cancel));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(
+        tester.getRect(dock).width,
+        inExclusiveRange(old.width, expanded.width),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getRect(dock), old);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      final importButton = find.byTooltip(t.library.importAction);
+      await mouse.addPointer(location: tester.getCenter(importButton));
+      await tester.pumpAndSettle();
+      await tap(tester, importButton);
+      expect(find.text(t.library.chooseModpack), findsOneWidget);
+      await mouse.moveTo(const Offset(50, 50));
+      await tester.tapAt(const Offset(50, 50));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 160));
+      await plyCheckpoint('import closing');
+      await tester.pumpAndSettle();
+      expect(find.text(t.library.chooseModpack), findsNothing);
+      await tap(tester, find.byTooltip(t.library.listView));
+      expect(
+        tester.getTopLeft(find.text(t.library.ungrouped)).dy,
+        tester.getTopLeft(find.text('Adventure')).dy,
+      );
+      expect(
+        tester.getTopLeft(find.text('Vanilla Plus')).dy,
+        greaterThan(tester.getTopLeft(find.text('Survival')).dy),
+      );
+      expect(
+        tester.getCenter(find.text('Adventure')).dx,
+        greaterThan(tester.getCenter(find.text('Creative')).dx),
+      );
+      expect(
+        tester.getTopLeft(find.text('Bee Garden')).dy,
+        greaterThan(tester.getTopLeft(find.text('Survival')).dy),
+      );
+      await plyCheckpoint('instance list');
+      await tester.tap(find.text('Creative'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await plyCheckpoint('folding group');
+      await tester.pumpAndSettle();
+      expect(find.text('Bamboo Grove'), findsNothing);
+      final start = tester.getCenter(find.text('Bee Garden'));
+      final drag = await tester.startGesture(
+        start,
+        kind: PointerDeviceKind.mouse,
+      );
+      await drag.moveBy(const Offset(30, 0));
+      await tester.pump();
+      await drag.moveTo(tester.getCenter(find.text('Creative')));
+      await tester.pump();
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(bridge.groups['1'], 'Creative');
+      expect(find.text('Bee Garden'), findsNothing);
+      await tester.tap(find.text('Creative'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 85));
+      await plyCheckpoint('unfolding group');
+      await tester.pumpAndSettle();
+      expect(find.text('Bee Garden'), findsOneWidget);
+      await tap(tester, find.byTooltip(t.library.gridView));
+      final x = tester.getCenter(find.text('Adventure')).dx;
+      await tap(tester, find.text(t.library.ungrouped));
+      final tile = find.byKey(const ValueKey('2')).first;
+      final width = tester.getSize(tile).width;
+      final last = find.text('Alpine');
+      final y = tester.getCenter(last).dy;
+      await tester.tap(find.text('Survival'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 140));
+      final during = tester.getCenter(find.text('Adventure')).dx;
+      final midWidth = tester.getSize(tile).width;
+      final midY = tester.getCenter(last).dy;
+      expect(last.hitTestable(), findsNothing);
+      await plyCheckpoint('inspector opening');
+      await tester.pumpAndSettle();
+      expect(
+        during,
+        inExclusiveRange(x, tester.getCenter(find.text('Adventure')).dx),
+      );
+      expect(find.byTooltip(t.library.launchOptions), findsOneWidget);
+      expect(find.text('Survival').hitTestable(), findsAtLeastNWidgets(2));
+      final endWidth = tester.getSize(tile).width;
+      expect(midWidth, inExclusiveRange(width, endWidth));
+      expect(midY, inExclusiveRange(y, tester.getCenter(last).dy));
+      expect(last.hitTestable(), findsOneWidget);
+      await plyCheckpoint('floating inspector');
+      await tap(tester, find.byTooltip(t.library.launchOptions));
+      expect(find.text(t.library.playOffline), findsOneWidget);
+      expect(find.text(t.library.chooseServer), findsOneWidget);
+      await plyCheckpoint('launch options');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await tap(tester, find.bySemanticsLabel(t.library.packs));
+      expect(find.text(t.resourcePacks.noResourcePacks), findsOneWidget);
+      await plyCheckpoint('inspector resources');
+      await tap(tester, find.bySemanticsLabel(t.common.screenshots));
+      expect(find.text(t.gallery.noScreenshotsYet), findsOneWidget);
+      await plyCheckpoint('inspector screenshots');
+      await tap(
+        tester,
+        find.descendant(
+          of: find.byType(ConnectedButtonGroup),
+          matching: find.bySemanticsLabel(t.common.settings),
+        ),
+      );
+      expect(find.text(t.common.more).hitTestable(), findsOneWidget);
+      final close = find.byTooltip(t.common.close);
+      final panelX = tester.getCenter(close).dx;
+      await tester.tap(find.text('Bee Garden'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 90));
+      Finder nameField(String name) => find.byWidgetPredicate(
+        (widget) => widget is EditableText && widget.controller.text == name,
+      );
+      final previousName = nameField('Survival');
+      expect(previousName, findsOneWidget);
+      expect(previousName.hitTestable(), findsNothing);
+      expect(find.text('Survival').hitTestable(), findsOneWidget);
+      expect(nameField('Bee Garden'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 70));
+      await plyCheckpoint('switch instance');
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(close).dx, panelX);
+      expect(previousName, findsNothing);
+      expect(find.text('Bee Garden').hitTestable(), findsAtLeastNWidgets(2));
+      await tester.tap(find.text('Vanilla Plus'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 75));
+      await tester.tap(find.text('Survival'));
+      await tester.pumpAndSettle();
+      expect(nameField('Survival'), findsOneWidget);
+      expect(nameField('Vanilla Plus'), findsNothing);
+      expect(nameField('Bee Garden'), findsNothing);
+      await tester.tap(close);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 140));
+      expect(tester.getSize(tile).width, inExclusiveRange(width, endWidth));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip(t.library.launchOptions), findsNothing);
+      await tester.tap(find.byTooltip(t.library.searchInstances));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 90));
+      await plyCheckpoint('search expanding');
+      await tester.pumpAndSettle();
+      expect(
+        find.byTooltip(t.navigation.downloads).hitTestable(),
+        findsNothing,
+      );
+      await tester.enterText(find.byType(EditableText), 'garden');
+      await tester.pumpAndSettle();
+      expect(find.text('Bee Garden'), findsOneWidget);
+      expect(find.text('Survival'), findsNothing);
+      await plyCheckpoint('instance search');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('Survival'), findsOneWidget);
+      tester.view.physicalSize = const Size(800, 600);
+      await tester.pumpAndSettle();
+      await tap(tester, find.text('Survival'));
+      await tester.ensureVisible(find.text('Vanilla Plus'));
+      await tester.pumpAndSettle();
+      expect(find.text('Vanilla Plus').hitTestable(), findsOneWidget);
+      await plyCheckpoint('narrow inspector');
+      await tap(tester, find.bySemanticsLabel(t.library.packs));
+      expect(find.text(t.resourcePacks.noResourcePacks), findsOneWidget);
+      await tap(tester, find.bySemanticsLabel(t.common.screenshots));
+      expect(find.text(t.gallery.noScreenshotsYet), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip(t.library.launchOptions), findsNothing);
+    },
+  );
+
+  testWidgets('continue world cancels safely and ignores a double click', (
+    tester,
+  ) async {
+    bridge.instances = const [
+      Instance(
+        id: 'owner',
+        name: 'Survival',
+        version: '26.3',
+        loader: 'Vanilla',
+        archived: false,
+        pinned: false,
+        memoryMb: 2048,
+        lastPlayed: 1,
+      ),
+    ];
+    bridge.recovery = const [];
+    bridge.continuation = const ContinueTarget(
+      instanceId: 'owner',
+      worldId: 'physical-world-id',
+      worldName: 'Valley',
+    );
+    bridge.worldTarget = const WorldTarget(
+      instanceId: 'owner',
+      worldId: 'Valley',
+      folder: 'Valley',
+      direct: false,
+      requiresCopy: false,
+      menuOnly: true,
+    );
+    final revalidated = bridge.pendingRevalidate = Completer<ContinueTarget>();
+    final revalidations = bridge.revalidateCalls;
+    final launches = bridge.launchCalls;
+    addTearDown(() {
+      bridge.instances = [];
+      bridge.recovery = null;
+      bridge.continuation = null;
+      bridge.worldTarget = null;
+      bridge.pendingRevalidate = null;
+    });
+    await open(tester);
+    await tester.tap(find.text('Continue Valley'));
+    await tester.tap(find.text('Continue Valley'));
+    await tester.pump();
+    expect(bridge.revalidateCalls, revalidations + 1);
+    revalidated.complete(bridge.continuation!);
+    await tester.pumpAndSettle();
+    expect(find.text(t.resources.confirmOpenGame), findsOneWidget);
+    await tap(tester, find.text(t.common.cancel));
+    expect(bridge.launchCalls, launches);
+  });
+
+  testWidgets('drawer, account change and page change expire continue work', (
+    tester,
+  ) async {
+    bridge.instances = const [
+      Instance(
+        id: 'owner',
+        name: 'Survival',
+        version: '26.3',
+        loader: 'Vanilla',
+        archived: false,
+        pinned: false,
+        memoryMb: 2048,
+        lastPlayed: 1,
+      ),
+    ];
+    bridge.recovery = const [];
+    bridge.continuation = const ContinueTarget(
+      instanceId: 'owner',
+      serverId: 'server',
+      serverName: 'Favorite Server',
+      address: 'play.example.test',
+      accountId: 'local',
+    );
+    final revalidated = bridge.pendingRevalidate = Completer<ContinueTarget>();
+    final launches = bridge.launchCalls;
+    final resolutions = bridge.worldCalls;
+    addTearDown(() {
+      bridge.instances = [];
+      bridge.recovery = null;
+      bridge.continuation = null;
+      bridge.pendingRevalidate = null;
+      bridge.profiles = const [
+        Profile(id: 'local', name: 'Alex', selected: true, local: true),
+        Profile(
+          id: '00000000000000000000000000000000',
+          name: 'Steve',
+          selected: false,
+          local: false,
+        ),
+      ];
+    });
+    await open(tester);
+    expect(find.text('Join Favorite Server'), findsOneWidget);
+    await plyCheckpoint('join server');
+    await tester.tap(find.text('Join Favorite Server'));
+    await tester.pump();
+    await tap(tester, find.byTooltip('Accounts'));
+    await tap(tester, find.text('Steve'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Library'));
+    revalidated.complete(bridge.continuation!);
+    await tester.pumpAndSettle();
+    expect(bridge.launchCalls, launches);
+    expect(bridge.worldCalls, resolutions);
+  });
 
   testWidgets('startup recovery and dismissible errors are independent', (
     tester,
@@ -171,6 +1067,75 @@ void main() {
     await tap(tester, find.text('Retry'));
     expect(find.text('New Instance'), findsOneWidget);
     expect(find.text('Login failed again'), findsOneWidget);
+  });
+
+  testWidgets('new instance enters through the real dialog transition', (
+    tester,
+  ) async {
+    await open(tester);
+    await tester.tap(find.text('New Instance'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(CreationSheet), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 16));
+    final fade = tester.widget<LiquidGlassFade>(
+      find.ancestor(
+        of: find.byType(CreationSheet),
+        matching: find.byType(LiquidGlassFade),
+      ),
+    );
+    expect(fade.opacity.value, greaterThan(0));
+    expect(fade.opacity.value, lessThan(1));
+    final scales = tester
+        .widgetList<Transform>(
+          find.ancestor(
+            of: find.byType(CreationSheet),
+            matching: find.byType(Transform),
+          ),
+        )
+        .map((transform) => transform.transform.entry(0, 0));
+    expect(scales, contains(allOf(greaterThan(1), lessThan(1.2))));
+    await tester.pumpAndSettle();
+    expect(find.text('Custom'), findsOneWidget);
+  });
+
+  testWidgets('repeated entry before the first frame opens just one wizard', (
+    tester,
+  ) async {
+    await open(tester);
+    await tester.tap(find.text('New Instance'));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pumpAndSettle();
+    expect(find.byType(CreationSheet, skipOffstage: false), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(CreationSheet, skipOffstage: false), findsNothing);
+    await tap(tester, find.text('New Instance'));
+    expect(find.byType(CreationSheet, skipOffstage: false), findsOneWidget);
+  });
+
+  testWidgets('new instance motion starts after a blocked preparation frame', (
+    tester,
+  ) async {
+    await open(tester);
+    await tester.tap(find.text('New Instance'));
+    // Model a cold first build that spans far beyond the 404 ms route motion.
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    expect(find.byType(CreationSheet), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 16));
+    final fade = tester.widget<LiquidGlassFade>(
+      find.ancestor(
+        of: find.byType(CreationSheet),
+        matching: find.byType(LiquidGlassFade),
+      ),
+    );
+    expect(fade.opacity.value, greaterThan(0));
+    expect(fade.opacity.value, lessThan(1));
+    await tester.pump(const Duration(milliseconds: 388));
+    expect(fade.opacity.value, 1);
   });
 
   testWidgets('only sign-in cancellation is silent', (tester) async {
@@ -195,6 +1160,235 @@ void main() {
     final status = await const AssetImage('assets/skins/slim/alex.png')
         .obtainCacheStatus(configuration: ImageConfiguration.empty);
     expect(status?.tracked, isTrue);
+  });
+
+  testWidgets(
+    'a cold unconfirmed client cannot receive keyboard or menu control before positive recheck',
+    (tester) async {
+      bridge.instances = [
+        const Instance(
+          id: 'client',
+          name: 'Recovery',
+          version: '26.3',
+          loader: 'Vanilla',
+          archived: false,
+          pinned: false,
+          memoryMb: 2048,
+          lastPlayed: 0,
+        ),
+      ];
+      bridge.recovery = const [
+        SessionProbe(
+          id: 'client',
+          ownership: SessionOwnership.unconfirmed,
+          settlement: SessionSettlement.pending,
+        ),
+      ];
+      final windowCalls = <MethodCall>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('dev.krlite.dimensions/game-window'),
+        (call) async {
+          windowCalls.add(call);
+          return true;
+        },
+      );
+      addTearDown(() {
+        bridge.recovery = null;
+        bridge.instances = [];
+      });
+      await open(tester);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(windowCalls, isEmpty);
+      await tap(tester, find.byTooltip('Downloads'));
+      expect(find.text('Check again'), findsOneWidget);
+      expect(find.text(t.transfers.requestQuitGame), findsNothing);
+      final pending = bridge.pendingProbe = Completer<List<SessionProbe>>();
+      final initial = bridge.probeCount;
+      await tester.tap(find.text('Check again'));
+      await tester.pump();
+      await tester.tap(find.text('Check again'));
+      await tester.pump(const Duration(seconds: 5));
+      expect(bridge.probeCount, initial + 1);
+      bridge.pendingProbe = null;
+      pending.completeError('Temporary connection loss');
+      await tester.pumpAndSettle();
+      expect(find.text('Check again'), findsOneWidget);
+      bridge.recovery = const [
+        SessionProbe(
+          id: 'client',
+          attempt: 'a',
+          pid: 31,
+          started: 155,
+          demo: false,
+          ownership: SessionOwnership.owned,
+          settlement: SessionSettlement.pending,
+        ),
+      ];
+      await tap(tester, find.text('Check again'));
+      expect(find.text(t.transfers.showGame), findsOneWidget);
+      bridge.recovery = const [];
+      await tap(tester, find.text(t.transfers.showGame));
+      expect(windowCalls, isEmpty);
+      expect(find.text('Check again'), findsOneWidget);
+      bridge.recovery = const [
+        SessionProbe(
+          id: 'client',
+          attempt: 'a',
+          ownership: SessionOwnership.ended,
+          settlement: SessionSettlement.pending,
+        ),
+      ];
+      await tap(tester, find.text('Check again'));
+      expect(find.text('Saving session results'), findsWidgets);
+      bridge.recovery = const [
+        SessionProbe(
+          id: 'client',
+          attempt: 'a',
+          ownership: SessionOwnership.ended,
+          settlement: SessionSettlement.settled,
+        ),
+      ];
+      await tap(tester, find.text('Check again'));
+      expect(find.text('Check again'), findsNothing);
+      expect(windowCalls, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'returning from a running game restores instance query and search focus',
+    (tester) async {
+      bridge.instances = [
+        const Instance(
+          id: 'client',
+          name: 'Recovery',
+          version: '26.3',
+          loader: 'Vanilla',
+          archived: false,
+          pinned: false,
+          memoryMb: 2048,
+          lastPlayed: 0,
+        ),
+      ];
+      bridge.recovery = const [];
+      final stream = bridge.launchEvents = StreamController<Progress>();
+      addTearDown(() {
+        bridge.instances = [];
+        bridge.recovery = null;
+        bridge.launchEvents = null;
+      });
+      await open(tester);
+      await tap(tester, find.text('Library'));
+      await tap(tester, find.text('Recovery').hitTestable().first);
+      await tap(tester, find.byTooltip(t.library.searchInstances));
+      final search = find.descendant(
+        of: find.byType(SearchField),
+        matching: find.byType(EditableText),
+      );
+      await tester.enterText(search, 'Rec');
+      await tester.pumpAndSettle();
+      final focus = tester.widget<EditableText>(search).focusNode;
+      expect(focus.hasFocus, isTrue);
+      await tap(tester, find.byTooltip(t.library.launchOptions));
+      await tester.tap(find.text(t.library.playOffline));
+      await tester.pump();
+      stream.add(
+        const Progress(
+          stage: Stage.running,
+          attempt: 'single',
+          pid: 10,
+          verified: 0,
+          total: 0,
+          remaining: 0,
+          speed: 0,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(focus.hasFocus, isFalse);
+      await plyCheckpoint('active game');
+      unawaited(stream.close());
+      await tester.pumpAndSettle();
+      expect(tester.widget<EditableText>(search).controller.text, 'Rec');
+      expect(focus.hasFocus, isTrue);
+    },
+  );
+
+  testWidgets('normal exit stays in the picker until every write finishes', (
+    tester,
+  ) async {
+    await open(tester);
+    await tap(tester, find.byTooltip('Accounts'));
+    await tap(tester, find.byTooltip('Change skin'));
+    await tap(tester, find.text('Ari'));
+    expect(pendingWrites.busy, isFalse);
+    final first = bridge.pendingSkin = Completer<OfflineSkin>();
+    addTearDown(() => bridge.pendingSkin = null);
+    await tester.tap(find.text('Save'));
+    await tester.pump();
+    expect(pendingWrites.busy, isTrue);
+    final other = Completer<void>();
+    final writing = pendingWrites.run(() => other.future);
+    final exit1 = tester.binding.handleRequestAppExit();
+    final exit2 = tester.binding.handleRequestAppExit();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Saving changes'), findsOneWidget);
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(await exit1, AppExitResponse.cancel);
+    expect(await exit2, AppExitResponse.cancel);
+    first.completeError('save unavailable');
+    await tester.pumpAndSettle();
+    expect(pendingWrites.busy, isTrue);
+    expect(find.text('save unavailable'), findsOneWidget);
+    expect(find.text('Save'), findsOneWidget);
+    other.complete();
+    await writing;
+    expect(pendingWrites.busy, isFalse);
+    bridge.pendingSkin = null;
+    await tap(tester, find.text('Save'));
+    expect(find.text('save unavailable'), findsNothing);
+    expect(find.byTooltip('Change skin'), findsOneWidget);
+    expect(await tester.binding.handleRequestAppExit(), AppExitResponse.exit);
+  });
+
+  testWidgets('local skin and cover actions share a picture glyph', (
+    tester,
+  ) async {
+    bridge.instances = [
+      const Instance(
+        id: 'sample',
+        name: 'Sample',
+        version: '26.3',
+        loader: 'Vanilla',
+        archived: false,
+        pinned: false,
+        memoryMb: 2048,
+        lastPlayed: 0,
+      ),
+    ];
+    addTearDown(() => bridge.instances = []);
+    await open(tester);
+    await tap(tester, find.text('Library'));
+    await tap(tester, find.text('Sample').hitTestable().first);
+    for (final label in ['Choose Image…', 'Choose PNG…']) {
+      if (label == 'Choose PNG…') {
+        await tap(tester, find.byTooltip('Accounts'));
+        await tap(tester, find.byTooltip('Change skin'));
+      }
+      final button = find.ancestor(
+        of: find.text(label),
+        matching: label == 'Choose Image…'
+            ? find.byType(ListRow)
+            : find.byType(TextButton),
+      );
+      final icon = tester.widget<FaIcon>(
+        find.descendant(of: button, matching: find.byType(FaIcon)),
+      );
+      expect(icon.icon, FontAwesomeIcons.image.data);
+      expect(icon.size, 18);
+    }
   });
 
   testWidgets('a failed skin save leaves the picker usable for retry', (

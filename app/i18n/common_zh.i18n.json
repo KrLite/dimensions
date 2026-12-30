@@ -50,7 +50,6 @@
   "sort": "排序",
   "stepProgress": "第 ${number: int} 步，共 ${count: int} 步，${label: String}",
   "submit": "提交",
-  "switchClient": "切换客户端",
   "vanilla": "原版",
   "world": "世界"
 }

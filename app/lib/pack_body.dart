@@ -1,6 +1,4 @@
 import 'dart:async';
-import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart' show PlatformException;
@@ -13,6 +11,7 @@ import 'package:markdown/markdown.dart' as md;
 import 'package:prism_ui/prism_ui.dart';
 import 'package:video_player/video_player.dart';
 
+import 'pack_media.dart';
 import 'strings.dart';
 
 class PackBody extends StatefulWidget {
@@ -20,11 +19,13 @@ class PackBody extends StatefulWidget {
     super.key,
     required this.body,
     required this.curseforge,
+    required this.media,
     required this.open,
   });
 
   final String body;
   final bool curseforge;
+  final PackMedia media;
   final ValueChanged<String> open;
 
   @override
@@ -56,8 +57,8 @@ class _PackBodyState extends State<PackBody> {
               body,
               extensionSet: md.ExtensionSet.gitHubFlavored,
             ),
-      key: ValueKey((curseforge, body)),
-      factoryBuilder: _BodyFactory.new,
+      key: ValueKey((curseforge, body, widget.media.preview)),
+      factoryBuilder: () => _BodyFactory(widget.media),
       textStyle: AppTextStyle.subheadline
           .of(context)
           .copyWith(color: colors.onSurface, height: 1.45),
@@ -114,17 +115,11 @@ final _safeStyle = RegExp(
   caseSensitive: false,
 );
 
-typedef _Picture = ({Uint8List bytes, bool svg});
-
 class _BodyFactory extends WidgetFactory {
-  HttpClient? _client;
-  final _pictures = <Uri, Future<_Picture?>>{};
+  _BodyFactory(this.media);
 
-  @override
-  void dispose() {
-    _client?.close(force: true);
-    super.dispose();
-  }
+  final PackMedia media;
+  final _pictures = <Uri, Future<PackPicture?>>{};
 
   @override
   Widget buildTooltip(BuildTree tree, Widget child, String message) =>
@@ -264,6 +259,7 @@ class _BodyFactory extends WidgetFactory {
     }
     return _Video(
       source: element.localName == 'video' ? target : null,
+      media: media,
       title: attrs['title'] ?? t.modpacks.playVideo,
       open: () => onTapUrl(target.toString()),
       poster: poster == null
@@ -299,22 +295,22 @@ class _BodyFactory extends WidgetFactory {
     final width = dimension('width');
     final height = width == null ? dimension('height') : null;
     return Builder(
-      builder: (_) => FutureBuilder<_Picture?>(
+      builder: (_) => FutureBuilder<PackPicture?>(
         future: _pictures.putIfAbsent(uri, () => _load(uri)),
         builder: (_, snapshot) {
           final picture = snapshot.data;
           if (picture == null) return fallback;
           if (picture.svg) {
-            return SvgPicture.memory(
-              picture.bytes,
+            return SvgPicture.file(
+              picture.file,
               width: width,
               height: height,
               semanticsLabel: label,
               errorBuilder: (_, _, _) => fallback,
             );
           }
-          return Image.memory(
-            picture.bytes,
+          return Image.file(
+            picture.file,
             width: width,
             height: height,
             fit: BoxFit.contain,
@@ -327,48 +323,7 @@ class _BodyFactory extends WidgetFactory {
     );
   }
 
-  Future<_Picture?> _load(Uri uri) async {
-    const timeout = Duration(seconds: 15);
-    final client = _client ??= HttpClient()
-      ..connectionTimeout = timeout
-      ..maxConnectionsPerHost = 6
-      ..connectionFactory = _connect
-      ..findProxy = (_) => 'DIRECT';
-    for (var redirects = 0; redirects <= 5; redirects++) {
-      final request = await client.getUrl(uri);
-      request.followRedirects = false;
-      final response = await request.close().timeout(
-        timeout,
-        onTimeout: () {
-          request.abort();
-          throw HttpException('Image timeout', uri: uri);
-        },
-      );
-      if (response.statusCode != HttpStatus.ok) {
-        await response.listen(null).cancel();
-        if (!response.isRedirect) return null;
-        final location = response.headers.value(HttpHeaders.locationHeader);
-        if (location == null) return null;
-        final next = _https(uri.resolve(location).toString());
-        if (next == null) return null;
-        uri = next;
-        continue;
-      }
-      final bytes = BytesBuilder(copy: false);
-      await for (final chunk in response.timeout(timeout)) {
-        if (bytes.length + chunk.length > 16 * 1024 * 1024) return null;
-        bytes.add(chunk);
-      }
-      if (bytes.isEmpty) return null;
-      return (
-        bytes: bytes.takeBytes(),
-        svg:
-            response.headers.contentType?.mimeType == 'image/svg+xml' ||
-            uri.path.toLowerCase().endsWith('.svg'),
-      );
-    }
-    return null;
-  }
+  Future<PackPicture?> _load(Uri uri) => media.picture(uri.toString());
 }
 
 // Hosted embeds open their watch page. Direct video sources opt in to the
@@ -376,11 +331,13 @@ class _BodyFactory extends WidgetFactory {
 class _Video extends StatefulWidget {
   const _Video({
     required this.source,
+    required this.media,
     required this.title,
     required this.poster,
     required this.open,
   });
   final Uri? source;
+  final PackMedia media;
   final String title;
   final Widget? poster;
   final VoidCallback open;
@@ -391,6 +348,7 @@ class _Video extends StatefulWidget {
 class _VideoState extends State<_Video> {
   VideoPlayerController? player;
   bool failed = false;
+  bool loading = false;
 
   @override
   void dispose() {
@@ -400,11 +358,20 @@ class _VideoState extends State<_Video> {
 
   Future<void> toggle() async {
     final uri = widget.source;
-    if (uri == null || failed || player?.value.hasError == true) {
+    if (uri == null) {
       widget.open();
       return;
     }
+    if (loading) return;
     try {
+      if (failed || player?.value.hasError == true) {
+        await player?.dispose();
+        if (!mounted) return;
+        setState(() {
+          failed = false;
+          player = null;
+        });
+      }
       final current = player;
       if (current != null) {
         if (!current.value.isInitialized) return;
@@ -412,14 +379,37 @@ class _VideoState extends State<_Video> {
             ? await current.pause()
             : await current.play();
       }
-      final next = VideoPlayerController.networkUrl(uri);
-      setState(() => player = next);
+      setState(() => loading = true);
+      final file = await widget.media.file(uri.toString(), 'video');
+      if (!mounted) return;
+      if (file == null) {
+        setState(() {
+          loading = false;
+          failed = true;
+        });
+        return;
+      }
+      final next = VideoPlayerController.file(file);
+      setState(() {
+        loading = false;
+        player = next;
+      });
       await next.initialize().timeout(const Duration(seconds: 20));
       if (mounted) await next.play();
     } on PlatformException {
-      if (mounted) setState(() => failed = true);
+      if (mounted) {
+        setState(() {
+          loading = false;
+          failed = true;
+        });
+      }
     } on TimeoutException {
-      if (mounted) setState(() => failed = true);
+      if (mounted) {
+        setState(() {
+          loading = false;
+          failed = true;
+        });
+      }
     }
   }
 
@@ -434,10 +424,11 @@ class _VideoState extends State<_Video> {
   }
 
   Widget surface(VideoPlayerValue? value) {
-    final external = failed || value?.hasError == true;
-    final ready = !external && value?.isInitialized == true;
+    final external = widget.source == null;
+    final error = failed || value?.hasError == true;
+    final ready = !error && value?.isInitialized == true;
     final playing = ready && value!.isPlaying;
-    final loading = !external && value != null && !ready;
+    final loading = this.loading || (!error && value != null && !ready);
     return Semantics(
       label: playing ? t.common.pause : widget.title,
       button: true,
@@ -474,33 +465,4 @@ class _VideoState extends State<_Video> {
       ),
     );
   }
-}
-
-// Pin the validated address for the connection, but keep the DNS name for TLS.
-Future<ConnectionTask<Socket>> _connect(Uri uri, String? _, int? _) async {
-  final addresses = await InternetAddress.lookup(uri.host);
-  final address = addresses.where((address) {
-    final bytes = address.rawAddress;
-    if (address.type == InternetAddressType.IPv6) {
-      return bytes[0] & 0xe0 == 0x20;
-    }
-    return switch ((bytes[0], bytes[1])) {
-      (0 || 10 || 127 || >= 224, _) ||
-      (169, 254) ||
-      (192, 168) ||
-      (100, >= 64 && <= 127) ||
-      (172, >= 16 && <= 31) => false,
-      // TUN proxies use the benchmarking range for synthetic DNS answers.
-      // Only a normal HTTPS connection authenticated for the original host
-      // may use that route. Literal IPs remain ineligible in _https.
-      (198, 18 || 19) => uri.port == 443,
-      _ => true,
-    };
-  }).firstOrNull;
-  if (address == null) throw const SocketException('No public image address');
-  final task = await Socket.startConnect(address, uri.port);
-  return ConnectionTask.fromSocket(
-    task.socket.then((socket) => SecureSocket.secure(socket, host: uri.host)),
-    task.cancel,
-  );
 }

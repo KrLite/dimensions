@@ -1,7 +1,6 @@
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
-use ureq::Agent;
 
 use super::{Artifact, FABRIC, INVALID, MAIN, PINNED, QUILT, get, jar};
 
@@ -95,7 +94,7 @@ impl Component {
 // Quilt Meta supplies hashes for the loader and hashed mappings only. Keep
 // Maven's missing verification data with the profile, never local paths.
 fn dependency(
-    agent: Option<&Agent>,
+    online: bool,
     maven: &str,
     path: &str,
     digest: &mut Option<Digest>,
@@ -106,12 +105,9 @@ fn dependency(
     {
         return Ok(jar(maven, path, size, sha1));
     }
-    if let Some(agent) = agent {
+    if online {
         let url = format!("{maven}/{path}");
-        let response = agent
-            .head(&url)
-            .header("Accept-Encoding", "identity")
-            .call()
+        let response = crate::network::metadata_head(&url)
             .map_err(|e| format!("Could not fetch {url}: {e}"))?;
         if response.status() != 200 {
             return Err(format!(
@@ -124,7 +120,7 @@ fn dependency(
             .get("Content-Length")
             .and_then(|n| n.to_str().ok()?.parse().ok())
             .ok_or(INVALID)?;
-        let mut sha1 = get(agent, &format!("{url}.sha1"))?
+        let mut sha1 = get(&format!("{url}.sha1"))?
             .with_config()
             .limit(128)
             .read_to_string()
@@ -150,7 +146,7 @@ impl Profile {
         &mut self,
         game: &str,
         loader: &str,
-        agent: Option<&Agent>,
+        online: bool,
     ) -> Result<Vec<Artifact>, String> {
         let Libraries { common, client } = &mut self.launcher.libraries;
         let count = common.len() + client.len();
@@ -194,13 +190,13 @@ impl Profile {
                 return Err(INVALID.into());
             }
             let path = format!("{prefix}/{name}/{version}/{name}-{version}.jar");
-            files.push(dependency(agent, maven, &path, &mut lib.digest)?);
+            files.push(dependency(online, maven, &path, &mut lib.digest)?);
         }
         files.push(loader);
         if let Some((hashed, intermediary)) = mappings {
             files.push(hashed);
             let path = format!("net/fabricmc/intermediary/{game}/intermediary-{game}.jar");
-            files.push(dependency(agent, FABRIC, &path, &mut intermediary.digest)?);
+            files.push(dependency(online, FABRIC, &path, &mut intermediary.digest)?);
         }
         Ok(files)
     }
@@ -233,12 +229,12 @@ mod tests {
     #[test]
     fn selected_client_uses_both_mappings_only_before_26() {
         let mut profile = profile();
-        let files = profile.artifacts("26.4.1", "0.30.1", None).unwrap();
+        let files = profile.artifacts("26.4.1", "0.30.1", false).unwrap();
         assert_eq!(files.len(), 3);
         assert!(files[0].url.ends_with("/quilt-json5-1.0.4+final.jar"));
         assert!(files[1].url.ends_with("/asm-9.10.1.jar"));
         assert!(files[2].url.ends_with("/quilt-loader-0.30.1.jar"));
-        assert!(profile.artifacts("1.21.11", "0.30.1", None).is_err());
+        assert!(profile.artifacts("1.21.11", "0.30.1", false).is_err());
         profile.hashed = Some(
             serde_json::from_value(json!({
                 "version": "1.21.11", "maven": "org.quiltmc:hashed:1.21.11",
@@ -252,12 +248,12 @@ mod tests {
             }))
             .unwrap(),
         );
-        assert!(profile.artifacts("1.21.11", "0.30.1", None).is_err());
+        assert!(profile.artifacts("1.21.11", "0.30.1", false).is_err());
         profile.intermediary.as_mut().unwrap().digest = Some(Digest {
             size: 797685,
             sha1: "f1e2033afc8b637150c223b2bfd352d37544bc96".into(),
         });
-        assert!(profile.artifacts("26.3", "0.30.1", None).is_err());
+        assert!(profile.artifacts("26.3", "0.30.1", false).is_err());
         let dir = tempfile::tempdir().unwrap();
         quilt::store(
             dir.path(),
@@ -280,7 +276,7 @@ mod tests {
 
     #[test]
     fn rejects_changed_coordinates_sources_and_verification_data() {
-        let invalid = |mut p: Profile| assert!(p.artifacts("26.3", "0.30.1", None).is_err());
+        let invalid = |mut p: Profile| assert!(p.artifacts("26.3", "0.30.1", false).is_err());
         let mut p = profile();
         p.loader.maven = "org.quiltmc:quilt-loader:0.30.2".into();
         invalid(p);

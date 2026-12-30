@@ -14,7 +14,7 @@ use tempfile::NamedTempFile;
 use ureq::{Body, http::HeaderValue};
 use url::Url;
 
-use crate::pack::{self, MAX_ARCHIVE, MIB, PackProject, PackRelease, Request};
+use crate::pack::{self, MAX_ARCHIVE, MIB, PackPage, PackProject, PackRelease, Request};
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -62,9 +62,14 @@ type Api<'a> = dyn Fn(&str, Option<&Value>) -> Result<Body, String> + Sync + 'a;
 
 fn api() -> Result<impl Fn(&str, Option<&Value>) -> Result<Body, String>, String> {
     let key = credential(std::env::var(KEY).ok())?;
-    let agent = pack::agent();
     // Only this client receives the credential. No redirects, including to download hosts.
     Ok(move |path: &str, body: Option<&Value>| {
+        crate::operation::checkpoint()?;
+        crate::network::refresh()?;
+        if crate::download::offline() {
+            return Err("CurseForge catalog is unavailable offline".into());
+        }
+        let agent = pack::agent();
         let url = format!("https://api.curseforge.com/v1/{path}");
         let result = match body {
             Some(data) => agent
@@ -114,6 +119,7 @@ struct Response<T> {
 #[serde(rename_all = "camelCase")]
 struct Pagination {
     index: usize,
+    result_count: Option<usize>,
     total_count: usize,
 }
 
@@ -122,6 +128,11 @@ fn request<T: DeserializeOwned>(
     path: &str,
     body: Option<&Value>,
 ) -> Result<Response<T>, String> {
+    crate::operation::checkpoint()?;
+    crate::network::refresh()?;
+    if crate::download::offline() {
+        return Err("CurseForge catalog is unavailable offline".into());
+    }
     if body.is_none() {
         return crate::network::catalog_response("CurseForge", INVALID, 16 * MIB, || {
             api(path, None)
@@ -226,11 +237,26 @@ fn filters_with(api: &Api<'_>) -> Result<pack::PackOptions, String> {
         class_id: Option<u32>,
         name: String,
     }
+    let operation = crate::operation::capture();
+    let network = crate::network::capture();
     let (games, rows, tags) = std::thread::scope(|scope| {
-        let games = scope
-            .spawn(|| request::<Vec<Game>>(api, "minecraft/version?sortDescending=true", None));
-        let tags =
-            scope.spawn(|| request::<Vec<Tag>>(api, "categories?gameId=432&classId=4471", None));
+        let operation_games = operation.clone();
+        let network_games = network.clone();
+        let games = scope.spawn(move || {
+            network_games.run(|| {
+                operation_games.run(|| {
+                    request::<Vec<Game>>(api, "minecraft/version?sortDescending=true", None)
+                })
+            })
+        });
+        let operation_tags = operation.clone();
+        let network_tags = network.clone();
+        let tags = scope.spawn(move || {
+            network_tags.run(|| {
+                operation_tags
+                    .run(|| request::<Vec<Tag>>(api, "categories?gameId=432&classId=4471", None))
+            })
+        });
         let rows = request::<Vec<Loader>>(api, "minecraft/modloader", None);
         (games.join().unwrap(), rows, tags.join().unwrap())
     });
@@ -278,13 +304,22 @@ fn filters_with(api: &Api<'_>) -> Result<pack::PackOptions, String> {
     })
 }
 
+pub fn search_modpacks_page(
+    query: &str,
+    offset: u32,
+    sort: &str,
+    filters: pack::Filters<'_>,
+) -> Result<PackPage, String> {
+    filtered_page(&api()?, MODPACK, query, offset, Some(sort), filters)
+}
+
 pub fn search_modpacks(
     query: &str,
     offset: u32,
     sort: &str,
     filters: pack::Filters<'_>,
 ) -> Result<Vec<PackProject>, String> {
-    filtered(&api()?, MODPACK, query, offset, Some(sort), filters)
+    search_modpacks_page(query, offset, sort, filters).map(|page| page.projects)
 }
 
 impl Project {
@@ -301,19 +336,34 @@ impl Project {
     }
 }
 
-pub fn search(kind: &str, query: &str, offset: u32) -> Result<Vec<PackProject>, String> {
-    search_with(&api()?, class(kind)?, query, offset)
+pub fn search_page(kind: &str, query: &str, offset: u32) -> Result<PackPage, String> {
+    search_page_with(&api()?, class(kind)?, query, offset)
 }
 
+pub fn search(kind: &str, query: &str, offset: u32) -> Result<Vec<PackProject>, String> {
+    search_page(kind, query, offset).map(|page| page.projects)
+}
+
+fn search_page_with(
+    api: &Api<'_>,
+    class: u32,
+    query: &str,
+    offset: u32,
+) -> Result<PackPage, String> {
+    filtered_page(api, class, query, offset, None, pack::Filters::default())
+}
+
+#[cfg(test)]
 fn search_with(
     api: &Api<'_>,
     class: u32,
     query: &str,
     offset: u32,
 ) -> Result<Vec<PackProject>, String> {
-    filtered(api, class, query, offset, None, pack::Filters::default())
+    search_page_with(api, class, query, offset).map(|page| page.projects)
 }
 
+#[cfg(test)]
 fn filtered(
     api: &Api<'_>,
     class: u32,
@@ -322,8 +372,22 @@ fn filtered(
     sort: Option<&str>,
     filters: pack::Filters<'_>,
 ) -> Result<Vec<PackProject>, String> {
+    filtered_page(api, class, query, offset, sort, filters).map(|page| page.projects)
+}
+
+fn filtered_page(
+    api: &Api<'_>,
+    class: u32,
+    query: &str,
+    offset: u32,
+    sort: Option<&str>,
+    filters: pack::Filters<'_>,
+) -> Result<PackPage, String> {
     if offset >= 10_000 {
-        return Ok(Vec::new());
+        return Ok(PackPage {
+            projects: Vec::new(),
+            next_offset: None,
+        });
     }
     let size = 30.min(10_000 - offset);
     let mut params = url::form_urlencoded::Serializer::new(String::new());
@@ -384,9 +448,32 @@ fn filtered(
         .append_pair("index", &offset.to_string())
         .append_pair("pageSize", &size.to_string())
         .finish();
-    let rows: Vec<Project> = request(api, &format!("mods/search?{params}"), None)?.data;
+    let response: Response<Vec<Project>> = request(api, &format!("mods/search?{params}"), None)?;
+    if response.data.len() > size as usize {
+        return Err(INVALID.into());
+    }
+    let raw_count = u32::try_from(response.data.len()).map_err(|_| INVALID)?;
+    let consumed = offset.checked_add(raw_count).ok_or(INVALID)?;
+    if response.pagination.as_ref().is_some_and(|pagination| {
+        pagination.index != offset as usize
+            || pagination
+                .result_count
+                .is_some_and(|count| count != raw_count as usize)
+    }) {
+        return Err(INVALID.into());
+    }
+    let total = response
+        .pagination
+        .as_ref()
+        .map(|pagination| pagination.total_count);
+    let next_offset = (raw_count != 0
+        && raw_count >= size
+        && consumed < 10_000
+        && total.is_none_or(|count| (consumed as usize) < count))
+    .then_some(consumed);
     let mut seen = HashSet::new();
-    Ok(rows
+    let projects = response
+        .data
         .into_iter()
         .filter(|p| {
             p.game_id == MINECRAFT
@@ -420,7 +507,11 @@ fn filtered(
                 .unwrap_or_default(),
             downloads: p.download_count,
         })
-        .collect())
+        .collect();
+    Ok(PackPage {
+        projects,
+        next_offset,
+    })
 }
 
 #[derive(Deserialize)]
@@ -532,6 +623,8 @@ fn releases_with(api: &Api<'_>, class: u32, project: u32) -> Result<Vec<PackRele
             None,
         )
     };
+    let operation = crate::operation::capture();
+    let network = crate::network::capture();
     let mut next = None;
     let mut count_hint = 0;
     loop {
@@ -540,7 +633,10 @@ fn releases_with(api: &Api<'_>, class: u32, project: u32) -> Result<Vec<PackRele
         } else if index + 50 < count_hint && index <= 9900 {
             // At most two authorized pages in flight. Consume in provider order.
             std::thread::scope(|scope| {
-                let second = scope.spawn(|| load(index + 50));
+                let operation = operation.clone();
+                let network = network.clone();
+                let second =
+                    scope.spawn(move || network.run(|| operation.run(|| load(index + 50))));
                 let first = load(index);
                 next = Some(second.join().unwrap());
                 first
@@ -548,7 +644,11 @@ fn releases_with(api: &Api<'_>, class: u32, project: u32) -> Result<Vec<PackRele
         } else {
             load(index)?
         };
-        if page.data.len() > 50 || page.pagination.as_ref().is_some_and(|p| p.index != index) {
+        if page.data.len() > 50
+            || page.pagination.as_ref().is_some_and(|p| {
+                p.index != index || p.result_count.is_some_and(|count| count != page.data.len())
+            })
+        {
             return Err(INVALID.into());
         }
         let count = page.data.len();
@@ -601,7 +701,7 @@ fn releases_with(api: &Api<'_>, class: u32, project: u32) -> Result<Vec<PackRele
 pub fn fetch(cache: &Path, kind: &str, project: &str, version: &str) -> Result<PathBuf, String> {
     fetch_with(
         &api()?,
-        &pack::client("CurseForge"),
+        &|url| pack::client("CurseForge")(url),
         cache,
         class(kind)?,
         id(project)?,
@@ -641,6 +741,8 @@ impl Artifact {
     ) -> io::Result<()> {
         let mut hash = Sha1::new();
         pack::transfer(input, self.size, cancel, |chunk| {
+            crate::operation::checkpoint()
+                .map_err(|e| io::Error::new(io::ErrorKind::Interrupted, e))?;
             hash.update(chunk);
             output.write_all(chunk)
         })?;
@@ -671,12 +773,24 @@ impl Artifact {
         pack::directory(&folder)?;
         let path = folder.join(&self.path);
         match path.symlink_metadata() {
-            Ok(meta) if meta.is_file() => verify(&mut File::open(&path)?, &mut io::sink())?,
+            Ok(meta) if meta.is_file() => {
+                verify(&mut File::open(&path)?, &mut io::sink())?;
+                crate::operation::commit()
+                    .map_err(|e| io::Error::new(io::ErrorKind::Interrupted, e))?;
+            }
             Ok(_) => return Err(io::Error::other("Unsafe CurseForge cache entry")),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 let mut staged = NamedTempFile::new_in(folder)?;
+                crate::operation::checkpoint()
+                    .map_err(|e| io::Error::new(io::ErrorKind::Interrupted, e))?;
+                crate::network::refresh().map_err(io::Error::other)?;
+                if crate::download::offline() {
+                    return Err(io::Error::other("CurseForge downloads are offline"));
+                }
                 let body = get(&self.url).map_err(io::Error::other)?;
                 verify(&mut body.into_reader(), &mut staged)?;
+                crate::operation::commit()
+                    .map_err(|e| io::Error::new(io::ErrorKind::Interrupted, e))?;
                 staged.persist_noclobber(&path).map_err(|e| e.error)?;
             }
             Err(e) => return Err(e),

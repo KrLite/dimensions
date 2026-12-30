@@ -1,8 +1,10 @@
 //! Reserve the directory object, not an instance, a pathname, or level.dat
 //! (which Minecraft replaces). Nothing is created in the save or its parent.
 use crate::{preferences::checked_metadata, worlds};
+#[cfg(any(test, unix))]
+use std::fs;
 use std::{
-    fs::{self, File},
+    fs::File,
     io::{self, ErrorKind},
     path::Path,
 };
@@ -76,7 +78,7 @@ fn marker(path: &Path) -> io::Result<bool> {
     }
 }
 
-fn reserve(path: &Path) -> io::Result<Option<File>> {
+pub(super) fn reserve(path: &Path) -> io::Result<Option<File>> {
     if !worlds::metadata(path)?.is_dir() {
         return Ok(None);
     }
@@ -95,6 +97,7 @@ fn reserve(path: &Path) -> io::Result<Option<File>> {
     Ok(Some(lease))
 }
 
+#[cfg(test)]
 pub(super) fn for_game(game: &Path) -> io::Result<Vec<File>> {
     if !checked_metadata(game)?.is_dir() {
         return Err(io::Error::other("Invalid game directory"));
@@ -149,6 +152,10 @@ mod tests {
 
     #[test]
     fn readers_share_but_exclude_launch_and_delete_through_aliases() {
+        #[cfg(unix)]
+        if !super::super::in_lock_test_child() {
+            return;
+        }
         let game = tempfile::tempdir().unwrap();
         let world = save(game.path(), "Valley");
         let alias = game.path().join("saves/./Valley");
@@ -170,6 +177,10 @@ mod tests {
 
     #[test]
     fn lease_follows_directory_between_instances_not_name_or_level_file() {
+        #[cfg(unix)]
+        if !super::super::in_lock_test_child() {
+            return;
+        }
         let root = tempfile::tempdir().unwrap();
         let a = root.path().join("one");
         let b = root.path().join("two");
@@ -192,6 +203,10 @@ mod tests {
 
     #[test]
     fn reserves_all_menu_candidates_without_touching_native_locks() {
+        #[cfg(unix)]
+        if !super::super::in_lock_test_child() {
+            return;
+        }
         let game = tempfile::tempdir().unwrap();
         let game = game.path();
         assert!(for_game(game).unwrap().is_empty());
@@ -228,6 +243,10 @@ mod tests {
 
     #[test]
     fn malformed_storage_and_session_only_saves_fail_closed() {
+        #[cfg(unix)]
+        if !super::super::in_lock_test_child() {
+            return;
+        }
         let game = tempfile::tempdir().unwrap();
         let game = game.path();
         fs::write(game.join("saves"), b"wrong type").unwrap();

@@ -1,30 +1,19 @@
 part of 'main.dart';
 
-String _size(int bytes) {
-  const units = ['B', 'KiB', 'MiB', 'GiB'];
-  var value = bytes.toDouble();
-  var index = 0;
-  while (value >= 1024 && index < units.length - 1) {
-    value /= 1024;
-    index++;
-  }
-  return '${value.toStringAsFixed(index == 0 ? 0 : 1)} ${units[index]}';
-}
-
-String _transferSummary(GameSession session) {
+String _transferSummary(GameSession session, {bool includeCount = true}) {
   final p = session.progress!;
-  final remaining = _size(p.remaining);
   return [
-    '${p.verified} / ${p.total}',
-    if (p.remaining > 0) t.transfers.remainingSize(remaining: remaining),
+    if (includeCount) '${p.verified} / ${p.total}',
+    if (p.remaining > 0)
+      t.transfers.remainingSize(remaining: transferSize(p.remaining)),
     if (session.preparing && session.stopping == null && p.speed > 0)
-      t.transfers.verifiedSpeed(speed: _size(p.speed)),
+      t.transfers.verifiedSpeed(speed: transferSize(p.speed)),
   ].join(t.common.listSeparator);
 }
 
 extension _SessionControls on _WorkspaceState {
   Widget sessionTitle(GameSession session) {
-    final title = Text(
+    return Text(
       session.title,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
@@ -34,61 +23,34 @@ extension _SessionControls on _WorkspaceState {
         fontWeight: FontWeight.bold,
       ),
     );
-    if (!session.development || tabs.clients.length == 1) return title;
-    return PopupAnchor(
-      bare: true,
-      placement: PopupPlacement.overAnchorStart,
-      targetBuilder: (open) => Semantics(
-        hint: t.common.switchClient,
-        child: PressSurface(
-          fill: const Color(0x00000000),
-          shape: AppShape.all(8),
-          onPressed: open,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 6,
-            children: [
-              Flexible(child: title),
-              const GlyphIcon(
-                Glyphs.chevronDown,
-                color: Color(0xffffffff),
-                size: 20,
-              ),
-            ],
-          ),
-        ),
-      ),
-      popupBuilder: (_) => PopupMenu(
-        items: [
-          for (final client in tabs.clients)
-            PopupMenuItem(
-              label: client.title,
-              subtitle: client.indicator,
-              checked: client == session,
-              onPressed: () => go(client),
-            ),
-        ],
-      ),
-    );
   }
 
-  Widget gameControls(GameSession session) {
+  List<Widget> gameControls(GameSession session) {
+    if (session.temporarilyUnconfirmed) {
+      return [
+        TransferAction(
+          t.transfers.recheck,
+          FontAwesomeIcons.rotate,
+          onPressed: recheckSessions,
+        ),
+      ];
+    }
     final pid = session.gamePid;
-    return Wrap(
-      spacing: 12,
-      children: [
-        FilledButton(
-          onPressed: pid == null ? null : () => windowAction(session, pid),
-          child: Text(t.transfers.showGame),
-        ),
-        TextButton(
-          onPressed: pid == null
-              ? null
-              : () => windowAction(session, pid, closeGame: true),
-          child: Text(t.transfers.requestQuitGame),
-        ),
-      ],
-    );
+    return [
+      TransferAction(
+        t.transfers.requestQuitGame,
+        FontAwesomeIcons.powerOff,
+        secondary: true,
+        onPressed: pid == null
+            ? null
+            : () => windowAction(session, pid, closeGame: true),
+      ),
+      TransferAction(
+        t.transfers.showGame,
+        FontAwesomeIcons.gamepad,
+        onPressed: pid == null ? null : () => windowAction(session, pid),
+      ),
+    ];
   }
 
   Future<void> windowAction(
@@ -119,18 +81,11 @@ extension _SessionControls on _WorkspaceState {
     }
     await guard(() async {
       const channel = MethodChannel('dev.krlite.dimensions/game-window');
-      final recovered = session.recovered;
-      if (recovered != null) {
-        final active = await runningGames(preview: _preview);
-        if (!mounted ||
-            !tabs.ownsGame(session, pid) ||
-            !active.contains(recovered)) {
-          return;
-        }
-      }
+      final verified = await tabs.verifyWindow(session, pid);
+      if (!mounted || verified == null || !tabs.ownsGame(session, pid)) return;
       final accepted = await channel.invokeMethod<bool>(
         closeGame ? 'close' : 'focus',
-        recovered == null ? pid : [pid, recovered.started],
+        [pid, verified.started],
       );
       if (accepted != true && mounted && tabs.ownsGame(session, pid)) {
         throw t.transfers.gameWindowUnavailable;
@@ -138,19 +93,84 @@ extension _SessionControls on _WorkspaceState {
     });
   }
 
-  Widget restartButton(GameSession session, {bool filled = false}) {
-    final enabled = tabs.canRestart(session);
-    final key = ValueKey((session.paused, enabled));
-    final label = Text(session.paused ? t.transfers.resume : t.common.retry);
-    final onPressed = enabled ? () => restart(session) : null;
-    return filled
-        ? FilledButton(key: key, onPressed: onPressed, child: label)
-        : TextButton(key: key, onPressed: onPressed, child: label);
+  Widget restartButton(GameSession session) => TransferAction(
+    session.paused ? t.transfers.resume : t.common.retry,
+    session.paused ? FontAwesomeIcons.play : FontAwesomeIcons.arrowRotateRight,
+    onPressed: tabs.canRestart(session) ? () => restart(session) : null,
+  );
+
+  Widget sessionCard(GameSession session) {
+    final locked = session.running || session.temporarilyUnconfirmed;
+    final failed = session.failure != null;
+    final progress = session.progress;
+    final showProgress =
+        !locked && !failed && progress != null && progress.total > 0;
+    final summary = showProgress
+        ? _transferSummary(session, includeCount: false)
+        : '';
+    final canStop = session.stopping == null && !locked;
+    return TransferCard(
+      icon: InstanceIcon(
+        libraryKey.currentState?.layouts[session.row.id]?.icon ?? 'grass',
+        preview: _preview,
+        size: TransferCard.iconSize,
+      ),
+      title: session.title,
+      status: session.stageText,
+      failed: failed,
+      count: showProgress ? '${progress.verified} / ${progress.total}' : null,
+      onDetails: () => go(session, showClient: false),
+      onPause: canStop && session.canPause
+          ? () => stop(session, SessionStop.pause)
+          : null,
+      onCancel: !canStop
+          ? null
+          : session.queued
+          ? () => close(session)
+          : session.canCancel
+          ? () => stop(session, SessionStop.cancel)
+          : null,
+      body: failed
+          ? MarqueeLine(
+              session.failure!,
+              style: AppTextStyle.footnote.of(context),
+            )
+          : showProgress
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 8,
+              children: [
+                LinearProgressIndicator(
+                  value: progress.verified / progress.total,
+                ),
+                if (summary.isNotEmpty)
+                  MarqueeLine(
+                    summary,
+                    style: AppTextStyle.footnote.of(context),
+                  ),
+              ],
+            )
+          : null,
+      actions: [
+        if (locked)
+          ...gameControls(session)
+        else ...[
+          if (session.removable && !session.queued)
+            TransferAction(
+              t.common.remove,
+              FontAwesomeIcons.trashCan,
+              secondary: true,
+              onPressed: () => close(session),
+            ),
+          if (failed || session.paused) restartButton(session),
+        ],
+      ],
+    );
   }
 
   Widget downloads() {
-    if (transfers.jobs.isEmpty && tabs.sessions.isEmpty && completed.isEmpty) {
-      return Center(child: Text(t.transfers.noDownloads));
+    if (transfers.jobs.isEmpty && tabs.sessions.isEmpty) {
+      return EmptyState(t.transfers.noDownloads, icon: downloadGlyph);
     }
     return Align(
       alignment: Alignment.topCenter,
@@ -164,81 +184,8 @@ extension _SessionControls on _WorkspaceState {
               Padding(
                 key: ObjectKey(session),
                 padding: const EdgeInsets.only(bottom: 10),
-                child: Card(
-                  inert: true,
-                  isError: session.failure != null,
-                  child: Column(
-                    children: [
-                      ListRow(
-                        title: Text(
-                          session.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        subtitle: Text(session.stageText),
-                        trailing: session.running
-                            ? null
-                            : TextButton(
-                                onPressed: () => go(session),
-                                child: Text(t.common.details),
-                              ),
-                      ),
-                      if (session.running)
-                        gameControls(session)
-                      else ...[
-                        if (session.progress case final event?
-                            when session.failure == null && event.total > 0)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
-                            child: Column(
-                              spacing: 8,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                LinearProgressIndicator(
-                                  value: event.verified / event.total,
-                                ),
-                                Text(_transferSummary(session)),
-                              ],
-                            ),
-                          ),
-                        Wrap(
-                          spacing: 12,
-                          children: [
-                            if (session.failure != null || session.paused)
-                              restartButton(session)
-                            else if (session.canPause &&
-                                session.stopping == null)
-                              TextButton(
-                                key: const ValueKey('pause'),
-                                onPressed: () =>
-                                    stop(session, SessionStop.pause),
-                                child: Text(t.common.pause),
-                              ),
-                            if (session.removable)
-                              TextButton(
-                                onPressed: () => close(session),
-                                child: Text(
-                                  session.queued
-                                      ? t.common.cancel
-                                      : t.common.remove,
-                                ),
-                              )
-                            else if (session.canCancel &&
-                                session.stopping == null)
-                              TextButton(
-                                onPressed: () =>
-                                    stop(session, SessionStop.cancel),
-                                child: Text(t.common.cancel),
-                              ),
-                          ],
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
+                child: sessionCard(session),
               ),
-            for (final name in completed)
-              ListRow(title: Text(name), trailing: Text(t.transfers.verified)),
           ],
         ),
       ),

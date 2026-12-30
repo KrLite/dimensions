@@ -71,6 +71,7 @@ class MainFlutterWindow: NSWindow {
     toolbar = NSToolbar(identifier: "DimensionsWorkspace")
     toolbar?.displayMode = .iconOnly
     self.contentViewController = flutterViewController
+    contentMinSize = NSSize(width: 800, height: 600)
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)

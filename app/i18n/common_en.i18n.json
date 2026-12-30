@@ -50,7 +50,6 @@
   "sort": "Sort",
   "stepProgress": "Step ${number: int} of ${count: int}, ${label: String}",
   "submit": "Submit",
-  "switchClient": "Switch client",
   "vanilla": "Vanilla",
   "world": "World"
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dimensions/group_combo.dart';
+import 'package:dimensions/menu_surface.dart';
 import 'package:dimensions/strings.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -46,6 +47,106 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+  }
+
+  for (final hasFields in [false, true]) {
+    testWidgets('alert matches creation field (hasFields: $hasFields)', (
+      tester,
+    ) async {
+      final field = find.byType(InputDecorator);
+      const slot = ValueKey('group slot');
+      const groups = ['Cedar'];
+
+      void checkField() {
+        final context = tester.element(field);
+        final decoration = tester
+            .widget<InputDecorator>(field)
+            .decoration
+            .applyDefaults(InputDecorationTheme.of(context));
+        expect(
+          tester.getSize(field).width,
+          tester.getSize(find.byKey(slot)).width,
+        );
+        expect(decoration.filled, isTrue);
+        expect(
+          decoration.fillColor,
+          context.colorScheme.surfaceContainerHighest,
+        );
+        final idle = decoration.enabledBorder! as AppInputBorder;
+        final focused = decoration.focusedBorder! as AppInputBorder;
+        expect(idle.borderRadius, AppRadius.full);
+        expect(idle.borderSide, BorderSide.none);
+        expect(focused.borderRadius, idle.borderRadius);
+        expect(
+          focused.borderSide,
+          BorderSide(color: context.colorScheme.primary, width: 2),
+        );
+      }
+
+      await show(
+        tester,
+        Builder(
+          builder: (context) => FilledInputTheme(
+            fillColor: context.colorScheme.surfaceContainerHighest,
+            child: SizedBox(
+              key: slot,
+              width: double.infinity,
+              child: combo(groups),
+            ),
+          ),
+        ),
+      );
+      checkField();
+      final height = tester.getSize(field).height;
+      final inset = tester.getTopLeft(editor) - tester.getTopLeft(field);
+
+      const host = ValueKey('dialog host');
+      await show(tester, const SizedBox.shrink(key: host));
+      unawaited(
+        showFloatingDialog<void>(
+          context: tester.element(find.byKey(host)),
+          child: AlertDialog(
+            title: t.library.moveToGroup,
+            hasFields: hasFields,
+            child: SizedBox(key: slot, width: 420, child: combo(groups)),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      final menu = find.byType(MenuSurface);
+      void checkAnchor() {
+        expect(
+          tester.getTopLeft(menu),
+          offsetMoreOrLessEquals(
+            tester.getBottomLeft(field) + const Offset(0, 4),
+          ),
+        );
+        expect(
+          tester.getTopRight(menu),
+          offsetMoreOrLessEquals(
+            tester.getBottomRight(field) + const Offset(0, 4),
+          ),
+        );
+      }
+
+      await tester.pump();
+      checkAnchor();
+      await tester.pumpAndSettle();
+      checkAnchor();
+      checkField();
+      expect(tester.getSize(field).height, height);
+      expect(
+        tester.getTopLeft(editor) - tester.getTopLeft(field),
+        offsetMoreOrLessEquals(inset),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(menu, findsNothing);
+      expect(controller.text, 'Cedar');
+      expect(submitted, isEmpty);
+    });
   }
 
   testWidgets('chevron shows all trimmed names outside the scroll clip', (

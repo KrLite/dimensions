@@ -1,19 +1,22 @@
+import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:auto_scroll_text/auto_scroll_text.dart';
 import 'package:flutter/widgets.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:intl/intl.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import 'edge_fade.dart';
 import 'filtered_list.dart';
-import 'identity.dart';
+import 'menu_surface.dart';
 import 'pack_body.dart';
+import 'pack_media.dart';
 import 'selection.dart';
 import 'src/rust/api.dart';
 import 'strings.dart';
 
+const _tagIconSize = 14.0;
 const downloadGlyph = Glyph([
   GlyphPath(
     'M12 3 V15 M7 10 L12 15 L17 10 M4 15 V18 Q4 21 7 21 H17 Q20 21 20 18 V15',
@@ -67,7 +70,7 @@ class _Downloads extends StatelessWidget {
             children: [
               GlyphIcon(
                 downloadGlyph,
-                size: 14,
+                size: _tagIconSize,
                 color: colors.onSurfaceVariant,
               ),
               Text(
@@ -98,6 +101,7 @@ class PackResults extends StatelessWidget {
     required this.footer,
     required this.scroll,
     required this.details,
+    this.preview = false,
   });
   final Future<PackDetails> Function(String) details;
   final ScrollController scroll;
@@ -105,36 +109,20 @@ class PackResults extends StatelessWidget {
   final PackProject selected;
   final ValueChanged<PackProject> choose;
   final bool curseforge;
+  final bool preview;
   final ValueChanged<String> open;
   final Widget? footer;
 
-  Widget _icon(PackProject item, double size) {
-    final url = item.iconUrl;
-    Widget fallback() => Image.asset(
-      curseforge ? 'assets/icons/curseforge.png' : 'assets/icons/book.png',
-      width: size,
-      height: size,
-      fit: BoxFit.contain,
-      color: curseforge ? const Color(0xfff16436) : null,
-    );
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(size * .2),
-      child: url == null
-          ? fallback()
-          : Image.network(
-              url,
-              width: size,
-              height: size,
-              cacheWidth: 192,
-              fit: BoxFit.contain,
-              excludeFromSemantics: true,
-              errorBuilder: (_, _, _) => fallback(),
-            ),
-    );
-  }
+  Widget _icon(PackProject item, double size, PackMedia media) => _PackIcon(
+    url: item.iconUrl,
+    size: size,
+    curseforge: curseforge,
+    media: media,
+  );
 
   @override
   Widget build(BuildContext context) {
+    final media = PackMedia(preview: preview);
     final colors = context.colorScheme;
     final titleStyle = context.listTitleStyle;
     final scale = MediaQuery.textScalerOf(context);
@@ -161,7 +149,7 @@ class PackResults extends StatelessWidget {
             child: Row(
               spacing: 12,
               children: [
-                _icon(item, side),
+                _icon(item, side, media),
                 Expanded(
                   child: Stack(
                     fit: StackFit.expand,
@@ -222,14 +210,19 @@ class PackResults extends StatelessWidget {
                 _ProjectLink(
                   item: selected,
                   open: open,
-                  child: _icon(selected, 72),
+                  child: _icon(selected, 72, media),
                 ),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     spacing: 6,
                     children: [
-                      _Title(selected.title),
+                      MarqueeLine(
+                        selected.title,
+                        style: AppTextStyle.headline
+                            .of(context, emphasized: true)
+                            .copyWith(fontSize: 20),
+                      ),
                       Row(
                         spacing: 8,
                         children: [
@@ -261,6 +254,7 @@ class PackResults extends StatelessWidget {
                     ? PackBody(
                         body: data.body,
                         curseforge: curseforge,
+                        media: media,
                         open: open,
                       )
                     : Column(
@@ -317,12 +311,87 @@ class PackResults extends StatelessWidget {
     if (url == null) return label;
     return Tooltip(
       message: t.modpacks.openAuthorPage,
-      child: PressSurface(
+      child: ChoiceSurface(
         shape: AppShape.sm,
         fill: const Color(0x00000000),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         onPressed: () => open(url),
         child: label,
+      ),
+    );
+  }
+}
+
+class _PackIcon extends StatefulWidget {
+  const _PackIcon({
+    required this.url,
+    required this.size,
+    required this.curseforge,
+    required this.media,
+  });
+
+  final String? url;
+  final double size;
+  final bool curseforge;
+  final PackMedia media;
+
+  @override
+  State<_PackIcon> createState() => _PackIconState();
+}
+
+class _PackIconState extends State<_PackIcon> {
+  Future<File?>? file;
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  @override
+  void didUpdateWidget(_PackIcon oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url ||
+        oldWidget.media.preview != widget.media.preview) {
+      load();
+    }
+  }
+
+  void load() {
+    final url = widget.url;
+    file = url == null ? null : widget.media.file(url, 'icon');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    Widget fallback() => Image.asset(
+      widget.curseforge
+          ? 'assets/icons/curseforge.png'
+          : 'assets/icons/book.png',
+      width: widget.size,
+      height: widget.size,
+      fit: BoxFit.contain,
+      color: widget.curseforge ? const Color(0xfff16436) : null,
+    );
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(widget.size * .2),
+      child: FutureBuilder<File?>(
+        future: file,
+        builder: (_, snapshot) {
+          final local = snapshot.data;
+          return local == null
+              ? fallback()
+              : Image.file(
+                  local,
+                  width: widget.size,
+                  height: widget.size,
+                  cacheWidth: 192,
+                  fit: BoxFit.contain,
+                  excludeFromSemantics: true,
+                  errorBuilder: (_, _, _) => fallback(),
+                );
+        },
       ),
     );
   }
@@ -389,14 +458,18 @@ class _Links extends StatelessWidget {
     final label = t.modpacks.projectLinks;
     return Tooltip(
       message: label,
-      child: PressSurface(
+      child: ChoiceSurface(
         fill: context.colorScheme.surfaceContainerHighest,
         shape: AppShape.all(7),
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-        child: GlyphIcon(
-          Glyphs.more,
-          size: 18,
-          color: context.colorScheme.onSurfaceVariant,
+        child: SizedBox.square(
+          dimension: 24,
+          child: Center(
+            child: GlyphIcon(
+              Glyphs.more,
+              size: _tagIconSize,
+              color: context.colorScheme.onSurfaceVariant,
+            ),
+          ),
         ),
         onPressed: () async {
           final target = await Navigator.of(context).push(
@@ -408,10 +481,7 @@ class _Links extends StatelessWidget {
                 final box = context.findRenderObject()! as RenderBox;
                 return box.localToGlobal(Offset.zero) & box.size;
               },
-              builder: (menu) => Surface(
-                shape: AppShape.lg,
-                color: SurfaceLevel.card.colorOf(menu.colorScheme),
-                clipBehavior: Clip.antiAlias,
+              builder: (menu) => MenuSurface(
                 child: SizedBox(
                   width: 220,
                   child: SingleChildScrollView(
@@ -424,7 +494,7 @@ class _Links extends StatelessWidget {
                           Builder(
                             builder: (context) {
                               final (icon, text, subtitle) = _display(link);
-                              return PressSurface(
+                              return ChoiceSurface(
                                 shape: AppShape.md,
                                 fill: const Color(0x00000000),
                                 onPressed: () => Navigator.pop(menu, link.url),
@@ -461,36 +531,6 @@ class _Links extends StatelessWidget {
           if (context.mounted && target != null) open(target);
         },
       ),
-    );
-  }
-}
-
-class _Title extends StatelessWidget {
-  const _Title(this.value);
-  final String value;
-  @override
-  Widget build(BuildContext context) {
-    final style = AppTextStyle.headline
-        .of(context, emphasized: true)
-        .copyWith(fontSize: 20);
-    return Tooltip(
-      message: value,
-      child: context.disableAnimations
-          ? Text(
-              value,
-              style: style,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            )
-          : AutoScrollText(
-              value.replaceAll('\n', ' '),
-              style: style,
-              mode: AutoScrollTextMode.bouncing,
-              velocity: const Velocity(pixelsPerSecond: Offset(38, 0)),
-              delayBefore: const Duration(milliseconds: 1200),
-              pauseAtEnd: const Duration(milliseconds: 1200),
-              pauseBetween: const Duration(seconds: 2),
-            ),
     );
   }
 }

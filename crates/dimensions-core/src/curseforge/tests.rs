@@ -109,6 +109,159 @@ fn filtered_modpacks_use_platform_ids_and_only_official_links() {
 }
 
 #[test]
+fn page_cursor_uses_platform_counts_before_filtering_and_stops_at_limit() {
+    let api = |path: &str, _: Option<&Value>| {
+        let args: HashMap<_, _> =
+            url::form_urlencoded::parse(path.split_once('?').unwrap().1.as_bytes()).collect();
+        let index = args["index"].parse::<usize>().unwrap();
+        let count = if index == 9_990 { 10 } else { 30 };
+        let rows = (0..count)
+            .map(|_| {
+                let mut wrong = project(MODPACK);
+                wrong["gameId"] = json!(1);
+                wrong
+            })
+            .collect::<Vec<_>>();
+        Ok(Body::builder().data(
+            json!({"data":rows,"pagination":{"index":index,"resultCount":count,"totalCount":10_500}})
+                .to_string(),
+        ))
+    };
+    let first = search_page_with(&api, MODPACK, "", 0).unwrap();
+    assert!(first.projects.is_empty());
+    assert_eq!(first.next_offset, Some(30));
+    let last = search_page_with(&api, MODPACK, "", 9_990).unwrap();
+    assert!(last.projects.is_empty());
+    assert_eq!(last.next_offset, None);
+    let past = search_page_with(
+        &|_, _| panic!("10,000 cursor requested network"),
+        MODPACK,
+        "",
+        10_000,
+    )
+    .unwrap();
+    assert!(past.projects.is_empty());
+    assert_eq!(past.next_offset, None);
+}
+
+#[test]
+fn offline_curseforge_fails_closed_without_requests() {
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    crate::download::cache_only(true, || {
+        assert!(
+            search_page_with(
+                &|_, _| {
+                    calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    Ok(body(json!([])))
+                },
+                MODPACK,
+                "",
+                0,
+            )
+            .is_err()
+        );
+    });
+    assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 0);
+}
+
+#[test]
+fn cancelled_resolution_and_stream_make_no_further_requests() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let cancel = AtomicBool::new(true);
+    let calls = AtomicUsize::new(0);
+    let pins = [Reference {
+        project: 7,
+        file: 20,
+        required: true,
+    }];
+    assert!(
+        resolve_with(
+            &|_, _| {
+                calls.fetch_add(1, Ordering::Relaxed);
+                Ok(body(json!([])))
+            },
+            &pins,
+            &cancel,
+        )
+        .is_err()
+    );
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+
+    let artifact = Artifact {
+        path: "A.jar".into(),
+        size: 3,
+        sha1: format!("{:x}", Sha1::digest(b"abc")),
+        url: URL.into(),
+    };
+    assert_eq!(
+        artifact
+            .verify(&b"abc"[..], io::sink(), &cancel)
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::Interrupted
+    );
+    cancel.store(false, Ordering::Relaxed);
+    artifact.verify(&b"abc"[..], io::sink(), &cancel).unwrap();
+}
+
+#[test]
+fn operation_cancellation_during_curseforge_stream_never_publishes() {
+    use std::io::Cursor;
+
+    struct CancelReader {
+        root: PathBuf,
+        id: String,
+        bytes: Cursor<&'static [u8]>,
+    }
+    impl Read for CancelReader {
+        fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
+            let count = self.bytes.read(output)?;
+            if count != 0 {
+                crate::operation::cancel(&self.root, &self.id);
+            }
+            Ok(count)
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let cache = root.path().join("cache");
+    let operation = crate::operation::Operation::begin(root.path(), "archive");
+    let id = operation.id().to_owned();
+    let requests = std::cell::Cell::new(0);
+    let result = operation.run(|| {
+        fetch_with(
+            &catalog(project(MOD), file()),
+            &|url| {
+                assert_eq!(url, URL);
+                requests.set(requests.get() + 1);
+                Ok(Body::builder().reader(CancelReader {
+                    root: root.path().to_owned(),
+                    id: id.clone(),
+                    bytes: Cursor::new(b"abc"),
+                }))
+            },
+            &cache,
+            MOD,
+            7,
+            20,
+        )
+    });
+    assert!(result.unwrap_err().contains(crate::operation::CANCELLED));
+    assert_eq!(requests.get(), 1);
+    let folder = cache.join("curseforge");
+    assert!(
+        !folder.exists()
+            || fs::read_dir(folder)
+                .unwrap()
+                .all(|entry| fs::read_dir(entry.unwrap().path())
+                    .unwrap()
+                    .next()
+                    .is_none())
+    );
+}
+
+#[test]
 fn search_prefers_trusted_thumbnails_and_falls_back_to_the_logo() {
     let thumb = "https://media.forgecdn.net/avatars/thumbnails/1/2/icon.png";
     let full = "https://mediafilez.forgecdn.net/avatars/1/2/icon.png";

@@ -273,10 +273,10 @@ pub fn restore(root: &Path, removal_id: &str) -> Result<Receipt, String> {
     let live = instances.join(&filename);
     let held = dir.join(filename);
     if !row.archived
-        || migration::development(root, &row)?.is_some()
+        || migration::legacy_player(root, &row)?
         || optional(&live).map_err(message)?.is_some()
     {
-        return Err("Cannot restore over an existing or development instance".into());
+        return Err("Cannot restore over an existing or legacy temporary instance".into());
     }
     let game = games.join(id);
     let hidden = hidden_game(&games, removal_id);

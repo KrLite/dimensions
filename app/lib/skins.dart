@@ -100,14 +100,6 @@ class _SkinFaceState extends State<_SkinFace> {
   );
 }
 
-const _picture = Glyph([
-  GlyphPath(
-    'M6 4 H18 Q21 4 21 7 V17 Q21 20 18 20 H6 Q3 20 3 17 V7 Q3 4 6 4 Z M3 17 L9 11 L14 16 L17 13 L21 17',
-    role: GlyphRole.line,
-  ),
-  GlyphCircle(15.5, 8.5, 1.5, role: GlyphRole.line),
-]);
-
 class _SkinPicker extends StatefulWidget {
   const _SkinPicker({required this.id, required this.initial});
   final String id;
@@ -190,12 +182,14 @@ class _SkinPickerState extends State<_SkinPicker> {
       error = null;
     });
     try {
-      final next = await setOfflineSkin(
-        preview: _preview,
-        id: widget.id,
-        name: name,
-        slim: slim,
-        path: name.isEmpty ? upload : null,
+      final next = await pendingWrites.run(
+        () => setOfflineSkin(
+          preview: _preview,
+          id: widget.id,
+          name: name,
+          slim: slim,
+          path: name.isEmpty ? upload : null,
+        ),
       );
       if (next.path != null && upload != null) {
         await _skinProvider(next).evict();
@@ -336,7 +330,7 @@ class _SkinPickerState extends State<_SkinPicker> {
                                   flex: 2,
                                   child: TextButton.icon(
                                     onPressed: choose,
-                                    icon: const GlyphIcon(_picture, size: 18),
+                                    icon: const LocalImageIcon(),
                                     label: Text(t.skins.choosePng),
                                   ),
                                 ),

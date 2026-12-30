@@ -1,9 +1,8 @@
 use std::{collections::BTreeMap, path::Path};
 
 use crate::download::{self, Artifact};
-use crate::network::metadata_agent;
 use serde::{Deserialize, Serialize};
-use ureq::{Agent, Body, http::Response};
+use ureq::{Body, http::Response};
 
 mod cache;
 mod meta;
@@ -118,22 +117,17 @@ impl Pin {
                 .is_none_or(|pin| pin == (self.size, self.sha1.as_str()))
     }
 
-    fn fetch(agent: &Agent, module: &str, version: &str) -> Result<Self, String> {
+    fn fetch(module: &str, version: &str) -> Result<Self, String> {
         if let Some(pin) = Self::known(module, version) {
             return Ok(pin);
         }
         let url = format!("{MAVEN}/{}", path(module, version));
-        let sha1 = get(agent, &format!("{url}.sha1"), 128)?;
+        let sha1 = get(&format!("{url}.sha1"), 128)?;
         let sha1 = std::str::from_utf8(&sha1).map_err(|_| INVALID)?.trim();
         if !valid_sha1(sha1) {
             return Err(format!("Invalid Fabric SHA-1: {module}:{version}"));
         }
-        let response = response(
-            agent
-                .head(&url)
-                .header("Accept-Encoding", "identity")
-                .call(),
-        )?;
+        let response = response(crate::network::metadata_head(&url))?;
         let size = response
             .headers()
             .get("content-length")
@@ -194,8 +188,8 @@ fn response(result: Result<Response<Body>, ureq::Error>) -> Result<Response<Body
     Ok(response)
 }
 
-fn get(agent: &Agent, url: &str, limit: u64) -> Result<Vec<u8>, String> {
-    response(agent.get(url).call())?
+fn get(url: &str, limit: u64) -> Result<Vec<u8>, String> {
+    response(crate::network::metadata_get(url))?
         .body_mut()
         .with_config()
         .limit(limit)
@@ -239,11 +233,7 @@ pub fn versions(cache: &Path, game: &str) -> Result<Vec<String>, String> {
     let mut versions = if download::offline() {
         cache::versions(cache, target)?
     } else {
-        let bytes = get(
-            &metadata_agent(),
-            &format!("{META}/{game}"),
-            4 * 1024 * 1024,
-        )?;
+        let bytes = get(&format!("{META}/{game}"), 4 * 1024 * 1024)?;
         meta::versions(target, &bytes)?
     };
     if pinned(game) {
@@ -276,15 +266,15 @@ pub fn resolve(cache: &Path, game: &str, loader: &str) -> Result<Vec<Artifact>, 
             "Fabric {loader} for Minecraft {game} is not cached"
         ));
     }
-    let agent = metadata_agent();
-    let bytes = get(&agent, &format!("{META}/{game}/{loader}"), MAX_PROFILE)?;
+    let bytes = get(&format!("{META}/{game}/{loader}"), MAX_PROFILE)?;
     let meta = Meta::parse(&bytes, target, loader)?;
     let profile = Profile {
         game,
         meta,
-        loader: Pin::fetch(&agent, LOADER, loader)?,
-        intermediary: Pin::fetch(&agent, INTERMEDIARY, target.mappings)?,
+        loader: Pin::fetch(LOADER, loader)?,
+        intermediary: Pin::fetch(INTERMEDIARY, target.mappings)?,
     };
+    crate::operation::checkpoint()?;
     cache::store(&file, &profile).map_err(|e| e.to_string())?;
     Ok(profile.files(target, loader))
 }
@@ -295,6 +285,18 @@ mod profiles;
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[cfg(unix)]
+    #[test]
+    fn shared_profile_file_is_not_treated_as_repairable_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::NamedTempFile::new().unwrap();
+        let path = dir.path().join("fabric/1.21.11/0.20.1.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::hard_link(outside.path(), path).unwrap();
+        let error = download::cache_only(true, || versions(dir.path(), "1.21.11")).unwrap_err();
+        assert!(error.contains("shared"), "{error}");
+    }
 
     #[test]
     fn loader_classpath_includes_obfuscated_client_mappings() {

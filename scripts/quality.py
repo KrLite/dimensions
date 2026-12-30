@@ -79,6 +79,11 @@ def check_flutter(app, version, changes):
     check_strings(app)
     run(app, "flutter", "analyze", "--no-pub", "--fatal-infos")
     run(app, "flutter", "test", "--no-pub", *test_targets(app, changes))
+    if os.name == "posix" and (not changes or any(p.startswith((
+        "app/lib/src/rust/", "app/rust/", "app/tool/native_library", "app/tool/preview.dart",
+        "crates/dimensions-core/src/library", "app/lib/library", "app/lib/packs.dart",
+    )) for p in changes)):
+        run(app, "dart", "tool/native_library.dart")
 
 
 def check_diff(base):

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dimensions/main.dart';
 import 'package:dimensions/src/resource_library.dart';
 import 'package:dimensions/src/rust/api.dart';
@@ -27,6 +29,37 @@ Progress _event(Stage stage, [int pid = 0]) => Progress(
 
 Progress _running(int pid) => _event(Stage.running, pid);
 
+final class _Runtime implements SessionRuntime {
+  final launches = <StreamController<Progress>>[];
+  final stops = <Completer<bool>>[];
+  final recoveryChecks = <Completer<List<SessionRecoveryResult>>>[];
+  final recoveryTargets = <List<SessionRecoveryTarget>>[];
+
+  @override
+  Stream<Progress> launchEvents(GameSession session) {
+    final controller = StreamController<Progress>();
+    launches.add(controller);
+    return controller.stream;
+  }
+
+  @override
+  Future<bool> stop(GameSession session) {
+    final result = Completer<bool>();
+    stops.add(result);
+    return result.future;
+  }
+
+  @override
+  Future<List<SessionRecoveryResult>> recover(
+    List<SessionRecoveryTarget> targets,
+  ) {
+    recoveryTargets.add(targets);
+    final result = Completer<List<SessionRecoveryResult>>();
+    recoveryChecks.add(result);
+    return result.future;
+  }
+}
+
 void main() {
   const player = Profile(
     id: 'player',
@@ -48,18 +81,26 @@ void main() {
     requiresCopy: false,
   );
   const games = [
-    RunningGame(id: 'a', pid: 41, started: 123, demo: false),
-    RunningGame(id: 'b', pid: 42, started: 345, demo: true),
+    SessionProcess(
+      id: 'a',
+      attempt: 'attempt-a',
+      pid: 41,
+      started: 123,
+      demo: false,
+    ),
+    SessionProcess(
+      id: 'b',
+      attempt: 'attempt-b',
+      pid: 42,
+      started: 345,
+      demo: true,
+    ),
   ];
-  late List<String> started, discarded;
+  late List<String> started;
   late SessionTabs tabs;
   setUp(() {
     started = [];
-    discarded = [];
-    tabs = SessionTabs(
-      start: (session) => started.add(session.row.id),
-      discard: discarded.add,
-    );
+    tabs = SessionTabs(start: (session) => started.add(session.row.id));
   });
 
   test(
@@ -68,7 +109,8 @@ void main() {
       final game = tabs.open(_row('a'), player, false)!;
       expect(game.account, player);
       expect(game.mode, LaunchMode.online);
-      expect(tabs.open(_row('b'), player, false), isNull);
+      expect(tabs.open(_row('a'), player, false), isNull);
+      expect(tabs.focused, game);
       expect(tabs.nextRunning(reverse: false), isNull);
       tabs.progress(game, _running(0));
       expect(tabs.nextRunning(reverse: true), isNull);
@@ -91,7 +133,8 @@ void main() {
       expect(tabs.preparing, isFalse);
       expect(tabs.focused, game);
       final other = tabs.open(_row('c'), player, false)!;
-      expect(tabs.restart(install), isFalse);
+      expect(tabs.restart(install), isTrue);
+      expect(install.queued, isTrue);
       tabs.progress(
         other,
         const Progress(
@@ -105,15 +148,17 @@ void main() {
       );
       expect(other.canPause, isTrue);
       expect(other.indicator, '40%');
-      expect(other.clientStatus, '${t.sessions.checkingAssets} 40%');
+      expect(other.stageText, t.sessions.checkingAssets);
       other.stopping = SessionStop.pause;
-      expect(other.clientStatus, t.sessions.pausing);
+      expect(other.stageText, t.sessions.pausing);
       tabs.finish(other, null);
+      expect(install.preparing, isTrue);
       expect(tabs.restart(other), isTrue);
       expect(other.account, player);
       expect(other.mirror, isFalse);
-      tabs.progress(other, _running(2));
-      expect(tabs.restart(install), isTrue);
+      expect(other.queued, isTrue);
+      tabs.progress(install, _running(2));
+      expect(other.preparing, isTrue);
       expect(install.account, isNull);
       expect(install.mirror, isTrue);
       expect(tabs.restart(install), isFalse);
@@ -296,181 +341,632 @@ void main() {
     expect(tabs.focused, isNull);
     expect(tabs.open(_row('a'), player, false), isNull);
     expect(tabs.focused, first);
-    expect(discarded, isEmpty);
   });
 
   test(
-    'a queued developer retry waits for preparation and runs exactly once',
+    'ordinary sessions prepare serially and queued retries keep settings',
     () {
-      tabs.restore([_row('a'), _row('b')], games);
-      final first = tabs.sessions['a']!, second = tabs.sessions['b']!;
-      tabs.select(first);
-      final clients = [_row('one'), _row('two'), _row('three'), _row('four')];
-      tabs.enqueue(clients, null, true);
-      final one = tabs.sessions['one']!, two = tabs.sessions['two']!;
-      final three = tabs.sessions['three']!, four = tabs.sessions['four']!;
-      expect(tabs.clients, [one, two, three, four]);
-      expect(one.preparing, isTrue);
-      expect(one.demo, isTrue);
-      expect(one.account, isNull);
-      expect(two.queued, isTrue);
-      expect(two.preparing, isFalse);
-      expect(two.removable, isTrue);
-      expect(two.canPause, isFalse);
-      expect(two.clientStatus, t.sessions.queued);
-      tabs.close(three);
-      tabs.progress(one, _event(Stage.starting));
+      final first = tabs.open(_row('one'), player, true)!;
+      final second = tabs.open(_row('two'), alternate, false)!;
+      final third = tabs.open(_row('three'), player, false)!;
+      expect(first.preparing, isTrue);
+      expect(second.queued, isTrue);
+      expect(third.queued, isTrue);
       expect(started, ['one']);
-      expect(discarded, ['three']);
-      tabs.progress(one, _running(51));
-      expect(two.preparing, isTrue);
-      expect(four.queued, isTrue);
-      expect(tabs.focused, first);
-      tabs.finish(two, 'failed');
-      expect(tabs.clients.where((s) => s.failure != null), [two]);
-      expect(one.clientStatus, t.sessions.running);
-      expect(two.clientStatus, t.sessions.failed);
-      expect(four.clientStatus, t.sessions.preparing);
-      expect(tabs.select(two), isTrue);
-      expect(tabs.select(one), isTrue);
-      expect(tabs.ownsGame(one, 51), isTrue);
-      expect(tabs.restart(two), isTrue);
-      expect(tabs.restart(two), isFalse);
-      expect(tabs.clients.every((s) => s.failure == null), isTrue);
-      expect(tabs.page, two);
-      tabs.select(LauncherPage.library);
-      tabs.select(two);
-      final retry = tabs.sessions['two']!;
-      expect(retry.queued, isTrue);
-      expect(retry.development, isTrue);
-      expect(retry.row, same(clients[1]));
-      expect(retry.account, isNull);
-      expect(retry.mirror, isTrue);
-      expect(retry.demo, isTrue);
-      tabs.finish(one, null);
-      expect(retry.queued, isTrue);
-      expect(four.preparing, isTrue);
-      tabs.progress(four, _running(54));
-      expect(started, ['one', 'two', 'four', 'two']);
-      tabs.progress(retry, _running(52));
-      expect(tabs.page, two);
-      expect(tabs.nextRunning(reverse: false), four);
-      expect(tabs.nextRunning(reverse: true), second);
-      tabs.select(four);
-      expect(tabs.nextRunning(reverse: false), first);
-      expect(tabs.nextRunning(reverse: true), two);
-      tabs.select(two);
-      tabs.finish(retry, 'crash');
-      expect(retry.removable, isTrue);
-      expect(retry.running, isFalse);
-      expect(discarded, isNot(contains('two')));
-      tabs.close(retry);
-      tabs.close(two);
-      expect(discarded, ['three', 'one', 'two']);
-      expect(tabs.ownsGame(four, 54), isTrue);
-      expect(tabs.ownsGame(first, 41), isTrue);
-      expect(tabs.page, four);
-      expect(tabs.select(two), isFalse);
-      expect(tabs.ownsGame(two, 52), isFalse);
-      tabs.finish(four, null);
-      expect(tabs.page, LauncherPage.library);
-      expect(tabs.clients, isEmpty);
+
+      tabs.progress(first, _running(51));
+      expect(second.preparing, isTrue);
+      expect(started, ['one', 'two']);
+      tabs.finish(second, 'failed');
+      expect(third.preparing, isTrue);
+      expect(started, ['one', 'two', 'three']);
+      expect(tabs.restart(second), isTrue);
+      expect(second.queued, isTrue);
+      expect(second.account, alternate);
+      expect(second.mirror, isFalse);
+
+      tabs.progress(third, _running(53));
+      expect(second.preparing, isTrue);
+      expect(started, ['one', 'two', 'three', 'two']);
     },
   );
 
-  test(
-    'pausing releases preparation and cancellation discards only its client',
-    () {
-      final normal = tabs.open(_row('normal'), player, false)!;
-      tabs.enqueue([_row('left'), _row('right')], player, false);
-      final left = tabs.sessions['left']!, right = tabs.sessions['right']!;
-      for (final member in tabs.clients) {
-        expect(member.queued, isTrue);
-        expect(member.account, player);
-        expect(member.offline, isTrue);
-      }
-      tabs.progress(normal, _running(60));
-      expect(left.preparing, isTrue);
-      expect(right.queued, isTrue);
-      left.stopping = SessionStop.pause;
-      tabs.finish(left, null);
-      expect(right.preparing, isTrue);
-      expect(left.paused, isTrue);
-      expect(discarded, isEmpty);
-      expect(tabs.restart(left), isTrue);
-      expect(left.queued, isTrue);
-      right.stopping = SessionStop.cancel;
-      tabs.finish(right, 'cancelled');
-      expect(left.preparing, isTrue);
-      expect(discarded, ['right']);
-      expect(normal.running, isTrue);
-      expect(tabs.page, normal);
-      expect(left.account, player);
-      expect(left.offline, isTrue);
-      tabs.finish(left, 'failed');
-      expect(tabs.restart(left), isTrue);
-      expect(left.account, player);
-      expect(left.offline, isTrue);
-    },
-  );
-
-  test(
-    'stale disconnection cannot discard a recovered replacement process',
-    () {
-      tabs.restore([_row('b'), _row('unknown')], games, development: true);
-      final client = tabs.sessions.values.single;
-      expect(client.development, isTrue);
-      expect(tabs.ownsGame(client, 42), isTrue);
-      expect(client.demo, isTrue);
-      const replacement = RunningGame(
-        id: 'b',
-        pid: 43,
-        started: 678,
-        demo: true,
-      );
-      tabs.select(client);
-      tabs.disconnected(client, [replacement]);
-      final current = tabs.sessions['b']!;
-      expect(tabs.ownsGame(current, 43), isTrue);
-      expect(tabs.focused, current);
-      tabs.disconnected(client, [games.last]);
-      expect(tabs.ownsGame(current, 43), isTrue);
-      expect(tabs.select(client), isFalse);
-      expect(discarded, isEmpty);
-      tabs.disconnected(current, []);
-      expect(tabs.sessions, isEmpty);
-      expect(discarded, ['b']);
-      tabs.restore([_row('a')], games, development: true);
-      final local = tabs.clients.single;
-      expect(local.offline, isTrue);
-      expect(local.account, isNull);
-    },
-  );
-
-  test('offline names exclude local duplicates and invalid player names', () {
-    const accounts = [player, alternate];
-    for (final name in ['pLaYeR', 'A_0', '0123456789abcdef']) {
-      expect(offlineNameError(name, accounts), isNull, reason: name);
-    }
-    for (final name in [
-      'oThEr',
-      '',
-      'ab',
-      '0123456789abcdefg',
-      'A B',
-      'abc ',
-      'a-b',
-      '玩家1',
-    ]) {
-      expect(offlineNameError(name, accounts), isNotNull, reason: name);
-    }
+  test('pausing and cancellation release preparation to queued sessions', () {
+    final left = tabs.open(_row('left'), player, false)!;
+    final right = tabs.open(_row('right'), player, false)!;
+    tabs.progress(left, _event(Stage.assets));
+    left.stopping = SessionStop.pause;
+    tabs.finish(left, null);
+    expect(left.paused, isTrue);
+    expect(right.preparing, isTrue);
+    expect(tabs.restart(left), isTrue);
+    expect(left.queued, isTrue);
+    right.stopping = SessionStop.cancel;
+    tabs.finish(right, 'cancelled');
+    expect(tabs.sessions.containsKey('right'), isFalse);
+    expect(left.preparing, isTrue);
   });
 
-  test('client columns adapt to available width', () {
-    expect(clientColumns(4, 720), 4);
-    expect(clientColumns(3, 540), 3);
-    expect(clientColumns(4, 400), 2);
-    expect(clientColumns(2, 280), 2);
-    expect(clientColumns(4, 220), 1);
+  test('stale disconnection cannot remove a recovered replacement process', () {
+    tabs.restore([_row('b'), _row('unknown')], games);
+    final client = tabs.sessions.values.single;
+    expect(tabs.ownsGame(client, 42), isTrue);
+    expect(client.demo, isTrue);
+    const replacement = SessionProcess(
+      id: 'b',
+      attempt: 'replacement-b',
+      pid: 43,
+      started: 678,
+      demo: true,
+    );
+    tabs.select(client);
+    tabs.disconnected(client, [replacement]);
+    final current = tabs.sessions['b']!;
+    expect(tabs.ownsGame(current, 43), isTrue);
+    expect(tabs.focused, current);
+    tabs.disconnected(client, [games.last]);
+    expect(tabs.ownsGame(current, 43), isTrue);
+    expect(tabs.select(client), isFalse);
+    tabs.disconnected(current, []);
+    expect(tabs.sessions, isEmpty);
+    tabs.restore([_row('a')], games);
+    final local = tabs.sessions.values.single;
+    expect(local.mode, isNull);
+    expect(local.account, isNull);
+  });
+
+  group('session owner', () {
+    late _Runtime runtime;
+    late SessionOwner owner;
+    late List<GameSession> settled;
+    late int changes;
+
+    setUp(() {
+      runtime = _Runtime();
+      settled = [];
+      changes = 0;
+      owner = SessionOwner(
+        runtime: runtime,
+        changed: () => changes++,
+        settled: (session, _) => settled.add(session),
+        failureMessage: (failure) => failure.toString(),
+      );
+    });
+
+    test(
+      'serial preparation remains independent for 1, 2, and 4 sessions',
+      () async {
+        for (final count in [1, 2, 4]) {
+          final rows = [for (var i = 0; i < count; i++) _row('$count-$i')];
+          for (final row in rows) {
+            owner.open(row, player, false);
+          }
+          expect(runtime.launches, hasLength(1));
+          for (var i = 0; i < count; i++) {
+            final session = owner.sessions[rows[i].id]!;
+            expect(session.account, player);
+            expect(session.mode, LaunchMode.online);
+            runtime.launches[i].add(_running(100 + i));
+            await pumpEventQueue();
+            if (i + 1 < count) expect(runtime.launches, hasLength(i + 2));
+          }
+          for (final controller in runtime.launches) {
+            await controller.close();
+          }
+          await pumpEventQueue();
+          expect(owner.sessions, isEmpty);
+          runtime.launches.clear();
+        }
+      },
+    );
+
+    test('once the child is running stale preparation and another attempt cannot replace its log', () async {
+      final row = _row('owned');
+      final session = owner.open(row, player, false)!;
+      final first = runtime.launches.single;
+      const running = Progress(
+        stage: Stage.running,
+        attempt: 'same',
+        pid: 24,
+        verified: 0,
+        total: 0,
+        remaining: 0,
+        speed: 0,
+      );
+      first.add(running);
+      first.add(_event(Stage.libraries));
+      first.add(
+        const Progress(
+          stage: Stage.running,
+          attempt: 'other',
+          pid: 25,
+          verified: 0,
+          total: 0,
+          remaining: 0,
+          speed: 0,
+        ),
+      );
+      await pumpEventQueue();
+      expect(session.gamePid, 24);
+      expect(session.progress, same(running));
+      expect(session.recoveryAttempt, 'same');
+      await first.close();
+    });
+
+    test('window actions require a fresh match and rejected identity disables shortcuts', () async {
+      owner.restore([_row('a')], [games.first]);
+      final row = owner.sessions['a']!;
+      final check = owner.verifyWindow(row, 41);
+      final command = runtime.recoveryTargets.single.single;
+      runtime.recoveryChecks.single.complete([
+        SessionRecoveryResult.temporarilyUnconfirmed(command),
+      ]);
+      expect(await check, isNull);
+      expect(owner.nextRunning(reverse: false), isNull);
+      expect(owner.canRestart(row), isFalse);
+      expect(owner.canRequestStop(row, SessionStop.cancel), isFalse);
+      expect(await owner.verifyWindow(row, 41), isNull);
+      final retry = owner.checkRecovery();
+      runtime.recoveryChecks.last.complete([
+        SessionRecoveryResult.running(
+          runtime.recoveryTargets.last.single,
+          games.first,
+        ),
+      ]);
+      await retry;
+      expect(row.gamePid, 41);
+      final accepted = owner.verifyWindow(row, 41);
+      runtime.recoveryChecks.last.complete([
+        SessionRecoveryResult.running(
+          runtime.recoveryTargets.last.single,
+          games.first,
+        ),
+      ]);
+      expect(await accepted, same(games.first));
+    });
+
+    test(
+      'a disconnected stream preserves a still-owned ordinary attempt',
+      () async {
+        final row = owner.open(_row('a'), player, false)!;
+        runtime.launches.single.add(
+          const Progress(
+            stage: Stage.running,
+            pid: 41,
+            attempt: 'attempt-a',
+            total: 0,
+            verified: 0,
+            remaining: 0,
+            speed: 0,
+          ),
+        );
+        runtime.launches.single.addError('disconnected');
+        await pumpEventQueue();
+        expect(row.temporarilyUnconfirmed, isTrue);
+        final retry = owner.checkRecovery();
+        runtime.recoveryChecks.last.complete([
+          SessionRecoveryResult.running(
+            runtime.recoveryTargets.last.single,
+            games.first,
+          ),
+        ]);
+        await retry;
+        expect(row.gamePid, 41);
+        final end = owner.checkRecovery();
+        runtime.recoveryChecks.last.complete([
+          SessionRecoveryResult.ended(runtime.recoveryTargets.last.single),
+        ]);
+        await end;
+        expect(owner.sessions, isEmpty);
+      },
+    );
+
+    test('a failed follow-up cannot reopen a process already waiting on settlement', () async {
+      owner.restore([_row('a')], [games.first]);
+      final row = owner.sessions['a']!;
+      final poll = owner.checkRecovery();
+      runtime.recoveryChecks.last.complete([
+        SessionRecoveryResult.ended(
+          runtime.recoveryTargets.last.single,
+          settled: false,
+        ),
+      ]);
+      await poll;
+      final retry = owner.checkRecovery();
+      runtime.recoveryChecks.last.completeError('temporary error');
+      await expectLater(retry, throwsA('temporary error'));
+      expect(row.stageText, t.transfers.settlementPending);
+      expect(row.gamePid, isNull);
+      final stale = owner.checkRecovery();
+      runtime.recoveryChecks.last.complete([
+        SessionRecoveryResult.running(
+          runtime.recoveryTargets.last.single,
+          games.first,
+        ),
+      ]);
+      await stale;
+      expect(row.stageText, t.transfers.settlementPending);
+      expect(row.gamePid, isNull);
+      final done = owner.checkRecovery();
+      runtime.recoveryChecks.last.complete([
+        SessionRecoveryResult.ended(runtime.recoveryTargets.last.single),
+      ]);
+      await done;
+      expect(owner.sessions, isEmpty);
+    });
+
+    test(
+      'a failed stop restores controls without ending the attempt',
+      () async {
+        final session = owner.open(_row('stop'), player, false)!;
+        runtime.launches.single.add(_event(Stage.assets));
+        await pumpEventQueue();
+        final stopping = owner.requestStop(session, SessionStop.pause);
+        expect(session.stopping, SessionStop.pause);
+        runtime.stops.single.complete(false);
+        expect(await stopping, isFalse);
+        expect(session.stopping, isNull);
+        expect(session.paused, isFalse);
+        expect(owner.isCurrent(session), isTrue);
+        expect(session.canPause, isTrue);
+        expect(settled, isEmpty);
+        await runtime.launches.single.close();
+      },
+    );
+
+    test(
+      'pause, cancel and retry remain independent across queued sessions',
+      () async {
+        final left = owner.open(_row('left'), player, false)!;
+        final right = owner.open(_row('right'), player, false)!;
+        runtime.launches.single.add(_event(Stage.assets));
+        await pumpEventQueue();
+        final pause = owner.requestStop(left, SessionStop.pause);
+        runtime.stops.single.complete(true);
+        expect(await pause, isTrue);
+        await runtime.launches.first.close();
+        await pumpEventQueue();
+        expect(left.paused, isTrue);
+        expect(right.preparing, isTrue);
+        expect(runtime.launches, hasLength(2));
+
+        runtime.launches.last.add(_event(Stage.assets));
+        await pumpEventQueue();
+        final cancel = owner.requestStop(right, SessionStop.cancel);
+        runtime.stops.last.complete(true);
+        expect(await cancel, isTrue);
+        await runtime.launches[1].close();
+        await pumpEventQueue();
+        expect(owner.sessions.containsKey('right'), isFalse);
+        expect(owner.sessions['left'], same(left));
+        expect(owner.restart(left), isTrue);
+        expect(runtime.launches, hasLength(3));
+        runtime.launches.last.add(_running(93));
+        await pumpEventQueue();
+        expect(left.gamePid, 93);
+        await runtime.launches.last.close();
+      },
+    );
+
+    test(
+      'stale stop callback cannot mutate a restarted attempt on the same row',
+      () async {
+        final session = owner.open(_row('same'), player, false)!;
+        runtime.launches.single.add(_event(Stage.assets));
+        await pumpEventQueue();
+        final oldStop = owner.requestStop(session, SessionStop.pause);
+        owner.finish(session, 'failed independently');
+        expect(owner.restart(session), isTrue);
+        expect(runtime.launches, hasLength(2));
+        runtime.stops.single.complete(false);
+        expect(await oldStop, isFalse);
+        expect(session.preparing, isTrue);
+        expect(session.failure, isNull);
+        expect(session.stopping, isNull);
+        runtime.launches.first.add(_running(91));
+        await pumpEventQueue();
+        expect(session.progress, isNull);
+        runtime.launches.last.add(_running(92));
+        await pumpEventQueue();
+        expect(session.gamePid, 92);
+        await runtime.launches.first.close();
+        await runtime.launches.last.close();
+      },
+    );
+
+    test(
+      'an id-only damaged record stays blocked and remains recheckable',
+      () async {
+        final row = _row('damaged');
+        owner.restoreUnconfirmed([row], const [(id: 'damaged', attempt: null)]);
+        final session = owner.sessions['damaged']!;
+        expect(session.title, row.name);
+        expect(session.temporarilyUnconfirmed, isTrue);
+        expect(session.running, isFalse);
+        expect(session.preparing, isFalse);
+        expect(session.removable, isFalse);
+        expect(session.canPause, isFalse);
+        expect(session.canCancel, isFalse);
+        expect(session.gamePid, isNull);
+        expect(session.stageText, t.transfers.unconfirmed);
+
+        final first = owner.checkRecovery();
+        final idOnly = runtime.recoveryTargets.single.single;
+        expect(idOnly.attempt, isNull);
+        expect(idOnly.game, isNull);
+        runtime.recoveryChecks.single.complete([
+          SessionRecoveryResult.temporarilyUnconfirmed(idOnly),
+        ]);
+        await first;
+        expect(owner.sessions['damaged'], same(session));
+
+        const repaired = SessionProcess(
+          id: 'damaged',
+          attempt: 'recovered-attempt',
+          pid: 88,
+          started: 808,
+          demo: false,
+        );
+        final recheck = owner.checkRecovery();
+        final retry = runtime.recoveryTargets.last.single;
+        runtime.recoveryChecks.last.complete([
+          SessionRecoveryResult.running(retry, repaired),
+        ]);
+        await recheck;
+        expect(session.recovered, repaired);
+        expect(session.gamePid, 88);
+        expect(session.temporarilyUnconfirmed, isFalse);
+      },
+    );
+
+    test('an unchanged owned probe preserves Progress identity and does not rebuild', () async {
+      owner.restore([_row('a')], games);
+      final session = owner.sessions['a']!;
+      final progress = session.progress;
+      final check = owner.checkRecovery();
+      final target = runtime.recoveryTargets.single.single;
+      runtime.recoveryChecks.single.complete([
+        SessionRecoveryResult.running(target, games.first),
+      ]);
+      await check;
+      expect(session.progress, same(progress));
+      expect(session.recovered, same(games.first));
+      expect(changes, 0);
+    });
+
+    test('temporary recovery loss blocks control and later regains the same attempt', () async {
+      owner.restore([_row('a')], games);
+      final session = owner.sessions['a']!;
+      final confirmedProgress = session.progress;
+      owner.select(session);
+      final firstCheck = owner.checkRecovery();
+      final target = runtime.recoveryTargets.single.single;
+      runtime.recoveryChecks.single.complete([
+        SessionRecoveryResult.temporarilyUnconfirmed(target),
+      ]);
+      await firstCheck;
+      expect(session.temporarilyUnconfirmed, isTrue);
+      expect(
+        session.progress?.pid,
+        41,
+        reason: 'last confirmed state is retained',
+      );
+      expect(
+        session.gamePid,
+        isNull,
+        reason: 'keyboard and window control are fenced',
+      );
+      expect(session.canPause, isFalse);
+      expect(session.canCancel, isFalse);
+      expect(session.removable, isFalse);
+      expect(owner.canRestart(session), isFalse);
+      owner.close(session);
+      expect(owner.sessions['a'], same(session));
+      expect(owner.focused, same(session));
+
+      final secondCheck = owner.checkRecovery();
+      final sameAttempt = runtime.recoveryTargets.last.single;
+      expect(sameAttempt.attempt, target.attempt);
+      runtime.recoveryChecks.last.complete([
+        SessionRecoveryResult.running(sameAttempt, games.first),
+      ]);
+      await secondCheck;
+      expect(session.temporarilyUnconfirmed, isFalse);
+      expect(session.progress, same(confirmedProgress));
+      expect(session.gamePid, 41);
+      expect(owner.focused, same(session));
+    });
+
+    test(
+      'an older poll cannot overwrite a newer result for the same attempt',
+      () async {
+        owner.restore([_row('a')], games);
+        final session = owner.sessions['a']!;
+        final older = owner.checkRecovery();
+        final oldTarget = runtime.recoveryTargets.single.single;
+        final newer = owner.checkRecovery();
+        final newTarget = runtime.recoveryTargets.last.single;
+        runtime.recoveryChecks.last.complete([
+          SessionRecoveryResult.running(newTarget, games.first),
+        ]);
+        await newer;
+        runtime.recoveryChecks.first.complete([
+          SessionRecoveryResult.temporarilyUnconfirmed(oldTarget),
+        ]);
+        await older;
+        expect(session.temporarilyUnconfirmed, isFalse);
+        expect(session.gamePid, 41);
+        expect(changes, 0);
+      },
+    );
+
+    test(
+      'old recovery poll and reused PID cannot affect a replacement',
+      () async {
+        owner.restore([_row('a')], games);
+        final old = owner.sessions['a']!;
+        final poll = owner.checkRecovery();
+        final oldTarget = runtime.recoveryTargets.single.single;
+        const replacementGame = SessionProcess(
+          id: 'a',
+          attempt: 'replacement-a',
+          pid: 41,
+          started: 999,
+          demo: false,
+        );
+        owner.disconnected(old, [replacementGame]);
+        final replacement = owner.sessions['a']!;
+        expect(replacement, isNot(same(old)));
+        expect(replacement.gamePid, 41);
+        runtime.recoveryChecks.single.complete([
+          SessionRecoveryResult.ended(oldTarget),
+        ]);
+        await poll;
+        expect(owner.sessions['a'], same(replacement));
+        expect(replacement.gamePid, 41);
+
+        final replacementPoll = owner.checkRecovery();
+        final replacementTarget = runtime.recoveryTargets.last.single;
+        runtime.recoveryChecks.last.complete([
+          SessionRecoveryResult.running(replacementTarget, games.first),
+        ]);
+        await replacementPoll;
+        expect(
+          replacement.temporarilyUnconfirmed,
+          isTrue,
+          reason: 'a different start identity cannot confirm a reused PID',
+        );
+        expect(replacement.gamePid, isNull);
+      },
+    );
+
+    test(
+      'confirmed old end attaches a concurrent replacement without cleanup',
+      () async {
+        owner.restore([_row('b')], games);
+        final old = owner.sessions['b']!;
+        final poll = owner.checkRecovery();
+        final target = runtime.recoveryTargets.single.single;
+        const replacement = SessionProcess(
+          id: 'b',
+          attempt: 'replacement-b',
+          pid: 42,
+          started: 1001,
+          demo: true,
+        );
+        runtime.recoveryChecks.single.complete([
+          SessionRecoveryResult.ended(target, replacement: replacement),
+        ]);
+        await poll;
+        final current = owner.sessions['b']!;
+        expect(current, isNot(same(old)));
+        expect(current.recovered, replacement);
+        expect(current.gamePid, 42);
+      },
+    );
+
+    test('only a settled confirmed end cleans a recovered session', () async {
+      owner.restore([_row('b')], games);
+      final client = owner.sessions['b']!;
+      final uncertain = owner.checkRecovery();
+      final target = runtime.recoveryTargets.single.single;
+      runtime.recoveryChecks.single.complete([
+        SessionRecoveryResult.temporarilyUnconfirmed(target),
+      ]);
+      await uncertain;
+      expect(owner.sessions['b'], same(client));
+
+      final pendingEnd = owner.checkRecovery();
+      final pendingTarget = runtime.recoveryTargets.last.single;
+      runtime.recoveryChecks.last.complete([
+        SessionRecoveryResult.ended(pendingTarget, settled: false),
+      ]);
+      await pendingEnd;
+      expect(owner.sessions['b'], same(client));
+      expect(client.temporarilyUnconfirmed, isTrue);
+
+      final ended = owner.checkRecovery();
+      final settledTarget = runtime.recoveryTargets.last.single;
+      runtime.recoveryChecks.last.complete([
+        SessionRecoveryResult.ended(settledTarget),
+      ]);
+      await ended;
+      expect(owner.sessions, isEmpty);
+    });
+
+    test(
+      'dispose fences launch, stop, recovery and settlement callbacks',
+      () async {
+        final session = owner.open(_row('dispose'), player, false)!;
+        runtime.launches.single.add(_event(Stage.assets));
+        await pumpEventQueue();
+        final progress = session.progress;
+        final stop = owner.requestStop(session, SessionStop.pause);
+        expect(runtime.stops, hasLength(1));
+        changes = 0;
+        owner.dispose();
+        runtime.launches.single.add(_running(77));
+        runtime.stops.single.complete(false);
+        expect(await stop, isFalse);
+        await runtime.launches.single.close();
+        await pumpEventQueue();
+        expect(session.progress, same(progress));
+        expect(changes, 0);
+        expect(settled, isEmpty);
+
+        final recoveredRuntime = _Runtime();
+        var recoveredChanges = 0;
+        final recoveredOwner = SessionOwner(
+          runtime: recoveredRuntime,
+          changed: () => recoveredChanges++,
+          failureMessage: (failure) => failure.toString(),
+        );
+        recoveredOwner.restore([_row('a')], games);
+        final recovered = recoveredOwner.sessions['a']!;
+        final check = recoveredOwner.checkRecovery();
+        final target = recoveredRuntime.recoveryTargets.single.single;
+        recoveredOwner.dispose();
+        recoveredRuntime.recoveryChecks.single.complete([
+          SessionRecoveryResult.temporarilyUnconfirmed(target),
+        ]);
+        await check;
+        expect(recovered.temporarilyUnconfirmed, isFalse);
+        expect(recoveredChanges, 0);
+      },
+    );
+
+    test('source state and anchors restore independently after interleaved sessions', () async {
+      owner.select(LauncherPage.library);
+      owner.resources.show(ResourceKind.worlds);
+      owner.resources[ResourceKind.worlds]
+        ..query = 'first'
+        ..anchor = (id: 'first-world', offset: 12);
+      final first = owner.open(_row('source-a'), player, false)!;
+      runtime.launches.single.add(_running(201));
+      await pumpEventQueue();
+
+      owner.select(LauncherPage.library);
+      owner.resources.show(ResourceKind.servers);
+      owner.resources[ResourceKind.servers]
+        ..query = 'second'
+        ..anchor = (id: 'second-server', offset: 24);
+      owner.open(_row('source-b'), player, false)!;
+      runtime.launches.last.add(_running(202));
+      await pumpEventQueue();
+
+      owner.select(first);
+      await runtime.launches.last.close();
+      await pumpEventQueue();
+      expect(owner.focused, same(first));
+      await runtime.launches.first.close();
+      await pumpEventQueue();
+      expect(owner.page, LauncherPage.library);
+      expect(owner.resources.section, ResourceKind.worlds);
+      expect(owner.resources[ResourceKind.worlds].query, 'first');
+      expect(owner.resources[ResourceKind.worlds].anchor, (
+        id: 'first-world',
+        offset: 12,
+      ));
+    });
   });
 }

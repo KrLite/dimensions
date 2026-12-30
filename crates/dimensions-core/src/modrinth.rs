@@ -25,6 +25,7 @@ const CHANGED: &str = "The mod selection changed. Review the installation again.
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Project {
+    pub icon_url: Option<String>,
     pub id: String,
     pub title: String,
     pub description: String,
@@ -155,6 +156,7 @@ fn client() -> impl Fn(&str) -> Result<Response<Body>, ureq::Error> {
 }
 
 fn get(request: &Request<'_>, url: &str) -> Result<Body, String> {
+    crate::operation::checkpoint()?;
     let response = request(url).map_err(|e| crate::pack::request_error("Modrinth", e))?;
     if response.status() != 200 {
         return Err(format!(
@@ -216,6 +218,7 @@ fn search_with(
     }
     #[derive(Deserialize)]
     struct Hit {
+        icon_url: Option<String>,
         project_id: String,
         project_type: String,
         title: String,
@@ -256,6 +259,7 @@ fn search_with(
             && !projects.iter().any(|p: &Project| p.id == hit.project_id)
         {
             projects.push(Project {
+                icon_url: hit.icon_url.filter(|url| crate::pack::allowed(url)),
                 id: hit.project_id,
                 title: hit.title,
                 description: hit.description,
@@ -1007,13 +1011,19 @@ fn plan_with(
 }
 
 fn stage(request: &Request<'_>, dir: &Path, file: &Artifact) -> Result<NamedTempFile, String> {
-    let mut temp = NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+    crate::operation::stage("transfer", Some(&file.filename));
+    crate::operation::checkpoint()?;
+    let mut temp =
+        NamedTempFile::new_in(dir).map_err(|e| crate::operation::fail("local", e.to_string()))?;
     let mut body = get(request, &file.url)?.into_reader();
     let mut remaining = file.size;
     let mut hash = Sha512::new();
     let mut buffer = [0; 64 * 1024];
     loop {
-        let n = body.read(&mut buffer).map_err(|e| e.to_string())?;
+        crate::operation::checkpoint()?;
+        let n = body
+            .read(&mut buffer)
+            .map_err(|e| crate::operation::fail("network", e.kind().to_string()))?;
         if n == 0 {
             break;
         }
@@ -1022,44 +1032,16 @@ fn stage(request: &Request<'_>, dir: &Path, file: &Artifact) -> Result<NamedTemp
         }
         remaining -= n as u64;
         hash.update(&buffer[..n]);
-        temp.write_all(&buffer[..n]).map_err(|e| e.to_string())?;
+        temp.write_all(&buffer[..n])
+            .map_err(|e| crate::operation::fail("local", e.to_string()))?;
     }
     if remaining != 0 || format!("{:x}", hash.finalize()) != file.hashes.sha512 {
-        return Err("Mod download failed verification".into());
+        return Err(crate::operation::fail(
+            "integrity",
+            "Mod download failed verification",
+        ));
     }
     Ok(temp)
-}
-
-fn publish(staged: Vec<(NamedTempFile, PathBuf)>) -> Result<(), String> {
-    let mut published = Vec::with_capacity(staged.len());
-    for (temp, path) in staged {
-        match temp.persist_noclobber(&path) {
-            Ok(file) => published.push((path, file)),
-            Err(e) => {
-                let mut failure = format!("Could not install {}: {}", path.display(), e.error);
-                for (path, file) in published.into_iter().rev() {
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::MetadataExt;
-                        let same = file.metadata().and_then(|old| {
-                            metadata(&path)
-                                .map(|now| old.dev() == now.dev() && old.ino() == now.ino())
-                        });
-                        if !matches!(same, Ok(true)) {
-                            failure.push_str(&format!("; could not roll back {}", path.display()));
-                            continue;
-                        }
-                    }
-                    drop(file);
-                    if let Err(e) = fs::remove_file(&path) {
-                        failure.push_str(&format!("; could not roll back {}: {e}", path.display()));
-                    }
-                }
-                return Err(failure);
-            }
-        }
-    }
-    Ok(())
 }
 
 fn install_with(
@@ -1133,6 +1115,7 @@ fn install_with(
         }
     }
     let _lock = lock(game).map_err(|e| e.to_string())?;
+    crate::swap::recover_locked(game)?;
     let reviewed = review(
         game,
         mc,
@@ -1149,10 +1132,11 @@ fn install_with(
         crate::mods::validate_neo(&game.join("mods"), neo, None, platform)
             .map_err(|e| e.to_string())?;
     }
+    crate::operation::commit()?;
     if let Some(old) = reviewed.outgoing {
         crate::swap::replace(game, &old.path, &old.sha512, staged)
     } else {
-        publish(staged)
+        crate::swap::publish(game, staged)
     }
 }
 
@@ -1162,6 +1146,7 @@ pub fn can_undo(game: &Path) -> bool {
 
 pub fn undo(game: &Path) -> Result<(), String> {
     let _lock = lock(game).map_err(|e| e.to_string())?;
+    crate::swap::recover_locked(game)?;
     crate::swap::undo(game)
 }
 
@@ -1630,6 +1615,7 @@ mod tests {
             let facets: Value = serde_json::from_str(&params["facets"]).unwrap();
             assert_eq!(facets, json!([["project_type:mod"], ["categories:fabric"], [format!("versions:{mc}")], ["client_side:required", "client_side:optional"]]));
             let hit = |id, side, loader| json!({
+                "icon_url":"https://cdn.modrinth.com/data/Root/icon.png",
                 "project_id": id, "project_type": "mod", "title":"Sample", "description":"A mod",
                 "categories": [loader], "versions": [mc], "client_side": side
             });
@@ -1642,6 +1628,7 @@ mod tests {
         assert_eq!(
             projects,
             [Project {
+                icon_url: Some("https://cdn.modrinth.com/data/Root/icon.png".into()),
                 id: "Root".into(),
                 title: "Sample".into(),
                 description: "A mod".into()
@@ -2045,6 +2032,37 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_mod_body_never_reaches_the_next_file_or_publication() {
+        let root = tempfile::tempdir().unwrap();
+        let op = crate::operation::Operation::begin(root.path(), "mod");
+        let main = jar("main", "1");
+        let lib = jar("library", "1");
+        let request = catalog(pair(&main, &lib), |path| {
+            assert!(path.ends_with("/Main.jar"));
+            assert!(crate::operation::cancel(root.path(), op.id()));
+            body(&main)
+        });
+        let plan = plan_with(&request, root.path(), ROOT, MC, None, Target::Fabric).unwrap();
+        let error = op
+            .run(|| {
+                install_with(
+                    &request,
+                    root.path(),
+                    ROOT,
+                    MC,
+                    &plan.digest,
+                    None,
+                    Target::Fabric,
+                )
+            })
+            .unwrap_err();
+        let failure = op.failure(error);
+        assert_eq!(failure.category, "cancelled");
+        assert_eq!(failure.file.as_deref(), Some("Main.jar"));
+        assert_eq!(fs::read_dir(root.path().join("mods")).unwrap().count(), 0);
+    }
+
+    #[test]
     fn stages_the_entire_batch_before_publication_and_cleans_up_bad_streams() {
         let main = jar("main", "1");
         let lib = jar("library", "1");
@@ -2137,16 +2155,17 @@ mod tests {
     #[test]
     fn late_collision_rolls_back_only_new_files() {
         let root = tempfile::tempdir().unwrap();
-        let dir = root.path();
+        let dir = root.path().join("mods");
+        fs::create_dir(&dir).unwrap();
         let first = dir.join("Main.jar");
         let second = dir.join("Pin.jar");
         let staged =
-            [&first, &second].map(|path| (NamedTempFile::new_in(dir).unwrap(), path.clone()));
+            [&first, &second].map(|path| (NamedTempFile::new_in(&dir).unwrap(), path.clone()));
         fs::write(&second, b"existing").unwrap();
-        assert!(publish(staged.into()).is_err());
+        assert!(crate::swap::publish(root.path(), staged.into()).is_err());
         assert!(!first.exists());
         assert_eq!(fs::read(&second).unwrap(), b"existing");
-        assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
     }
 
     #[cfg(unix)]

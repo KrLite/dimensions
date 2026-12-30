@@ -1,5 +1,7 @@
 {
   "editInstance": "Edit Instance",
+  "continueWorld": "Continue ${name: String}",
+  "joinServer": "Join ${name: String}",
   "nextInstances": "Next Instances",
   "previousInstances": "Previous Instances",
   "recentlyPlayed": "Recently Played"

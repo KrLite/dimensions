@@ -8,6 +8,14 @@ use std::{
 
 const JOURNAL: &str = ".games-relocation.json";
 
+pub(super) fn ensure_settled(root: &Path) -> Result<(), String> {
+    match checked_metadata(&root.join(JOURNAL)) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.to_string()),
+        Ok(_) => Err("Recover the pending storage move before branching".into()),
+    }
+}
+
 // An absent source alone is not evidence that we own the destination.
 #[derive(Deserialize, Serialize)]
 struct Intent {
@@ -132,6 +140,14 @@ pub(super) fn relocate(
                 "Choose a folder outside the current games directory",
             ));
         }
+        for entry in fs::read_dir(source)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                crate::mod_queue::ensure_settled(&entry.path()).map_err(io::Error::other)?;
+                crate::runtime::projection::ensure_settled(&entry.path())
+                    .map_err(io::Error::other)?;
+            }
+        }
         check_tree(source)?;
         source
     } else {
@@ -205,6 +221,32 @@ mod tests {
             },
             directory: identity(&source).unwrap().unwrap(),
         }
+    }
+
+    #[test]
+    fn patch_recovers_interrupted_move_before_applying_unrelated_fields() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let intent = setup(&root);
+        let from = intent.before.directory(&root);
+        let to = intent.after.directory(&root);
+        let guard = intent.record(&root.join(JOURNAL)).unwrap();
+        move_new(&from, &to).unwrap();
+        drop(guard);
+        let after = crate::preferences::patch(
+            &root,
+            crate::preferences::Patch {
+                motion: Some("off".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(after.games, intent.after.games);
+        assert_eq!(after.language, intent.after.language);
+        assert_eq!(after.motion, "off");
+        assert_eq!(load(&root).unwrap(), after);
+        assert!(!from.exists());
+        assert_eq!(fs::read(to.join("world")).unwrap(), b"original");
     }
 
     #[test]

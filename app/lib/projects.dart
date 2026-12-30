@@ -84,11 +84,13 @@ class GradleSession extends ChangeNotifier {
   }
 
   Future<void> remember([String task = '']) async {
-    await rememberProject(
-      preview: _preview,
-      root: root,
-      javaHome: javaHome,
-      task: task,
+    await pendingWrites.run(
+      () => rememberProject(
+        preview: _preview,
+        root: root,
+        javaHome: javaHome,
+        task: task,
+      ),
     );
     if (task.isEmpty || recent.firstOrNull == task || _disposed) return;
     final projects = await recentProjects(preview: _preview);
@@ -284,7 +286,7 @@ class _ProjectsState extends State<_Projects> {
       });
 
   Future<void> forget(String root) => update(() async {
-    await forgetProject(preview: _preview, root: root);
+    await pendingWrites.run(() => forgetProject(preview: _preview, root: root));
     if (!mounted) return;
     if (session?.root == root) {
       session!.dispose();
@@ -434,7 +436,7 @@ class _ProjectsState extends State<_Projects> {
         ),
         Expanded(
           child: visible.isEmpty
-              ? Center(child: Text(t.projects.noMatchingTasks))
+              ? EmptyState(t.projects.noMatchingTasks, icon: Glyphs.search)
               : ListView.builder(
                   key: ValueKey(target._query),
                   itemCount: visible.length,
@@ -563,6 +565,18 @@ class _ProjectsState extends State<_Projects> {
     final message = job.error ?? log.advice;
     final failed = job.finished && !job.success && !job.cancelled;
     final label = job.label(target.tasks.length);
+    if (job.success &&
+        target.tasks.isEmpty &&
+        job.lineCount == 0 &&
+        message.isEmpty) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          refresh(target),
+          Expanded(child: EmptyState(label, icon: _terminal)),
+        ],
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 6,

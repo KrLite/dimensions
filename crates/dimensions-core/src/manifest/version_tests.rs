@@ -130,6 +130,36 @@ fn offline_catalog_keeps_order_kinds_and_incompatible_history() {
 }
 
 #[test]
+fn trusted_builtins_survive_corrupt_and_oversized_managed_metadata_offline() {
+    let cache = tempfile::tempdir().unwrap();
+    let catalog_path = Path::new(CATALOG);
+    let version_path = Path::new("versions/26.3/26.3.json");
+    download::cache_only(true, || {
+        for bytes in [b"bad catalog".to_vec(), vec![b'x'; 4 * 1024 * 1024 + 1]] {
+            cache::write(cache.path(), catalog_path, &bytes).unwrap();
+            let rows = catalog(cache.path(), false).unwrap();
+            assert_eq!(
+                rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+                ["26.4.1", "26.3", "1.21.11"]
+            );
+            assert_eq!(fs::read(cache.path().join(catalog_path)).unwrap(), bytes);
+        }
+        for bytes in [
+            b"bad version".to_vec(),
+            vec![b'x'; VERSION_LIMIT as usize + 1],
+        ] {
+            cache::write(cache.path(), version_path, &bytes).unwrap();
+            let release = resolve(cache.path(), "26.3").unwrap();
+            assert_eq!(
+                (release.index.as_str(), release.artifact.size),
+                ("34", 45_476)
+            );
+            assert_eq!(fs::read(cache.path().join(version_path)).unwrap(), bytes);
+        }
+    });
+}
+
+#[test]
 fn rejects_duplicate_or_untrusted_catalog_pins() {
     let row = entry("1.20.5", "release", HASH);
     let cache = tempfile::tempdir().unwrap();
@@ -192,11 +222,61 @@ fn offline_without_a_catalog_retains_all_three_original_pins() {
 }
 
 #[test]
+fn scoped_cancellation_stops_metadata_before_request_and_source_fallback() {
+    let url = format!("{META}/{HASH}/24w14a.json");
+    for cancel_before in [true, false] {
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(cancel_before));
+        let calls = AtomicUsize::new(0);
+        let result = crate::operation::with_cancellation(cancel.clone(), || {
+            fetch_version("24w14a", &url, HASH, true, &|_| {
+                calls.fetch_add(1, Ordering::Relaxed);
+                cancel.store(true, Ordering::Relaxed);
+                Err(Error::ConnectionFailed)
+            })
+        });
+        assert!(result.unwrap_err().contains("cancelled"));
+        assert_eq!(calls.into_inner(), usize::from(!cancel_before));
+    }
+}
+
+#[test]
+fn cancellation_between_mirror_hops_stops_after_one_request() {
+    let url = format!("{META}/{HASH}/24w14a.json");
+    let cancelled = std::sync::atomic::AtomicBool::new(false);
+    let calls = AtomicUsize::new(0);
+    let result = download::mirror_package_with(
+        &url,
+        &|source| {
+            assert_eq!(calls.fetch_add(1, Ordering::Relaxed), 0);
+            assert!(source.starts_with("https://bmclapi2.bangbang93.com/"));
+            cancelled.store(true, Ordering::Relaxed);
+            Ok(Response::builder()
+                .status(302)
+                .header("location", "https://cdn.mcsw.io/next")
+                .body(Body::builder().data("abc"))?)
+        },
+        &|| {
+            if cancelled.load(Ordering::Relaxed) {
+                Err("Download cancelled".into())
+            } else {
+                Ok(())
+            }
+        },
+    );
+    assert!(result.unwrap_err().contains("cancelled"));
+    assert_eq!(calls.into_inner(), 1);
+}
+
+#[test]
 fn only_pinned_versions_use_the_mirror_and_both_sources_must_match() {
     let id = "24w14a";
     let url = format!("{META}/{HASH}/{id}.json");
     let mirror = format!("https://bmclapi2.bangbang93.com/v1/packages/{HASH}/{id}.json");
-    assert!(download::mirror_package(MANIFEST, &|_| unreachable!()).is_none());
+    assert!(
+        download::mirror_package(MANIFEST, &|_| unreachable!())
+            .unwrap()
+            .is_none()
+    );
     for case in [
         "disabled",
         "hit",
@@ -237,6 +317,25 @@ fn only_pinned_versions_use_the_mirror_and_both_sources_must_match() {
             assert_eq!(result.unwrap(), b"abc", "{case}");
         }
     }
+}
+
+#[test]
+fn corrupt_external_launcher_metadata_is_not_repaired_as_managed_cache() {
+    let runtime = tempfile::tempdir().unwrap();
+    let launcher = tempfile::tempdir().unwrap();
+    let id = "1.20.5";
+    test_catalog(runtime.path(), id, b"abc");
+    cache::write(
+        launcher.path(),
+        Path::new("versions/1.20.5/1.20.5.json"),
+        b"bad",
+    )
+    .unwrap();
+    let error = download::cache_only(true, || {
+        super::versions::resolve_from(runtime.path(), id, launcher.path()).unwrap_err()
+    });
+    assert!(error.contains("launcher cache"), "{error}");
+    assert!(!runtime.path().join("versions/1.20.5/1.20.5.json").exists());
 }
 
 #[test]

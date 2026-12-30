@@ -25,6 +25,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AnyhowException dco_decode_AnyhowException(dynamic raw);
 
   @protected
+  RustStreamSink<BranchEvent> dco_decode_StreamSink_branch_event_Sse(
+    dynamic raw,
+  );
+
+  @protected
   RustStreamSink<PackEvent> dco_decode_StreamSink_pack_event_Sse(dynamic raw);
 
   @protected
@@ -37,13 +42,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppSettings dco_decode_app_settings(dynamic raw);
 
   @protected
+  AppSettingsPatch dco_decode_app_settings_patch(dynamic raw);
+
+  @protected
   bool dco_decode_bool(dynamic raw);
 
   @protected
-  AppSettings dco_decode_box_autoadd_app_settings(dynamic raw);
+  AppSettingsPatch dco_decode_box_autoadd_app_settings_patch(dynamic raw);
 
   @protected
   bool dco_decode_box_autoadd_bool(dynamic raw);
+
+  @protected
+  BranchOrigin dco_decode_box_autoadd_branch_origin(dynamic raw);
+
+  @protected
+  ContinueTarget dco_decode_box_autoadd_continue_target(dynamic raw);
 
   @protected
   DownloadSettings dco_decode_box_autoadd_download_settings(dynamic raw);
@@ -61,13 +75,58 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LaunchSettings dco_decode_box_autoadd_launch_settings(dynamic raw);
 
   @protected
-  RecentPlay dco_decode_box_autoadd_recent_play(dynamic raw);
+  OperationFailure dco_decode_box_autoadd_operation_failure(dynamic raw);
+
+  @protected
+  int dco_decode_box_autoadd_u_16(dynamic raw);
+
+  @protected
+  int dco_decode_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  BranchChange dco_decode_branch_change(dynamic raw);
+
+  @protected
+  BranchChangeKind dco_decode_branch_change_kind(dynamic raw);
+
+  @protected
+  BranchComparison dco_decode_branch_comparison(dynamic raw);
+
+  @protected
+  BranchEvent dco_decode_branch_event(dynamic raw);
+
+  @protected
+  BranchFamily dco_decode_branch_family(dynamic raw);
+
+  @protected
+  BranchMember dco_decode_branch_member(dynamic raw);
+
+  @protected
+  BranchOrigin dco_decode_branch_origin(dynamic raw);
+
+  @protected
+  BranchReview dco_decode_branch_review(dynamic raw);
+
+  @protected
+  BranchWorld dco_decode_branch_world(dynamic raw);
+
+  @protected
+  ConfigConflict dco_decode_config_conflict(dynamic raw);
+
+  @protected
+  ContinueTarget dco_decode_continue_target(dynamic raw);
 
   @protected
   DependencyIssue dco_decode_dependency_issue(dynamic raw);
 
   @protected
   DownloadSettings dco_decode_download_settings(dynamic raw);
+
+  @protected
+  EnvironmentBackup dco_decode_environment_backup(dynamic raw);
+
+  @protected
+  EnvironmentReview dco_decode_environment_review(dynamic raw);
 
   @protected
   GameMod dco_decode_game_mod(dynamic raw);
@@ -115,7 +174,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
+  List<BranchChange> dco_decode_list_branch_change(dynamic raw);
+
+  @protected
+  List<BranchMember> dco_decode_list_branch_member(dynamic raw);
+
+  @protected
+  List<BranchWorld> dco_decode_list_branch_world(dynamic raw);
+
+  @protected
+  List<ConfigConflict> dco_decode_list_config_conflict(dynamic raw);
+
+  @protected
   List<DependencyIssue> dco_decode_list_dependency_issue(dynamic raw);
+
+  @protected
+  List<EnvironmentBackup> dco_decode_list_environment_backup(dynamic raw);
 
   @protected
   List<GameMod> dco_decode_list_game_mod(dynamic raw);
@@ -190,7 +264,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RequiredMod> dco_decode_list_required_mod(dynamic raw);
 
   @protected
-  List<RunningGame> dco_decode_list_running_game(dynamic raw);
+  List<SessionProbe> dco_decode_list_session_probe(dynamic raw);
+
+  @protected
+  List<TrackedSession> dco_decode_list_tracked_session(dynamic raw);
 
   @protected
   List<World> dco_decode_list_world(dynamic raw);
@@ -205,6 +282,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MigrationReview dco_decode_migration_review(dynamic raw);
 
   @protected
+  ModChanges dco_decode_mod_changes(dynamic raw);
+
+  @protected
   ModIssue dco_decode_mod_issue(dynamic raw);
 
   @protected
@@ -217,10 +297,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OfflineSkin dco_decode_offline_skin(dynamic raw);
 
   @protected
+  OperationFailure dco_decode_operation_failure(dynamic raw);
+
+  @protected
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
+
+  @protected
+  BranchOrigin? dco_decode_opt_box_autoadd_branch_origin(dynamic raw);
+
+  @protected
+  ContinueTarget? dco_decode_opt_box_autoadd_continue_target(dynamic raw);
 
   @protected
   int? dco_decode_opt_box_autoadd_i_32(dynamic raw);
@@ -232,7 +321,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Instance? dco_decode_opt_box_autoadd_instance(dynamic raw);
 
   @protected
-  RecentPlay? dco_decode_opt_box_autoadd_recent_play(dynamic raw);
+  OperationFailure? dco_decode_opt_box_autoadd_operation_failure(dynamic raw);
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_16(dynamic raw);
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  List<JavaRuntimeSetting>? dco_decode_opt_list_java_runtime_setting(
+    dynamic raw,
+  );
 
   @protected
   PackDetails dco_decode_pack_details(dynamic raw);
@@ -245,6 +345,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PackLink dco_decode_pack_link(dynamic raw);
+
+  @protected
+  PackPage dco_decode_pack_page(dynamic raw);
 
   @protected
   PackProject dco_decode_pack_project(dynamic raw);
@@ -268,9 +371,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Project dco_decode_project(dynamic raw);
 
   @protected
-  RecentPlay dco_decode_recent_play(dynamic raw);
-
-  @protected
   RecentProject dco_decode_recent_project(dynamic raw);
 
   @protected
@@ -289,16 +389,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ResourceLibrary dco_decode_resource_library(dynamic raw);
 
   @protected
-  RunningGame dco_decode_running_game(dynamic raw);
+  ServerTarget dco_decode_server_target(dynamic raw);
 
   @protected
-  ServerTarget dco_decode_server_target(dynamic raw);
+  SessionOwnership dco_decode_session_ownership(dynamic raw);
+
+  @protected
+  SessionProbe dco_decode_session_probe(dynamic raw);
 
   @protected
   SessionReport dco_decode_session_report(dynamic raw);
 
   @protected
+  SessionSettlement dco_decode_session_settlement(dynamic raw);
+
+  @protected
   Stage dco_decode_stage(dynamic raw);
+
+  @protected
+  TrackedSession dco_decode_tracked_session(dynamic raw);
+
+  @protected
+  int dco_decode_u_16(dynamic raw);
 
   @protected
   int dco_decode_u_32(dynamic raw);
@@ -322,6 +434,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
 
   @protected
+  RustStreamSink<BranchEvent> sse_decode_StreamSink_branch_event_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RustStreamSink<PackEvent> sse_decode_StreamSink_pack_event_Sse(
     SseDeserializer deserializer,
   );
@@ -338,13 +455,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppSettings sse_decode_app_settings(SseDeserializer deserializer);
 
   @protected
+  AppSettingsPatch sse_decode_app_settings_patch(SseDeserializer deserializer);
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
-  AppSettings sse_decode_box_autoadd_app_settings(SseDeserializer deserializer);
+  AppSettingsPatch sse_decode_box_autoadd_app_settings_patch(
+    SseDeserializer deserializer,
+  );
 
   @protected
   bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
+  BranchOrigin sse_decode_box_autoadd_branch_origin(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ContinueTarget sse_decode_box_autoadd_continue_target(
+    SseDeserializer deserializer,
+  );
 
   @protected
   DownloadSettings sse_decode_box_autoadd_download_settings(
@@ -366,13 +498,60 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  RecentPlay sse_decode_box_autoadd_recent_play(SseDeserializer deserializer);
+  OperationFailure sse_decode_box_autoadd_operation_failure(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  int sse_decode_box_autoadd_u_16(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  BranchChange sse_decode_branch_change(SseDeserializer deserializer);
+
+  @protected
+  BranchChangeKind sse_decode_branch_change_kind(SseDeserializer deserializer);
+
+  @protected
+  BranchComparison sse_decode_branch_comparison(SseDeserializer deserializer);
+
+  @protected
+  BranchEvent sse_decode_branch_event(SseDeserializer deserializer);
+
+  @protected
+  BranchFamily sse_decode_branch_family(SseDeserializer deserializer);
+
+  @protected
+  BranchMember sse_decode_branch_member(SseDeserializer deserializer);
+
+  @protected
+  BranchOrigin sse_decode_branch_origin(SseDeserializer deserializer);
+
+  @protected
+  BranchReview sse_decode_branch_review(SseDeserializer deserializer);
+
+  @protected
+  BranchWorld sse_decode_branch_world(SseDeserializer deserializer);
+
+  @protected
+  ConfigConflict sse_decode_config_conflict(SseDeserializer deserializer);
+
+  @protected
+  ContinueTarget sse_decode_continue_target(SseDeserializer deserializer);
 
   @protected
   DependencyIssue sse_decode_dependency_issue(SseDeserializer deserializer);
 
   @protected
   DownloadSettings sse_decode_download_settings(SseDeserializer deserializer);
+
+  @protected
+  EnvironmentBackup sse_decode_environment_backup(SseDeserializer deserializer);
+
+  @protected
+  EnvironmentReview sse_decode_environment_review(SseDeserializer deserializer);
 
   @protected
   GameMod sse_decode_game_mod(SseDeserializer deserializer);
@@ -422,7 +601,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
+  List<BranchChange> sse_decode_list_branch_change(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<BranchMember> sse_decode_list_branch_member(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<BranchWorld> sse_decode_list_branch_world(SseDeserializer deserializer);
+
+  @protected
+  List<ConfigConflict> sse_decode_list_config_conflict(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<DependencyIssue> sse_decode_list_dependency_issue(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<EnvironmentBackup> sse_decode_list_environment_backup(
     SseDeserializer deserializer,
   );
 
@@ -517,7 +719,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RequiredMod> sse_decode_list_required_mod(SseDeserializer deserializer);
 
   @protected
-  List<RunningGame> sse_decode_list_running_game(SseDeserializer deserializer);
+  List<SessionProbe> sse_decode_list_session_probe(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<TrackedSession> sse_decode_list_tracked_session(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<World> sse_decode_list_world(SseDeserializer deserializer);
@@ -532,6 +741,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MigrationReview sse_decode_migration_review(SseDeserializer deserializer);
 
   @protected
+  ModChanges sse_decode_mod_changes(SseDeserializer deserializer);
+
+  @protected
   ModIssue sse_decode_mod_issue(SseDeserializer deserializer);
 
   @protected
@@ -544,10 +756,23 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OfflineSkin sse_decode_offline_skin(SseDeserializer deserializer);
 
   @protected
+  OperationFailure sse_decode_operation_failure(SseDeserializer deserializer);
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
   bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
+  BranchOrigin? sse_decode_opt_box_autoadd_branch_origin(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ContinueTarget? sse_decode_opt_box_autoadd_continue_target(
+    SseDeserializer deserializer,
+  );
 
   @protected
   int? sse_decode_opt_box_autoadd_i_32(SseDeserializer deserializer);
@@ -559,7 +784,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Instance? sse_decode_opt_box_autoadd_instance(SseDeserializer deserializer);
 
   @protected
-  RecentPlay? sse_decode_opt_box_autoadd_recent_play(
+  OperationFailure? sse_decode_opt_box_autoadd_operation_failure(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_16(SseDeserializer deserializer);
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  List<JavaRuntimeSetting>? sse_decode_opt_list_java_runtime_setting(
     SseDeserializer deserializer,
   );
 
@@ -576,6 +812,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PackLink sse_decode_pack_link(SseDeserializer deserializer);
+
+  @protected
+  PackPage sse_decode_pack_page(SseDeserializer deserializer);
 
   @protected
   PackProject sse_decode_pack_project(SseDeserializer deserializer);
@@ -599,9 +838,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Project sse_decode_project(SseDeserializer deserializer);
 
   @protected
-  RecentPlay sse_decode_recent_play(SseDeserializer deserializer);
-
-  @protected
   RecentProject sse_decode_recent_project(SseDeserializer deserializer);
 
   @protected
@@ -620,16 +856,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ResourceLibrary sse_decode_resource_library(SseDeserializer deserializer);
 
   @protected
-  RunningGame sse_decode_running_game(SseDeserializer deserializer);
+  ServerTarget sse_decode_server_target(SseDeserializer deserializer);
 
   @protected
-  ServerTarget sse_decode_server_target(SseDeserializer deserializer);
+  SessionOwnership sse_decode_session_ownership(SseDeserializer deserializer);
+
+  @protected
+  SessionProbe sse_decode_session_probe(SseDeserializer deserializer);
 
   @protected
   SessionReport sse_decode_session_report(SseDeserializer deserializer);
 
   @protected
+  SessionSettlement sse_decode_session_settlement(SseDeserializer deserializer);
+
+  @protected
   Stage sse_decode_stage(SseDeserializer deserializer);
+
+  @protected
+  TrackedSession sse_decode_tracked_session(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_u_16(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_32(SseDeserializer deserializer);
@@ -656,6 +904,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_branch_event_Sse(
+    RustStreamSink<BranchEvent> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_StreamSink_pack_event_Sse(
     RustStreamSink<PackEvent> self,
     SseSerializer serializer,
@@ -674,16 +928,34 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_app_settings(AppSettings self, SseSerializer serializer);
 
   @protected
+  void sse_encode_app_settings_patch(
+    AppSettingsPatch self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
-  void sse_encode_box_autoadd_app_settings(
-    AppSettings self,
+  void sse_encode_box_autoadd_app_settings_patch(
+    AppSettingsPatch self,
     SseSerializer serializer,
   );
 
   @protected
   void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_branch_origin(
+    BranchOrigin self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_continue_target(
+    ContinueTarget self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_download_settings(
@@ -710,8 +982,59 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_box_autoadd_recent_play(
-    RecentPlay self,
+  void sse_encode_box_autoadd_operation_failure(
+    OperationFailure self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_u_16(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_branch_change(BranchChange self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_branch_change_kind(
+    BranchChangeKind self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_branch_comparison(
+    BranchComparison self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_branch_event(BranchEvent self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_branch_family(BranchFamily self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_branch_member(BranchMember self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_branch_origin(BranchOrigin self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_branch_review(BranchReview self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_branch_world(BranchWorld self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_config_conflict(
+    ConfigConflict self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_continue_target(
+    ContinueTarget self,
     SseSerializer serializer,
   );
 
@@ -724,6 +1047,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_download_settings(
     DownloadSettings self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_environment_backup(
+    EnvironmentBackup self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_environment_review(
+    EnvironmentReview self,
     SseSerializer serializer,
   );
 
@@ -785,8 +1120,38 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_branch_change(
+    List<BranchChange> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_branch_member(
+    List<BranchMember> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_branch_world(
+    List<BranchWorld> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_config_conflict(
+    List<ConfigConflict> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_dependency_issue(
     List<DependencyIssue> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_environment_backup(
+    List<EnvironmentBackup> self,
     SseSerializer serializer,
   );
 
@@ -911,8 +1276,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_list_running_game(
-    List<RunningGame> self,
+  void sse_encode_list_session_probe(
+    List<SessionProbe> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_tracked_session(
+    List<TrackedSession> self,
     SseSerializer serializer,
   );
 
@@ -932,6 +1303,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_mod_changes(ModChanges self, SseSerializer serializer);
+
+  @protected
   void sse_encode_mod_issue(ModIssue self, SseSerializer serializer);
 
   @protected
@@ -944,10 +1318,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_offline_skin(OfflineSkin self, SseSerializer serializer);
 
   @protected
+  void sse_encode_operation_failure(
+    OperationFailure self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_branch_origin(
+    BranchOrigin? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_continue_target(
+    ContinueTarget? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_box_autoadd_i_32(int? self, SseSerializer serializer);
@@ -965,8 +1357,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_opt_box_autoadd_recent_play(
-    RecentPlay? self,
+  void sse_encode_opt_box_autoadd_operation_failure(
+    OperationFailure? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_16(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_list_java_runtime_setting(
+    List<JavaRuntimeSetting>? self,
     SseSerializer serializer,
   );
 
@@ -984,6 +1388,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_pack_link(PackLink self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_pack_page(PackPage self, SseSerializer serializer);
 
   @protected
   void sse_encode_pack_project(PackProject self, SseSerializer serializer);
@@ -1005,9 +1412,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_project(Project self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_recent_play(RecentPlay self, SseSerializer serializer);
 
   @protected
   void sse_encode_recent_project(RecentProject self, SseSerializer serializer);
@@ -1037,16 +1441,37 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_running_game(RunningGame self, SseSerializer serializer);
+  void sse_encode_server_target(ServerTarget self, SseSerializer serializer);
 
   @protected
-  void sse_encode_server_target(ServerTarget self, SseSerializer serializer);
+  void sse_encode_session_ownership(
+    SessionOwnership self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_session_probe(SessionProbe self, SseSerializer serializer);
 
   @protected
   void sse_encode_session_report(SessionReport self, SseSerializer serializer);
 
   @protected
+  void sse_encode_session_settlement(
+    SessionSettlement self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_stage(Stage self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_tracked_session(
+    TrackedSession self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_u_16(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_32(int self, SseSerializer serializer);

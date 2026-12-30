@@ -1,29 +1,38 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 import 'dart:ui' show AppExitResponse, ImageFilter;
-import 'dart:ui' as ui show Image;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart'
+    show SliverConstraints, SliverGridLayout, SliverGridGeometry;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart'
     show AnyhowException;
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import 'accent.dart';
+import 'app_theme.dart';
+import 'edge_fade.dart';
+import 'empty_state.dart';
+import 'environment_recovery.dart';
 import 'download_cards.dart';
 import 'download_flight.dart';
 import 'download_manager.dart';
+import 'continue_target.dart';
 import 'pack_catalog.dart';
 import 'filtered_list.dart';
 import 'group_combo.dart';
 import 'home.dart';
 import 'identity.dart';
 import 'instance.dart';
-import 'local_server.dart';
 import 'mods.dart';
 import 'motion.dart';
 import 'pack.dart' as modpack;
@@ -34,27 +43,42 @@ import 'src/resource_library.dart';
 import 'src/rust/api.dart';
 import 'src/rust/frb_generated.dart';
 import 'strings.dart';
+import 'transfer_card.dart';
 import 'version_filters.dart';
+import 'world_launch.dart';
 
 part 'accounts.dart';
 part 'skins.dart';
 part 'create.dart';
-part 'developer.dart';
 part 'projects.dart';
-part 'compare.dart';
 part 'library.dart';
+part 'branch.dart';
+part 'library_detail.dart';
+part 'library_groups.dart';
+part 'library_menus.dart';
+part 'library_canvas.dart';
 part 'resources.dart';
 part 'resource_actions.dart';
 part 'packs.dart';
 part 'worlds.dart';
 part 'sessions.dart';
+part 'session_runtime.dart';
 part 'title_bar.dart';
 part 'logs.dart';
 part 'gallery.dart';
 part 'preferences.dart';
+part 'accent_picker.dart';
+part 'session_view.dart';
 part 'transfers.dart';
 
 final _preferences = ValueNotifier<AppSettings?>(null);
+final _huePreview = ValueNotifier<int?>(null);
+
+Color _currentSeed(AppSettings? config) {
+  if (config == null) return dimensionsPurple;
+  final option = Accent.values.byName(config.accent);
+  return accentAt(option.hue ?? _huePreview.value ?? config.customHue);
+}
 
 const _preview = kDebugMode && bool.fromEnvironment('DIMENSIONS_PREVIEW');
 bool _isBridgeError(Object e) => e is String || e is AnyhowException;
@@ -67,55 +91,75 @@ Future<void> main() async {
       applyLanguage(_preferences.value?.language ?? 'system');
   syncLanguage();
   _preferences.addListener(syncLanguage);
-  runApp(
-    TranslationProvider(
-      child: ValueListenableBuilder<AppSettings?>(
-        valueListenable: _preferences,
-        builder: (context, config, _) {
-          final locale = TranslationProvider.of(context).locale;
-          return PrismApp(
-            locale: locale.flutterLocale,
-            theme: _theme(Brightness.light),
-            darkTheme: _theme(Brightness.dark),
-            themeMode: ThemeMode.values.byName(config?.appearance ?? 'system'),
-            title: _preview ? t.app.dimensionsPreview : 'Dimensions',
-            debugShowCheckedModeBanner: false,
-            supportedLocales: AppLocaleUtils.supportedLocales,
-            localizationsDelegates: const [
-              PrismStrings(),
-              GlobalWidgetsLocalizations.delegate,
-            ],
-            builder: (context, child) {
-              final media = MediaQuery.of(context);
-              final motion = media.disableAnimations
-                  ? 'off'
-                  : config?.motion ?? 'full';
-              return MediaQuery(
-                data: media.copyWith(disableAnimations: motion != 'full'),
-                child: Motion(
-                  reduced: motion == 'reduced',
-                  child: ViewScope(
-                    size: media.size,
-                    isMobile: false,
-                    child: child!,
-                  ),
-                ),
-              );
-            },
-            home: Workspace(),
+  runApp(TranslationProvider(child: const DimensionsApp()));
+}
+
+class DimensionsApp extends StatelessWidget {
+  const DimensionsApp({super.key});
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<AppSettings?>(
+    valueListenable: _preferences,
+    child: const Workspace(),
+    builder: (context, config, workspace) {
+      final seed = _currentSeed(config);
+      final locale = TranslationProvider.of(context).locale;
+      return PrismApp(
+        liquidGlass: LiquidGlassQuality.standard,
+        locale: locale.flutterLocale,
+        theme: appTheme(Brightness.light, seed: seed),
+        darkTheme: appTheme(Brightness.dark, seed: seed),
+        themeMode: ThemeMode.values.byName(config?.appearance ?? 'system'),
+        title: _preview ? t.app.dimensionsPreview : 'Dimensions',
+        debugShowCheckedModeBanner: false,
+        supportedLocales: AppLocaleUtils.supportedLocales,
+        localizationsDelegates: const [
+          PrismStrings(),
+          GlobalWidgetsLocalizations.delegate,
+        ],
+        builder: (context, child) {
+          final media = MediaQuery.of(context);
+          final motion = media.disableAnimations
+              ? 'off'
+              : config?.motion ?? 'full';
+          return MediaQuery(
+            data: media.copyWith(disableAnimations: motion != 'full'),
+            child: Motion(
+              reduced: motion == 'reduced',
+              child: ViewScope(
+                size: media.size,
+                isMobile: false,
+                child: AccentPreview(child: child!),
+              ),
+            ),
           );
         },
-      ),
-    ),
+        home: workspace,
+      );
+    },
   );
 }
 
-const _clientGap = 8.0;
+// PrismApp captures the previous frame on theme changes. Preview inside that
+// boundary so dragging never takes a full-window screenshot on every tick.
+class AccentPreview extends StatelessWidget {
+  const AccentPreview({super.key, required this.child});
+  final Widget child;
 
-int clientColumns(int count, double width) {
-  final columns = count.clamp(1, 4);
-  if (width >= columns * 168 + (columns - 1) * _clientGap) return columns;
-  return width >= 248 ? 2 : 1;
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<int?>(
+    valueListenable: _huePreview,
+    child: child,
+    builder: (context, hue, body) {
+      final base = Theme.of(context);
+      return Theme(
+        data: hue == null
+            ? base
+            : appTheme(base.brightness, seed: accentAt(hue)),
+        child: body!,
+      );
+    },
+  );
 }
 
 final _playerName = RegExp(r'^[A-Za-z0-9_]{3,16}$');
@@ -140,12 +184,28 @@ class Workspace extends StatefulWidget {
 class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   List<Instance> rows = [];
   List<Profile> profiles = [];
-  late final tabs = SessionTabs(start: run, discard: discard);
+  int skinRevision = 0;
+  late final tabs = SessionOwner(
+    runtime: const _WorkspaceSessionRuntime(preview: _preview),
+    changed: () {
+      if (mounted) setState(() {});
+      scheduleWatch();
+    },
+    failureMessage: _message,
+    settled: _sessionSettled,
+  );
   _Tool? drawer;
 
   void showTool(_Tool? tool) {
+    returning = null;
     RawTooltip.dismissAllToolTips();
-    setState(() => drawer = tool);
+    setState(() {
+      drawer = tool;
+      if (tool != null && _continuing) {
+        _continueTicket++;
+        _continuing = false;
+      }
+    });
   }
 
   final downloadTarget = GlobalKey();
@@ -173,20 +233,24 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     flyToDownloads(context, source: source, target: downloadTarget);
   }
 
-  final completed = <String>[];
   final modRevision = <String, int>{};
   final libraryKey = GlobalKey<_LibraryState>();
+  final librarySearch = _LibrarySearch();
   final projectsKey = GlobalKey<_ProjectsState>();
   late bool openedGradle = false;
-  bool comparing = false;
   void repaired(String id) =>
       setState(() => modRevision[id] = (modRevision[id] ?? 0) + 1);
-  String? selected, error, note;
+  String? selected, homeSelected, error, note;
+  ContinueTarget? continuation;
+  int _continueTicket = 0;
+  bool _continuing = false;
   AsyncSnapshot<void> startup = const AsyncSnapshot.waiting();
   bool mirror = false, signingIn = false;
-  bool creatingDevelopment = false;
   late final AppLifecycleListener lifecycle;
+  final exitBarrier = PendingWriteExitBarrier(pendingWrites);
+  Future<void>? loginTask;
   Timer? gameWatch;
+  bool checkingSessions = false;
   static const _titlebar = MethodChannel('dev.krlite.dimensions/titlebar');
 
   String? _appliedIcon = Platform.isLinux ? null : 'obsidian';
@@ -240,8 +304,8 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     }
     lifecycle = AppLifecycleListener(
       onExitRequested: () async {
-        if (pendingWrites.busy) {
-          await showFloatingDialog<void>(
+        final ready = await exitBarrier.canExit(
+          () => showFloatingDialog<void>(
             context: context,
             child: AlertDialog(
               title: t.app.savingChanges,
@@ -255,11 +319,15 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                 t.app.waitForTheCurrentOperationToFinishBeforeQuitting,
               ),
             ),
-          );
+          ),
+        );
+        if (!ready || !mounted || pendingWrites.busy) {
           return AppExitResponse.cancel;
         }
-        final running = tabs.sessions.values.any((s) => s.running);
-        final busy = tabs.preparing || creatingDevelopment || signingIn;
+        final running = tabs.sessions.values.any(
+          (s) => s.running || s.temporarilyUnconfirmed,
+        );
+        final busy = tabs.preparing || signingIn;
         final gradle = projectsKey.currentState;
         final building = gradle?.busy == true;
         if (!running && !busy && !building) return AppExitResponse.exit;
@@ -286,6 +354,12 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
             ),
           ),
         );
+        // Browser interaction isn't a write. On a confirmed quit, cancel it and
+        // wait for the native credential/index commit or its rollback to finish.
+        if (leave == true && loginTask != null) {
+          await cancelLogin();
+          await loginTask;
+        }
         if (leave == true && building) {
           try {
             await gradle!.stop().timeout(const Duration(seconds: 10));
@@ -308,6 +382,8 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     if (Platform.isMacOS) _titlebar.setMethodCallHandler(null);
     gameWatch?.cancel();
+    librarySearch.dispose();
+    tabs.dispose();
     transfers.dispose();
     lifecycle.dispose();
     super.dispose();
@@ -330,21 +406,26 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       final config = await settingsGet(preview: _preview);
       if (!mounted) return;
       _preferences.value = config;
-      final games = await runningGames(preview: _preview);
+      final games = await sessionProbes(preview: _preview, tracked: const []);
+      String? branchError;
+      try {
+        await recoverBranches(preview: _preview);
+      } on Object catch (failure) {
+        if (!_isBridgeError(failure)) rethrow;
+        branchError = _message(failure);
+      }
       final instances = await listInstances(preview: _preview);
-      final clients =
-          games.any((game) => !instances.any((row) => row.id == game.id))
-          ? await developmentInstances(preview: _preview)
-          : const <Instance>[];
       final users = await accountsList(preview: _preview);
       final source = await mirrorEnabled(preview: _preview);
+      final nextContinuation = await continueTarget(preview: _preview);
       if (!mounted) return;
       setState(() {
         rows = instances;
         profiles = users;
+        continuation = nextContinuation;
+        if (branchError != null) error = branchError;
         mirror = source;
-        tabs.restore(rows, games);
-        tabs.restore(clients, games, development: true);
+        tabs.restoreProbes(rows, games);
         startup = const AsyncSnapshot.withData(ConnectionState.done, null);
       });
       scheduleWatch();
@@ -390,98 +471,118 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   }
 
   void scheduleWatch() {
-    if (!mounted || !tabs.sessions.values.any((s) => s.recovered != null)) {
+    if (!mounted ||
+        checkingSessions ||
+        !tabs.needsRecoveryCheck ||
+        gameWatch?.isActive == true) {
       return;
     }
-    gameWatch = Timer(const Duration(seconds: 2), () async {
-      try {
-        final games = await runningGames(preview: _preview);
-        if (!mounted) return;
-        final detached = tabs.sessions.values
-            .where((s) => s.recovered != null && !games.contains(s.recovered))
-            .toList();
-        final ended = <GameSession>[];
-        for (final client in detached) {
-          if (client.development &&
-              !games.any((game) => game.id == client.row.id) &&
-              await awaitingGameExit(preview: _preview, id: client.row.id)) {
-            continue;
-          }
-          if (tabs.isCurrent(client)) ended.add(client);
-        }
-        if (!mounted || ended.isEmpty) return;
-        setState(() {
-          for (final s in ended) {
-            tabs.disconnected(s, games);
-          }
-          tabs.restore(rows, games);
-        });
-        await refresh();
-      } catch (e) {
-        if (mounted) setState(() => error = _message(e));
-      } finally {
-        scheduleWatch();
-      }
-    });
+    gameWatch = Timer(const Duration(seconds: 2), recheckSessions);
   }
 
+  Future<void> recheckSessions() async {
+    if (checkingSessions || !mounted) return;
+    checkingSessions = true;
+    gameWatch?.cancel();
+    try {
+      await tabs.checkRecovery();
+    } catch (e) {
+      if (mounted) setState(() => error = _message(e));
+    } finally {
+      checkingSessions = false;
+      scheduleWatch();
+    }
+  }
+
+  int _refreshTicket = 0;
   Future<void> refresh([String? id]) async {
+    final ticket = ++_refreshTicket;
+    final previousSelection = selected;
     final instances = await listInstances(preview: _preview);
-    if (mounted) {
+    final nextContinuation = await continueTarget(preview: _preview);
+    if (mounted && ticket == _refreshTicket) {
       setState(() {
         rows = instances;
-        selected = id ?? selected;
+        continuation = nextContinuation;
+        if (_continuing) {
+          _continueTicket++;
+          _continuing = false;
+        }
+        if (id != null && selected == previousSelection) selected = id;
       });
     }
   }
 
-  void go(SessionDestination next, {bool showClient = false}) {
+  void go(SessionDestination next, {bool showClient = true}) {
     if (!mounted || !tabs.select(next)) return;
+    returning = null;
+    if (next != LauncherPage.home && _continuing) {
+      _continueTicket++;
+      _continuing = false;
+    }
     if (next == LauncherPage.projects) openedGradle = true;
     setState(() {
       drawer = null;
       error = note = null;
     });
-    if (next case GameSession(gamePid: final pid?)
-        when !next.development || showClient) {
+    if (next case GameSession(gamePid: final pid?) when showClient) {
       windowAction(next, pid);
     }
   }
 
   void cycleGame({required bool reverse}) {
     final next = tabs.nextRunning(reverse: reverse);
-    if (next != null) go(next, showClient: true);
+    if (next != null) go(next);
   }
 
   void select(Instance row, LauncherPage next) {
     selected = row.id;
+    if (next == LauncherPage.home) {
+      homeSelected = row.id;
+      if (_continuing) {
+        _continueTicket++;
+        _continuing = false;
+      }
+    }
     go(next);
   }
 
-  void add([_SourceAction action = _SourceAction.create]) => guard(() async {
-    final created = await switch (action) {
-      _SourceAction.create => showFloatingDialog<Instance>(
-        context: context,
-        dismissible: false,
-        child: _NewInstance(submit: submitDownload, catalog: catalog),
-      ),
-      _SourceAction.pack => modpack.importPack(
-        context,
-        _preview,
-        submitDownload,
-      ),
-    };
-    if (created != null && mounted) {
-      await refresh(created.id);
-      if (mounted) go(LauncherPage.home);
-    }
-  });
+  bool adding = false;
+
+  void add([_SourceAction action = _SourceAction.create]) {
+    if (adding) return;
+    adding = true;
+    unawaited(
+      guard(() async {
+        final created = await switch (action) {
+          _SourceAction.create => _showNewInstance(
+            context,
+            submit: submitDownload,
+            catalog: catalog,
+          ),
+          _SourceAction.pack => modpack.importPack(
+            context,
+            _preview,
+            submitDownload,
+          ),
+        };
+        if (created != null && mounted) {
+          await refresh(created.id);
+          if (mounted) go(LauncherPage.home);
+        }
+      }).whenComplete(() => adding = false),
+    );
+  }
+
   Profile? get user => profiles.where((p) => p.selected).firstOrNull;
-  Future<void> login() => guard(() async {
+  Future<void> login() =>
+      loginTask ??= signInAndRefresh().whenComplete(() => loginTask = null);
+
+  Future<void> signInAndRefresh() => guard(() async {
     if (signingIn) return;
     setState(() => signingIn = true);
     try {
-      profiles = await signIn(preview: _preview);
+      await updateProfiles(await signIn(preview: _preview));
     } catch (failure) {
       if (!_isBridgeError(failure)) rethrow;
       final message = _message(failure);
@@ -493,37 +594,108 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     }
   });
 
-  Future<void> develop(Instance row) => guard(() async {
-    if (creatingDevelopment) return;
-    setState(() => creatingDevelopment = true);
-    try {
-      final account = user;
-      final options = await _showDeveloper(context, row, account);
-      if (options == null || !mounted) return;
-      final clients = await createDevelopment(
-        id: row.id,
-        preview: _preview,
-        count: options.count,
-        memory: options.memory,
-        server: options.server,
-      );
-      if (!mounted) return;
-      if (tabs.clients.isEmpty) comparing = false;
-      tabs.enqueue(clients, account, mirror);
-      if (tabs.page == LauncherPage.library) {
-        go(tabs.sessions[clients.first.id]!);
-      }
-    } finally {
-      if (mounted) setState(() => creatingDevelopment = false);
-    }
-  });
+  Instance _activeRow(String id) =>
+      rows.where((row) => row.id == id && !row.archived).firstOrNull ??
+      (throw t.resources.chooseAvailableInstance);
 
-  Future<void> discard(String id) async {
-    modRevision.remove(id);
+  Future<void> updateProfiles(List<Profile> next) async {
+    if (!mounted) return;
+    setState(() => profiles = next);
+    final nextTarget = await continueTarget(preview: _preview);
+    if (mounted && identical(profiles, next)) {
+      setState(() {
+        continuation = nextTarget;
+        if (_continuing) {
+          _continueTicket++;
+          _continuing = false;
+        }
+      });
+    }
+  }
+
+  Future<bool> _confirmWorld(String title, String message, String action) =>
+      _confirmResource(context, title, message, action);
+
+  Future<void> continuePlay(ContinueTarget selectedTarget) async {
+    if (_continuing) return;
+    final account = user;
+    if (account == null) {
+      showTool(_Tool.accounts);
+      return;
+    }
+    final accountId = account.id;
+    final ticket = ++_continueTicket;
+    setState(() {
+      _continuing = true;
+      error = note = null;
+    });
+    bool active() =>
+        mounted &&
+        ticket == _continueTicket &&
+        tabs.page == LauncherPage.home &&
+        drawer == null &&
+        continuation == selectedTarget &&
+        user?.id == accountId &&
+        !rows.any((row) => !row.archived && row.id == homeSelected);
     try {
-      await discardDevelopment(id: id, preview: _preview);
-    } catch (e) {
-      if (mounted) setState(() => error = _message(e));
+      final target = await revalidateContinue(
+        preview: _preview,
+        target: selectedTarget,
+      );
+      if (!active()) return;
+      final requiredAccount = target.accountId == null
+          ? null
+          : profiles
+                .where((profile) => profile.id == target.accountId)
+                .firstOrNull;
+      if (target.accountId != null && requiredAccount == null) {
+        throw t.resources.savedAccountUnavailable;
+      }
+      if (target.requiresAccountSelection(account.id)) {
+        if (target.serverId == null ||
+            await _confirmWorld(
+              t.resources.confirmSwitchAccount,
+              t.resources.selectAccountToJoin(
+                account: requiredAccount!.name,
+                server: target.address ?? target.serverId!,
+              ),
+              t.resources.selectAccount,
+            )) {
+          if (active()) showTool(_Tool.accounts);
+        }
+        return;
+      }
+      final row = _activeRow(target.instanceId);
+      if (target.worldId case final worldId?) {
+        final launch = await resolveWorldLaunch(
+          preview: _preview,
+          id: worldId,
+          name: target.worldLabel.isEmpty ? t.common.world : target.worldLabel,
+          instanceId: row.id,
+          targetRow: _activeRow,
+          confirm: _confirmWorld,
+          active: active,
+          onCopied: () async {
+            if (mounted) await libraryKey.currentState?.loadCatalog();
+          },
+        );
+        if (!active() || launch == null) return;
+        play(launch.row, world: launch.target, worldName: launch.title);
+        return;
+      }
+      if (target.serverId != null) {
+        final address = target.address;
+        if (address == null) throw StateError('Missing server address');
+        if (active()) play(row, server: address);
+        return;
+      }
+      if (active()) play(row);
+    } catch (failure) {
+      if (active()) setState(() => error = _message(failure));
+    } finally {
+      if (mounted && ticket == _continueTicket) {
+        setState(() => _continuing = false);
+      }
     }
   }
 
@@ -547,11 +719,15 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       setState(() => error = t.app.waitForLaunch);
       return;
     }
-    if (existing != null && existing.running) {
+    if (existing != null &&
+        (existing.running || existing.temporarilyUnconfirmed)) {
       go(existing);
       return;
     }
-    tabs.open(
+    if (tabs.page == LauncherPage.library) {
+      libraryKey.currentState?.rememberSource();
+    }
+    final opened = tabs.open(
       row,
       user,
       mirror,
@@ -561,63 +737,37 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       worldName: worldName,
       onMissingAccount: () => drawer = _Tool.accounts,
     );
+    if (opened != null && opened.origin != null) {
+      opened.returnFocus = libraryKey.currentState?.sourceFocus;
+    }
     setState(() => error = note = null);
   }
 
-  Future<void> run(GameSession session) async {
-    final row = session.row;
-    String? failure;
-    try {
-      await for (final event in launch(
-        id: row.id,
-        preview: _preview,
-        account: session.account?.id,
-        demo: session.demo,
-        offline: session.offline,
-        mirror: session.mirror,
-        server: session.server,
-        worldId: session.world?.worldId,
-      )) {
-        if (!mounted || !tabs.isCurrent(session)) return;
-        setState(() => tabs.progress(session, event));
-      }
-    } catch (e) {
-      failure = _message(e);
+  void _sessionSettled(GameSession session, String? failure) {
+    if (!mounted) return;
+    _restoreSource(session);
+    if (session.verify &&
+        failure == null &&
+        !session.paused &&
+        session.stopping == null) {
+      note = t.app.instanceVerified(instance: session.row.name);
     }
-    // The stream may close before Rust's cancellation acknowledgement arrives.
-    if (session.stopRequest case final request?) await request;
-    if (!mounted || !tabs.isCurrent(session)) return;
-    setState(() {
-      if (session.verify && failure == null && session.stopping == null) {
-        note = t.app.instanceVerified(instance: row.name);
-        completed.insert(0, row.name);
-        if (completed.length > 20) completed.removeLast();
-      }
-      tabs.finish(session, failure);
-    });
-    if (session.paused || session.failure != null) return;
-    if (session.development) return;
-    try {
-      await refresh();
-    } catch (e) {
-      if (mounted) setState(() => error = _message(e));
+    if (!session.paused && session.failure == null) {
+      unawaited(
+        refresh().catchError((Object e) {
+          if (mounted) setState(() => error = _message(e));
+        }),
+      );
     }
   }
 
   void stop(GameSession session, SessionStop action) {
-    if (!tabs.isCurrent(session) || session.stopping != null) return;
-    if (action == SessionStop.pause ? !session.canPause : !session.canCancel) {
-      return;
-    }
-    setState(() => session.stopping = action);
-    session.stopRequest = guard(() async {
-      var accepted = false;
-      try {
-        accepted = await cancelLaunch(id: session.row.id);
-      } finally {
-        if (!accepted && mounted) setState(() => session.stopping = null);
-      }
-    });
+    if (!tabs.canRequestStop(session, action)) return;
+    unawaited(
+      guard(() async {
+        await tabs.requestStop(session, action);
+      }),
+    );
   }
 
   void restart(GameSession session) {
@@ -639,278 +789,44 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   void close(GameSession session) {
     if (!session.removable) return;
     setState(() => tabs.close(session));
+    _restoreSource(session);
   }
 
-  Widget clientOverview(List<GameSession> clients, GameSession current) {
-    final colors = context.colorScheme;
-    Widget button(int index, double width) {
-      final client = clients[index];
-      final selected = client == current;
-      final failed = client.failure != null;
-      final (fill, foreground) = failed
-          ? (colors.errorContainer, colors.onErrorContainer)
-          : selected
-          ? (colors.primaryContainer, colors.onPrimaryContainer)
-          : (colors.surfaceContainerHigh, colors.onSurface);
-      final target = client.row.server ?? t.common.mainMenu;
-      final status = '$target (${client.clientStatus})';
-      return SizedBox(
-        key: ObjectKey(client),
-        width: width,
-        child: PressSurface(
-          shape: AppShape.md,
-          look: PressLook.tint,
-          selected: selected,
-          fill: fill,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          onPressed: () {
-            if (!selected) go(client);
-          },
-          onKeyEvent: (node, event) {
-            final keyboard = HardwareKeyboard.instance;
-            final target = switch (event.logicalKey) {
-              LogicalKeyboardKey.arrowLeft when index > 0 => index - 1,
-              LogicalKeyboardKey.arrowRight when index + 1 < clients.length =>
-                index + 1,
-              _ => null,
-            };
-            if (target == null ||
-                !SingleActivator(event.logicalKey).accepts(event, keyboard)) {
-              return KeyEventResult.ignored;
-            }
-            if (target < index) {
-              node.previousFocus();
-            } else {
-              node.nextFocus();
-            }
-            go(clients[target]);
-            return KeyEventResult.handled;
-          },
-          child: Semantics(
-            liveRegion: selected || failed,
-            label:
-                '${client.title}, ${client.modeLabel}, $target, ${client.stageText}',
-            excludeSemantics: true,
-            child: Tooltip(
-              message:
-                  '${client.title} (${client.modeLabel})\n$status\n${_description(client.row)}',
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    client.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppTextStyle.subheadline
-                        .of(context, emphasized: true)
-                        .copyWith(color: foreground),
-                  ),
-                  Row(
-                    spacing: 4,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          status,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.listCaptionStyle.copyWith(
-                            color: selected || failed
-                                ? foreground
-                                : colors.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                      if (selected)
-                        GlyphIcon(Glyphs.check, size: 14, color: foreground),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      );
+  GameSession? returning;
+
+  void _restoreSource(GameSession session) {
+    if (!session.returnedToSource ||
+        tabs.isCurrent(session) ||
+        tabs.page != LauncherPage.library ||
+        session.origin == null) {
+      return;
     }
-
-    return FocusTraversalGroup(
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final columns = clientColumns(clients.length, constraints.maxWidth);
-          final width =
-              (constraints.maxWidth - (columns - 1) * _clientGap) / columns;
-          final overview = Wrap(
-            spacing: _clientGap,
-            runSpacing: _clientGap,
-            children: [
-              for (var i = 0; i < clients.length; i++) button(i, width),
-            ],
-          );
-          if (clients.length <= 4) return overview;
-          return ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 160),
-            child: SingleChildScrollView(child: overview),
-          );
-        },
-      ),
-    );
+    final list = tabs.resources[ResourceKind.instances];
+    if (tabs.resources.section == ResourceKind.instances &&
+        list.selection.isNotEmpty) {
+      selected = list.selection.first;
+    }
+    if (session.returnFocus == null ||
+        drawer != null ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    returning = session;
+    WidgetsBinding.instance.addPostFrameCallback((_) => restoreFocus());
   }
 
-  Widget sessionView(GameSession session) {
-    final row =
-        rows.where((r) => r.id == session.row.id).firstOrNull ?? session.row;
-    final event = session.progress;
-    final stopping = session.stopping != null;
-    final busy = tabs.preparing;
-    final clients = session.development
-        ? tabs.clients.toList(growable: false)
-        : const <GameSession>[];
-    return Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 14,
-        children: [
-          if (clients.length > 1)
-            clientOverview(clients, session)
-          else
-            ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: Stack(
-                alignment: Alignment.bottomLeft,
-                children: [
-                  Positioned.fill(child: InstanceArt(row: row)),
-                  Positioned.fill(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [Color(0x10061120), Color(0xdd061120)],
-                        ),
-                      ),
-                    ),
-                  ),
-                  Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      20,
-                      session.failure == null ? 36 : 12,
-                      20,
-                      14,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      spacing: 4,
-                      children: [
-                        sessionTitle(session),
-                        Semantics(
-                          liveRegion: true,
-                          child: Text(
-                            [
-                              ?session.modeLabel,
-                              ?session.server,
-                              ?session.worldName,
-                              if (session.development)
-                                session.row.server ?? t.common.mainMenu
-                              else
-                                ?session.account?.name,
-                              _description(row),
-                              session.stageText,
-                            ].join(t.common.listSeparator),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(color: Color(0xffeeeeff)),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          if (clients.length > 1 && comparing)
-            Expanded(
-              child: _CompareLogs(
-                clients: clients,
-                onClose: () => setState(() => comparing = false),
-              ),
-            )
-          else ...[
-            if (clients.length > 1)
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton(
-                  onPressed: () => setState(() => comparing = true),
-                  child: Text(t.app.compareLogs),
-                ),
-              ),
-            if (session.preparing || session.paused || session.queued) ...[
-              if (session.preparing || (event != null && event.total > 0))
-                LinearProgressIndicator(
-                  value: event == null || event.total == 0
-                      ? null
-                      : event.verified / event.total,
-                ),
-              if (event != null && event.total > 0)
-                Text(_transferSummary(session)),
-              if (session.canCancel || session.removable)
-                Wrap(
-                  alignment: WrapAlignment.center,
-                  spacing: 8,
-                  children: [
-                    if (session.paused)
-                      restartButton(session, filled: true)
-                    else if (session.canPause)
-                      TextButton(
-                        key: ValueKey((SessionStop.pause, stopping)),
-                        onPressed: stopping
-                            ? null
-                            : () => stop(session, SessionStop.pause),
-                        child: Text(t.common.pause),
-                      ),
-                    TextButton(
-                      key: ValueKey((SessionStop.cancel, stopping)),
-                      onPressed: stopping
-                          ? null
-                          : session.removable
-                          ? () => close(session)
-                          : () => stop(session, SessionStop.cancel),
-                      child: Text(t.common.cancel),
-                    ),
-                  ],
-                ),
-            ],
-            if (session.failure case final failure?) ...[
-              Text(failure, maxLines: 5, overflow: TextOverflow.ellipsis),
-              Wrap(
-                spacing: 8,
-                children: [
-                  restartButton(session, filled: true),
-                  TextButton(
-                    onPressed: () => close(session),
-                    child: Text(t.common.close),
-                  ),
-                ],
-              ),
-            ],
-            if (session.running) gameControls(session),
-            if (session.progress?.stage == Stage.running)
-              Expanded(
-                child: _Logs(
-                  key: ValueKey((
-                    session,
-                    session.failure,
-                    modRevision[row.id],
-                  )),
-                  row: row,
-                  locked: busy || session.running,
-                  live: session.running,
-                  submit: submitDownload,
-                ),
-              ),
-          ],
-        ],
-      ),
-    );
+  void restoreFocus() {
+    final session = returning;
+    if (!mounted || session == null) return;
+    if (tabs.page != LauncherPage.library ||
+        drawer != null ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      returning = null;
+      return;
+    }
+    if (libraryKey.currentState?.focusSource(session.returnFocus) == true) {
+      returning = null;
+    }
   }
 
   void addOfflinePlayer() => guard(() async {
@@ -939,7 +855,6 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 8,
               children: [
                 Semantics(
                   label: t.app.playerName,
@@ -953,7 +868,23 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                     onChanged: (value) => update(() => name = value),
                   ),
                 ),
-                if (problem != null) Text(problem),
+                AnimatedSwitcher(
+                  duration: context.motionDuration(
+                    const Duration(milliseconds: 200),
+                  ),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder: (child, animation) => SizeTransition(
+                    sizeFactor: animation,
+                    child: FadeTransition(opacity: animation, child: child),
+                  ),
+                  child: problem == null
+                      ? null
+                      : Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Text(problem),
+                        ),
+                ),
               ],
             ),
           );
@@ -961,8 +892,10 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       ),
     );
     if (result == null || !mounted) return;
-    final next = await createOfflineAccount(preview: _preview, name: result);
-    if (mounted) setState(() => profiles = next);
+    final next = await pendingWrites.run(
+      () => createOfflineAccount(preview: _preview, name: result),
+    );
+    await updateProfiles(next);
   });
 
   Widget settings() => _PreferencesPanel(
@@ -971,19 +904,19 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     locked: tabs.sessions.isNotEmpty || transfers.busy,
     mirror: mirror,
     onMirror: (value) => guard(() async {
-      await setMirror(preview: _preview, enabled: value);
+      await pendingWrites.run(
+        () => setMirror(preview: _preview, enabled: value),
+      );
       if (mounted) setState(() => mirror = value);
     }),
     onGradle: () => go(LauncherPage.projects),
   );
 
   void choose(Profile p, bool remove) => guard(() async {
-    final next = await chooseProfile(
-      preview: _preview,
-      id: p.id,
-      remove: remove,
+    final next = await pendingWrites.run(
+      () => chooseProfile(preview: _preview, id: p.id, remove: remove),
     );
-    if (mounted) setState(() => profiles = next);
+    await updateProfiles(next);
   });
 
   @override
@@ -997,131 +930,176 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
             ? -1
             : 1,
       );
-    final current =
-        active.where((r) => r.id == selected).firstOrNull ??
+    final page = tabs.page;
+    final libraryCurrent =
+        active.where((row) => row.id == selected).firstOrNull ??
         recent.firstOrNull ??
         active.firstOrNull;
-    final page = tabs.page;
+    final homeCurrent = homeInstance(
+      active,
+      recent,
+      homeSelected,
+      continuation,
+    );
+    final current = homeCurrent;
+    final librarySession = tabs.sessions[libraryCurrent?.id];
+    final explicitlySelected = active.any((row) => row.id == homeSelected);
+    final continueFromHome =
+        !explicitlySelected && continuation?.instanceId == homeCurrent?.id;
     final session = tabs.sessions[current?.id];
-    final preparing = tabs.preparing || creatingDevelopment;
+    final preparing = tabs.preparing;
     final content = Stack(
       fit: StackFit.expand,
       children: [
         _ToolDrawer(
           tool: drawer,
+          transfers: transfers,
           close: () => showTool(null),
           background: RepaintBoundary(
-            child: LiquidGlassScope(
-              enabled: page == LauncherPage.home,
-              quality: LiquidGlassQuality.standard,
-              child: LiquidGlassHost(
-                enabled: page == LauncherPage.home,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    _WorkspaceDeck(
-                      current: page is LauncherPage ? page : null,
-                      pages: [
-                        startup.connectionState == ConnectionState.waiting ||
-                                startup.hasError
-                            ? startupView()
-                            : current == null
-                            ? Center(
-                                child: SizedBox(
-                                  width: 260,
-                                  child: _AddActions(
-                                    add: add,
-                                    importFolder: () => libraryKey.currentState
-                                        ?.importInstance(),
-                                  ),
-                                ),
-                              )
-                            : Home(
-                                current: current,
-                                recent: recent,
-                                coverPath: current.coverPath,
-                                onEdit: () {
-                                  libraryKey.currentState?.showDetail();
-                                  select(current, LauncherPage.library);
-                                },
-                                onSelect: (r) => select(r, LauncherPage.home),
-                                playLabel:
-                                    session?.stageText ??
-                                    (user == null
-                                        ? t.common.signIn
-                                        : t.app.play),
-                                onPlay: preparing && session == null
-                                    ? null
-                                    : () => play(current),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                _WorkspaceDeck(
+                  current: tabs.launcher,
+                  session: page is GameSession
+                      ? KeyedSubtree(
+                          key: ObjectKey(page),
+                          child: sessionView(page),
+                        )
+                      : null,
+                  onEnd: restoreFocus,
+                  pages: [
+                    startup.connectionState == ConnectionState.waiting ||
+                            startup.hasError
+                        ? startupView()
+                        : current == null
+                        ? Center(
+                            child: SizedBox(
+                              width: 260,
+                              child: _AddActions(
+                                add: add,
+                                importFolder: () =>
+                                    libraryKey.currentState?.importInstance(),
                               ),
-                        Padding(
-                          padding: const EdgeInsets.only(top: 64),
-                          child: _Library(
-                            key: libraryKey,
-                            rows: rows,
-                            profiles: profiles,
-                            resources: tabs.resources,
-                            onAccounts: () => showTool(_Tool.accounts),
-                            notify: (message) => setState(() => note = message),
+                            ),
+                          )
+                        : Home(
                             current: current,
-                            modRevision: modRevision[current?.id] ?? 0,
-                            visible: page == LauncherPage.library,
-                            submit: submitDownload,
-                            locked:
-                                preparing ||
-                                session?.running == true ||
-                                session?.paused == true,
-                            onSelect: (r) => select(r, LauncherPage.library),
-                            onHome: (r) => select(r, LauncherPage.home),
-                            onChange: refresh,
-                            onPlay: play,
-                            onDevelop: develop,
-                            onAdd: add,
-                            guard: guard,
+                            recent: recent,
+                            coverPath: current.coverPath,
+                            onEdit: () {
+                              libraryKey.currentState?.showDetail();
+                              select(current, LauncherPage.library);
+                            },
+                            onSelect: (r) => select(r, LauncherPage.home),
+                            playLabel:
+                                session?.stageText ??
+                                (user == null
+                                    ? t.common.signIn
+                                    : continueFromHome
+                                    ? switch (continuation!) {
+                                        ContinueTarget(
+                                          worldId: final String _,
+                                        ) =>
+                                          t.home.continueWorld(
+                                            name:
+                                                continuation!.worldLabel.isEmpty
+                                                ? t.common.world
+                                                : continuation!.worldLabel,
+                                          ),
+                                        ContinueTarget(
+                                          serverId: final String _,
+                                        ) =>
+                                          t.home.joinServer(
+                                            name: continuation!.serverLabel,
+                                          ),
+                                        _ => t.app.play,
+                                      }
+                                    : t.app.play),
+                            onPlay: preparing || _continuing || session != null
+                                ? session == null
+                                      ? null
+                                      : () => play(current)
+                                : continueFromHome
+                                ? () => continuePlay(continuation!)
+                                : () => play(current),
                           ),
-                        ),
-                        if (openedGradle)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 64),
-                            child: _Projects(key: projectsKey),
-                          ),
-                      ],
-                    ),
-                    if (page is GameSession)
-                      Positioned.fill(top: 64, child: sessionView(page)),
-                    if (Platform.isMacOS)
-                      Positioned(
-                        top: 0,
-                        left: 0,
-                        right: 0,
-                        height: 64,
-                        child: Listener(
-                          behavior: HitTestBehavior.opaque,
-                          onPointerDown: (event) {
-                            if (event.buttons == 1) {
-                              unawaited(_titlebar.invokeMethod<void>('drag'));
-                            }
-                          },
-                        ),
-                      ),
-                    Positioned(
-                      // Center the 38 pt controls in AppKit's 52 pt unified toolbar.
-                      top: Platform.isMacOS ? 7 : 12,
-                      left: 0,
-                      right: 0,
-                      child: _TitleBar(
-                        downloadTarget: downloadTarget,
-                        transfers: transfers,
-                        tabs: tabs,
-                        go: go,
-                        showTool: showTool,
-                        overArtwork:
-                            page == LauncherPage.home && current != null,
+                    Padding(
+                      padding: const EdgeInsets.only(top: 64),
+                      child: _Library(
+                        key: libraryKey,
+                        search: librarySearch,
+                        rows: rows,
+                        profiles: profiles,
+                        resources: tabs.resources,
+                        onAccounts: () => showTool(_Tool.accounts),
+                        notify: (message) => setState(() => note = message),
+                        current: libraryCurrent,
+                        modRevision: modRevision[libraryCurrent?.id] ?? 0,
+                        visible: page == LauncherPage.library,
+                        submit: submitDownload,
+                        locked:
+                            preparing ||
+                            librarySession?.running == true ||
+                            librarySession?.temporarilyUnconfirmed == true ||
+                            librarySession?.paused == true,
+                        onSelect: (r) => select(r, LauncherPage.library),
+                        onHome: (r) => select(r, LauncherPage.home),
+                        onChange: refresh,
+                        onPlay: play,
+                        onAdd: add,
+                        guard: guard,
                       ),
                     ),
+                    if (openedGradle)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 64),
+                        child: _Projects(key: projectsKey),
+                      ),
                   ],
                 ),
-              ),
+                if (Platform.isMacOS)
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    height: 64,
+                    child: Listener(
+                      behavior: HitTestBehavior.opaque,
+                      onPointerDown: (event) {
+                        if (event.buttons == 1) {
+                          unawaited(_titlebar.invokeMethod<void>('drag'));
+                        }
+                      },
+                    ),
+                  ),
+                Positioned(
+                  // Center the 38 pt controls in AppKit's 52 pt unified toolbar.
+                  top: Platform.isMacOS ? 7 : 12,
+                  left: 0,
+                  right: 0,
+                  child: _TitleBar(
+                    search: librarySearch,
+                    account: switch (user) {
+                      null => const GlyphIcon(_person),
+                      final profile => _PlayerHead.toolbar(
+                        profile,
+                        key: ValueKey((
+                          profile.id,
+                          profile.local,
+                          skinRevision,
+                        )),
+                      ),
+                    },
+                    downloadTarget: downloadTarget,
+                    transfers: transfers,
+                    tabs: tabs,
+                    go: go,
+                    showTool: showTool,
+                    overArtwork: page == LauncherPage.home && current != null,
+                  ),
+                ),
+              ],
             ),
           ),
           child: switch (drawer) {
@@ -1157,45 +1135,47 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                   return const SizedBox.shrink();
                 }
                 final message = '${job.request.name}: ${job.error}';
-                return Card(
-                  inert: true,
-                  isError: true,
-                  child: ListRow(
-                    title: Semantics(
-                      liveRegion: true,
-                      child: Tooltip(
-                        message: message,
-                        child: Text(
-                          message,
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
+                return ErrorPalette(
+                  child: Card(
+                    inert: true,
+                    isError: true,
+                    child: ListRow(
+                      title: Semantics(
+                        liveRegion: true,
+                        child: Tooltip(
+                          message: message,
+                          child: Text(
+                            message,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ),
-                    ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        TextButton(
-                          onPressed: () {
-                            setState(() => failedDownload = null);
-                            showTool(_Tool.downloads);
-                          },
-                          child: Text(t.common.details),
-                        ),
-                        TextButton(
-                          onPressed: () {
-                            setState(() => failedDownload = null);
-                            transfers.retry(job);
-                          },
-                          child: Text(t.common.retry),
-                        ),
-                        _DismissButton(
-                          label: t.common.close,
-                          color: context.colorScheme.onErrorContainer,
-                          onPressed: () =>
-                              setState(() => failedDownload = null),
-                        ),
-                      ],
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          TextButton(
+                            onPressed: () {
+                              setState(() => failedDownload = null);
+                              showTool(_Tool.downloads);
+                            },
+                            child: Text(t.common.details),
+                          ),
+                          TextButton(
+                            onPressed: () {
+                              setState(() => failedDownload = null);
+                              transfers.retry(job);
+                            },
+                            child: Text(t.common.retry),
+                          ),
+                          _DismissButton(
+                            label: t.common.close,
+                            color: context.colorScheme.onErrorContainer,
+                            onPressed: () =>
+                                setState(() => failedDownload = null),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 );
@@ -1230,45 +1210,56 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
           ),
       ],
     );
-    return CallbackShortcuts(
-      bindings: {
-        if (drawer == null) ...{
-          const SingleActivator(LogicalKeyboardKey.keyN, meta: true): () =>
-              add(),
-          const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
-              add(),
-          if (page == LauncherPage.library) ...{
-            const SingleActivator(LogicalKeyboardKey.keyF, meta: true): () =>
-                libraryKey.currentState?.find(),
-            const SingleActivator(LogicalKeyboardKey.keyF, control: true): () =>
-                libraryKey.currentState?.find(),
-          },
-        } else
-          const SingleActivator(LogicalKeyboardKey.escape): () =>
-              showTool(null),
-        const SingleActivator(LogicalKeyboardKey.comma, meta: true): () =>
-            showTool(_Tool.settings),
-        if (tabs.sessions.values.any((s) => s.gamePid != null)) ...{
-          const SingleActivator(
-            LogicalKeyboardKey.tab,
-            control: true,
-            includeRepeats: false,
-          ): () =>
-              cycleGame(reverse: false),
-          const SingleActivator(
-            LogicalKeyboardKey.tab,
-            control: true,
-            shift: true,
-            includeRepeats: false,
-          ): () =>
-              cycleGame(reverse: true),
-        },
+    return NotificationListener<_SkinChanged>(
+      onNotification: (change) {
+        if (user?.id == change.id) setState(() => skinRevision++);
+        return true;
       },
-      child: Focus(
-        autofocus: true,
-        child: Surface(
-          color: SurfaceLevel.page.colorOf(context.colorScheme),
-          child: content,
+      child: CallbackShortcuts(
+        bindings: {
+          if (drawer == null) ...{
+            const SingleActivator(LogicalKeyboardKey.keyN, meta: true): () =>
+                add(),
+            const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
+                add(),
+            if (page == LauncherPage.library) ...{
+              const SingleActivator(LogicalKeyboardKey.escape): () =>
+                  libraryKey.currentState?.dismiss(),
+              const SingleActivator(LogicalKeyboardKey.keyF, meta: true): () =>
+                  libraryKey.currentState?.find(),
+              const SingleActivator(
+                LogicalKeyboardKey.keyF,
+                control: true,
+              ): () =>
+                  libraryKey.currentState?.find(),
+            },
+          } else
+            const SingleActivator(LogicalKeyboardKey.escape): () =>
+                showTool(null),
+          const SingleActivator(LogicalKeyboardKey.comma, meta: true): () =>
+              showTool(_Tool.settings),
+          if (tabs.sessions.values.any((s) => s.gamePid != null)) ...{
+            const SingleActivator(
+              LogicalKeyboardKey.tab,
+              control: true,
+              includeRepeats: false,
+            ): () =>
+                cycleGame(reverse: false),
+            const SingleActivator(
+              LogicalKeyboardKey.tab,
+              control: true,
+              shift: true,
+              includeRepeats: false,
+            ): () =>
+                cycleGame(reverse: true),
+          },
+        },
+        child: FocusScope(
+          autofocus: true,
+          child: Surface(
+            color: SurfaceLevel.page.colorOf(context.colorScheme),
+            child: content,
+          ),
         ),
       ),
     );

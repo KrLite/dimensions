@@ -109,6 +109,9 @@ fn idle(root: &Path, game: &Path, id: &str) -> Result<Option<File>, String> {
     if optional(&marker).map_err(message)?.is_some() {
         return Err("Wait for the game session to finish".into());
     }
+    crate::runtime::projection::ensure_settled(game)?;
+    crate::mod_queue::ensure_settled(game)?;
+    crate::mods::ensure_settled(game)?;
     let path = game.join("runtime.lock");
     let Some(meta) = optional(&path).map_err(message)? else {
         return Ok(None);
@@ -120,16 +123,20 @@ fn idle(root: &Path, game: &Path, id: &str) -> Result<Option<File>, String> {
     guard
         .try_lock()
         .map_err(|_| "A game or installation is already active")?;
+    crate::runtime::projection::ensure_settled(game)?;
+    crate::mod_queue::ensure_settled(game)?;
+    crate::mods::ensure_settled(game)?;
     Ok(Some(guard))
 }
 
 fn instance(root: &Path, id: &str, archived: bool) -> Result<library::Instance, String> {
     let row = library::removal_instance(&root.join("instances"), id)?;
-    if row.archived != archived || migration::development(root, &row)?.is_some() {
+    library::branch::ensure_ready(root, &row)?;
+    if row.archived != archived || migration::legacy_player(root, &row)? {
         return Err(if archived {
-            "Select an archived, non-development instance"
+            "Select an archived, regular instance"
         } else {
-            "Select an active, non-development destination"
+            "Select an active, regular destination"
         }
         .into());
     }

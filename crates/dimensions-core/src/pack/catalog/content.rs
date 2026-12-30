@@ -10,12 +10,24 @@ use serde_json::json;
 use tempfile::NamedTempFile;
 
 use super::{
-    Archive, INVALID, PackProject, PackRelease, Request, Version, api, client, directory,
-    fetch_with, releases_with, search_with, validate_path,
+    Archive, INVALID, PackPage, PackProject, PackRelease, Request, Version, api, client, directory,
+    fetch_with, releases_with, search_page_with, validate_path,
 };
 
 #[cfg(test)]
+use super::search_with;
+#[cfg(test)]
 mod tests;
+
+pub fn search_content_page(
+    kind: &str,
+    query: &str,
+    game: &str,
+    offset: u32,
+) -> Result<PackPage, String> {
+    let content = Content::new(kind, game)?;
+    search_page_with(&|url| client("Modrinth")(url), Some(content), query, offset)
+}
 
 pub fn search_content(
     kind: &str,
@@ -23,13 +35,12 @@ pub fn search_content(
     game: &str,
     offset: u32,
 ) -> Result<Vec<PackProject>, String> {
-    let content = Content::new(kind, game)?;
-    search_with(&client("Modrinth"), Some(content), query, offset)
+    search_content_page(kind, query, game, offset).map(|page| page.projects)
 }
 
 pub fn content_releases(kind: &str, project: &str, game: &str) -> Result<Vec<PackRelease>, String> {
     let content = Content::new(kind, game)?;
-    releases_with(&client("Modrinth"), Some(content), project)
+    releases_with(&|url| client("Modrinth")(url), Some(content), project)
 }
 
 pub fn fetch_content(
@@ -40,7 +51,13 @@ pub fn fetch_content(
     game: &str,
 ) -> Result<PathBuf, String> {
     let content = Content::new(kind, game)?;
-    fetch_with(&client("Modrinth"), Some(content), cache, project, version)
+    fetch_with(
+        &|url| client("Modrinth")(url),
+        Some(content),
+        cache,
+        project,
+        version,
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -146,13 +163,23 @@ impl<'a> Content<'a> {
                 let cached = File::open(&path)?;
                 file.verify(&cached, io::sink())?;
                 self.check_zip(&cached)?;
+                crate::operation::commit()
+                    .map_err(|e| io::Error::new(io::ErrorKind::Interrupted, e))?;
             }
             Ok(_) => return Err(io::Error::other("Unexpected Modrinth cache entry")),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 let mut staged = NamedTempFile::new_in(folder)?;
+                crate::operation::checkpoint()
+                    .map_err(|e| io::Error::new(io::ErrorKind::Interrupted, e))?;
+                crate::network::refresh().map_err(io::Error::other)?;
+                if crate::download::offline() {
+                    return Err(io::Error::other(super::OFFLINE));
+                }
                 let body = request(&file.url).map_err(io::Error::other)?;
                 file.verify(body.into_reader(), &mut staged)?;
                 self.check_zip(staged.as_file())?;
+                crate::operation::commit()
+                    .map_err(|e| io::Error::new(io::ErrorKind::Interrupted, e))?;
                 staged.persist_noclobber(&path).map_err(|e| e.error)?;
             }
             Err(e) => return Err(e),

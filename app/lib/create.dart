@@ -1,5 +1,46 @@
 part of 'main.dart';
 
+Future<Instance?> _showNewInstance(
+  BuildContext context, {
+  required modpack.SubmitPack submit,
+  required PackCatalog catalog,
+}) async {
+  // Build and lay out the cold creation tree before starting the route clock.
+  // A blocked preparation frame is invisible; the alert still gets its full
+  // original transition beginning with its first renderable frame.
+  final preparation = OverlayEntry(
+    builder: (_) => Positioned.fill(
+      child: ExcludeSemantics(
+        child: IgnorePointer(
+          child: ExcludeFocus(
+            excluding: true,
+            child: TickerMode(
+              enabled: false,
+              child: Opacity(
+                opacity: 0,
+                child: _NewInstance(submit: submit, catalog: catalog),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  Overlay.of(context).insert(preparation);
+  try {
+    await WidgetsBinding.instance.endOfFrame;
+  } finally {
+    preparation.remove();
+    preparation.dispose();
+  }
+  if (!context.mounted) return null;
+  return showFloatingDialog<Instance>(
+    context: context,
+    dismissible: false,
+    child: _NewInstance(submit: submit, catalog: catalog),
+  );
+}
+
 enum _CreationStep { source, game, loader, build, identity, packs }
 
 class _NewInstance extends StatefulWidget {
@@ -134,14 +175,16 @@ class _NewInstanceState extends State<_NewInstance> {
       error = null;
     });
     try {
-      final row = await createInstance(
-        name: draft.name.text.trim(),
-        group: draft.group.text.trim(),
-        icon: await draft.resolveIcon(_preview),
-        version: game!.id,
-        loader: loader,
-        loaderVersion: loaderVersion,
-        preview: _preview,
+      final row = await pendingWrites.run(
+        () async => createInstance(
+          name: draft.name.text.trim(),
+          group: draft.group.text.trim(),
+          icon: await draft.resolveIcon(_preview),
+          version: game!.id,
+          loader: loader,
+          loaderVersion: loaderVersion,
+          preview: _preview,
+        ),
       );
       if (mounted) Navigator.pop(context, row);
     } catch (e) {
@@ -347,8 +390,9 @@ class _NewInstanceState extends State<_NewInstance> {
       _CreationStep.loader => loaderGrid(),
       _CreationStep.build =>
         loader == 'LiteLoader'
-            ? Center(
-                child: Text(t.creation.noLiteLoaderBuilds(version: game!.id)),
+            ? EmptyState(
+                t.creation.noLiteLoaderBuilds(version: game!.id),
+                icon: packageGlyph,
               )
             : builds.isEmpty
             ? Center(child: status(() => select(game!, loader)))
@@ -552,7 +596,10 @@ class _VersionListState<T extends Object> extends State<_VersionList<T>> {
             extent: rowHeight,
             animate: animateRows,
             row: (item) => _row(item, colors),
-            empty: Center(child: Text(t.creation.noMatchingVersions)),
+            empty: EmptyState(
+              t.creation.noMatchingVersions,
+              icon: Glyphs.search,
+            ),
           ),
         ),
         if (widget.filters case final filters?)

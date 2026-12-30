@@ -3,7 +3,7 @@
 use super::reconnect::{self, Registration};
 use std::{
     fs::File,
-    io::{self, Write},
+    io,
     os::windows::{
         fs::{MetadataExt, OpenOptionsExt},
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
@@ -158,9 +158,8 @@ fn transfer(file: &File, child: &Child) -> io::Result<usize> {
 pub(super) fn handoff(
     root: &Path,
     game: &Path,
-    id: &str,
+    attempt: reconnect::Attempt<'_>,
     child: &mut Child,
-    demo: bool,
     worlds: &[File],
 ) -> io::Result<Registration> {
     let started = stamp(child.as_raw_handle())?;
@@ -169,14 +168,7 @@ pub(super) fn handoff(
     for world in worlds {
         transfer(world, child)?;
     }
-    let record = reconnect::register(root, id, child.id(), demo, (started, handle))
-        .ok_or_else(|| io::Error::other("Could not register game"))?;
-    child
-        .stdin
-        .as_mut()
-        .ok_or_else(|| io::Error::other("No game input"))?
-        .write_all(&[1])?;
-    Ok(record)
+    reconnect::register(root, attempt, child.id(), (started, handle)).map_err(io::Error::other)
 }
 pub(super) fn owns(game: &Path, pid: u32, started: u64, lease: usize) -> bool {
     if pid == 0 || lease == 0 || lease > isize::MAX as usize {
@@ -246,15 +238,34 @@ mod tests {
         std::fs::create_dir_all(&world).unwrap();
         File::create_new(world.join("level.dat")).unwrap();
         let worlds = super::super::world_lease::for_game(&game).unwrap();
-        let _record = handoff(root, &game, &id, &mut child, true, &worlds).unwrap();
+        let attempt = uuid::Uuid::now_v7().to_string();
+        let _record = handoff(
+            root,
+            &game,
+            reconnect::Attempt {
+                id: &id,
+                attempt: &attempt,
+                attempted_at: 1,
+                demo: true,
+                promote: false,
+                log: &game.join("launcher.log"),
+            },
+            &mut child,
+            &worlds,
+        )
+        .unwrap();
         drop((lock, worlds));
         assert!(super::super::world_lease::write(&world).is_err());
         assert!(check_storage(root).is_err());
         assert!(super::super::instance_lock(root, &id).is_err());
-        let sessions = reconnect::sessions(root).unwrap();
-        assert_eq!(sessions[0].pid, child.id());
+        let sessions = reconnect::session_probes(root).unwrap();
+        assert_eq!(sessions[0].pid, Some(child.id()));
+        assert_eq!(sessions[0].ownership, reconnect::SessionOwnership::Owned);
         child.wait().unwrap();
-        assert!(reconnect::sessions(root).unwrap().is_empty());
+        assert_eq!(
+            reconnect::session_probes(root).unwrap()[0].ownership,
+            reconnect::SessionOwnership::Ended
+        );
         assert!(check_storage(root).is_ok());
         assert!(super::super::world_lease::write(&world).is_ok());
         assert!(super::super::instance_lock(root, &id).is_ok());

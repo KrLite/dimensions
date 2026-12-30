@@ -11,8 +11,13 @@ import 'strings.dart';
 
 @immutable
 sealed class InstallRequest {
-  const InstallRequest({required this.name, required this.digest});
+  const InstallRequest({
+    required this.name,
+    required this.digest,
+    this.iconUrl,
+  });
   final String name, digest;
+  final String? iconUrl;
 }
 
 final class ModInstall extends InstallRequest {
@@ -21,6 +26,7 @@ final class ModInstall extends InstallRequest {
     required super.digest,
     required this.target,
     required this.project,
+    super.iconUrl,
     this.repair,
   });
   final String target, project;
@@ -34,6 +40,7 @@ final class PackInstall extends InstallRequest {
     required super.name,
     required this.group,
     required this.icon,
+    super.iconUrl,
     required Iterable<String> selected,
   }) : selected = List.unmodifiable(selected);
 
@@ -49,13 +56,14 @@ final class DownloadJob {
   final InstallRequest request;
   bool get canCancel =>
       stage == DownloadStage.queued ||
-      (stage == DownloadStage.running && request is PackInstall && _canSignal);
+      (stage == DownloadStage.running && _canSignal);
   DownloadStage _stage = DownloadStage.queued;
   PackEvent? _event;
-  String? _failure, _cancelError;
+  OperationFailure? _operationFailure;
+  String? _streamError, _cancelError, _operationId;
   Completer<void>? _ready;
   Future<void>? _ack;
-  bool _closed = false;
+  bool _closed = false, _published = false;
 
   DownloadStage get stage => _stage;
   int get done => _event?.done ?? 0;
@@ -63,12 +71,22 @@ final class DownloadJob {
   int get fileDone => _event?.fileDone ?? 0;
   int get fileTotal => _event?.fileTotal ?? 0;
   String? get file => _event?.file;
-  String? get error => _failure ?? _cancelError;
+  String? get archive => _event?.archive;
+  String? get operationId => _operationId;
+  OperationFailure? get failure => _operationFailure;
+  String? get error => _operationFailure?.category == 'cancelled'
+      ? null
+      : _operationFailure?.message ?? _streamError ?? _cancelError;
   Instance? get instance => _event?.instance;
 
-  bool get _canSignal => !_closed && instance == null && _failure == null;
+  bool get _canSignal =>
+      !_closed &&
+      !_published &&
+      _operationFailure == null &&
+      _streamError == null;
 
   void _wakeCancel() {
+    if (_operationId == null && _canSignal) return;
     _ready?.complete();
     _ready = null;
   }
@@ -85,7 +103,7 @@ Stream<PackEvent> _installPack(bool preview, PackInstall request) =>
       selected: request.selected,
     );
 
-Future<void> _installMod(bool preview, ModInstall request) => installMod(
+Stream<PackEvent> _installMod(bool preview, ModInstall request) => installMod(
   id: request.target,
   project: request.project,
   digest: request.digest,
@@ -95,22 +113,26 @@ Future<void> _installMod(bool preview, ModInstall request) => installMod(
 
 class DownloadManager extends ChangeNotifier {
   DownloadManager({
-    required this._preview,
+    required this.preview,
     required this._onInstalled,
     required this._onModInstalled,
     this._mod = _installMod,
     required this._onFailure,
     this._install = _installPack,
-    this._cancelInstall = cancelPack,
+    this._cancelInstall = cancelOperation,
   });
 
-  final bool _preview;
+  final bool preview;
   final void Function(Instance) _onInstalled;
   final void Function(String) _onModInstalled;
-  final Future<void> Function(bool, ModInstall) _mod;
+  final Stream<PackEvent> Function(bool, ModInstall) _mod;
   final void Function(DownloadJob) _onFailure;
   final Stream<PackEvent> Function(bool, PackInstall) _install;
-  final Future<void> Function() _cancelInstall;
+  final Future<bool> Function({
+    required bool preview,
+    required String operationId,
+  })
+  _cancelInstall;
   final _jobs = <DownloadJob>[];
   final _history = Queue<DownloadJob>();
   late final List<DownloadJob> jobs = UnmodifiableListView(_jobs);
@@ -168,20 +190,26 @@ class DownloadManager extends ChangeNotifier {
   }
 
   Future<void> _signalCancel(DownloadJob job) async {
-    // Rust resets its process-wide cancel flag under PACK before sending init.
-    if (job._event == null) {
+    // The first event identifies the exact native operation to cancel.
+    if (job._operationId == null) {
       final ready = job._ready = Completer<void>();
       await ready.future;
       if (!job._canSignal) return;
     }
+    final operationId = job._operationId;
+    if (!job._canSignal || operationId == null) return;
+    var accepted = false;
     try {
-      await Future.sync(_cancelInstall);
+      accepted = await _cancelInstall(
+        preview: preview,
+        operationId: operationId,
+      );
     } on String catch (error) {
       job._cancelError = error;
     } on AnyhowException catch (error) {
       job._cancelError = error.message;
     }
-    if (job._cancelError != null && job._canSignal) {
+    if (!accepted && job._canSignal) {
       job._stage = DownloadStage.running;
       job._ack = null;
       if (!_disposed) notifyListeners();
@@ -206,28 +234,30 @@ class DownloadManager extends ChangeNotifier {
     await pendingWrites.run(() => _consume(job));
     _active = null;
     final instance = job.instance;
-    if (job.request is PackInstall &&
-        instance == null &&
-        job.stage != DownloadStage.cancelling) {
-      job._failure ??= t.transfers.interrupted;
+    if (!job._published &&
+        job._operationFailure == null &&
+        job._streamError == null) {
+      job._streamError = t.transfers.interrupted;
     }
-    if (instance != null || job.request is ModInstall && job.error == null) {
-      job._failure = job._cancelError = null;
+    if (job._published) {
+      job._operationFailure = null;
+      job._streamError = job._cancelError = null;
       job._stage = DownloadStage.completed;
+    } else if (job._operationFailure?.category == 'cancelled') {
+      job._cancelError = null;
+      job._stage = DownloadStage.cancelled;
     } else {
-      job._stage = job.error == null
-          ? DownloadStage.cancelled
-          : DownloadStage.failed;
+      job._stage = DownloadStage.failed;
     }
     _remember(job);
     if (_disposed) return;
     try {
-      if (instance != null) {
+      if (job._published && instance != null) {
         _onInstalled(instance);
+      } else if (job._published && job.request is ModInstall) {
+        _onModInstalled((job.request as ModInstall).target);
       } else if (job.stage == DownloadStage.failed) {
         _onFailure(job);
-      } else if (job.request case ModInstall(:final target)) {
-        _onModInstalled(target);
       }
     } finally {
       _pump();
@@ -236,29 +266,33 @@ class DownloadManager extends ChangeNotifier {
 
   Future<void> _consume(DownloadJob job) async {
     try {
-      // An error or publication is not a close: Rust may still own staging.
+      // A terminal event is not a close: Rust may still own staging.
       final request = job.request;
-      if (request is ModInstall) {
-        await _mod(_preview, request);
-        return;
-      }
-      final events = _install(_preview, request as PackInstall).handleError((
-        Object error,
-      ) {
-        job._failure = error is AnyhowException
-            ? error.message
-            : error as String;
-      }, test: (error) => error is String || error is AnyhowException);
+      final events = request is ModInstall
+          ? _mod(preview, request)
+          : _install(preview, request as PackInstall);
       await for (final event in events) {
-        if (job.instance != null) continue;
+        if (job._published || job._operationFailure != null) continue;
         job._event = event;
+        job._operationId ??= event.operationId;
+        if (event.published == true) {
+          job._published = true;
+          job._streamError = job._cancelError = null;
+        } else if (event.failure case final failure?) {
+          job._operationFailure = failure;
+          job._streamError = null;
+        }
         job._wakeCancel();
         if (!_disposed) notifyListeners();
       }
     } on String catch (error) {
-      job._failure = error;
+      if (!job._published && job._operationFailure == null) {
+        job._streamError = error;
+      }
     } on AnyhowException catch (error) {
-      job._failure = error.message;
+      if (!job._published && job._operationFailure == null) {
+        job._streamError = error.message;
+      }
     } finally {
       job._closed = true;
       job._wakeCancel();

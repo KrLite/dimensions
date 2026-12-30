@@ -43,8 +43,8 @@ impl LaunchSettings {
 pub fn save_launch(root: &Path, id: &str, settings: LaunchSettings) -> Result<(), String> {
     change(&root.join("instances"), id, |record| {
         let row = &mut record.instance;
-        if row.archived || migration::development(root, row)?.is_some() {
-            return Err("Select an active, non-development instance".into());
+        if row.archived || migration::legacy_player(root, row)? {
+            return Err("Select an active, regular instance".into());
         }
         settings.validate(row.memory_mb)?;
         row.launch = settings;
@@ -190,8 +190,8 @@ fn quantity(value: &str) -> bool {
 pub fn save_java(root: &Path, id: &str, settings: JavaSettings) -> Result<(), String> {
     change(&root.join("instances"), id, |record| {
         let row = &mut record.instance;
-        if row.archived || migration::development(root, row)?.is_some() {
-            return Err("Select an active, non-development instance".into());
+        if row.archived || migration::legacy_player(root, row)? {
+            return Err("Select an active, regular instance".into());
         }
         let major = manifest::java_major(&row.version).ok_or("Unsupported Minecraft version")?;
         settings.validate(major)?;
@@ -224,7 +224,7 @@ mod tests {
     }
 
     #[test]
-    fn override_is_atomic_and_snapshotted_by_copies_and_development_players() {
+    fn override_is_atomic_and_snapshotted_by_copies() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         let dir = root.join("instances");
@@ -237,8 +237,6 @@ mod tests {
         save_java(root, &row.id, settings.clone()).unwrap();
         let copy = library::duplicate(&dir, &row.id, "Copy".into()).unwrap();
         let full = migration::duplicate(root, &row.id, "Full".into()).unwrap();
-        let players = migration::develop(root, &row.id, 2, 2048, None).unwrap();
-        assert!(save_java(root, &players[0].id, JavaSettings::default()).is_err());
         for arg in [
             "-cp",
             "-jar",
@@ -276,7 +274,7 @@ mod tests {
             runtime::instance(root, &row.id).unwrap().java,
             JavaSettings::default()
         );
-        for item in players.iter().chain([&copy, &full]) {
+        for item in [&copy, &full] {
             assert_eq!(runtime::instance(root, &item.id).unwrap().java, settings);
         }
     }

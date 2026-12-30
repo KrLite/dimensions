@@ -1,13 +1,23 @@
+import 'dart:io';
+
 import 'package:dimensions/pack_body.dart';
+import 'package:dimensions/pack_media.dart';
 import 'package:dimensions/strings.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+Future<String> _unavailable({
+  required bool preview,
+  required String url,
+  required String kind,
+}) async => throw UnsupportedError('No media in this test');
+
 Widget _description(
   String body,
   List<String> opened, {
   bool curseforge = false,
+  PackMediaFetch fetch = _unavailable,
 }) => PrismApp(
   localizationsDelegates: const [PrismStrings()],
   theme: ThemeData(brightness: curseforge ? Brightness.light : Brightness.dark),
@@ -21,7 +31,12 @@ Widget _description(
     child: SizedBox(
       width: 240,
       child: SingleChildScrollView(
-        child: PackBody(body: body, curseforge: curseforge, open: opened.add),
+        child: PackBody(
+          body: body,
+          curseforge: curseforge,
+          media: PackMedia(preview: false, fetch: fetch),
+          open: opened.add,
+        ),
       ),
     ),
   ),
@@ -116,6 +131,47 @@ See [![Guide](https://example.org/guide.png)](https://example.org/docs) or [FAQ]
       expect(opened, ['https://www.youtube.com/watch?v=bb8G9X5Q_4I']);
     },
   );
+
+  testWidgets('images and clicked videos only request managed local media', (
+    tester,
+  ) async {
+    final temp = Directory.systemTemp.createTempSync('dimensions-media-test');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final video = File('${temp.path}/video.media');
+    video.writeAsBytesSync([0, 0, 0, 8, 102, 116, 121, 112]);
+    final requested = <(bool, String, String)>[];
+    Future<String> fetch({
+      required bool preview,
+      required String url,
+      required String kind,
+    }) async {
+      requested.add((preview, url, kind));
+      if (kind == 'video') return video.path;
+      throw UnsupportedError('not cached');
+    }
+
+    await tester.pumpWidget(
+      _description(
+        '''
+<img alt="Cached" src="https://media.example.org/image.png">
+<video title="Trailer" src="https://media.example.org/trailer.mp4"></video>
+''',
+        [],
+        curseforge: true,
+        fetch: fetch,
+      ),
+    );
+    await tester.pump();
+    expect(requested, [
+      (false, 'https://media.example.org/image.png', 'image'),
+    ]);
+    await tester.tap(find.bySemanticsLabel('Trailer'));
+    await tester.pump();
+    expect(requested, [
+      (false, 'https://media.example.org/image.png', 'image'),
+      (false, 'https://media.example.org/trailer.mp4', 'video'),
+    ]);
+  });
 
   testWidgets(
     'narrow descriptions wrap long text and keep the end below a wide table reachable',

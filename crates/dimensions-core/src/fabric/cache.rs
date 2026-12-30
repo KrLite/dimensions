@@ -13,6 +13,10 @@ pub(super) fn read(file: &Path) -> io::Result<Option<Vec<u8>>> {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         result => result?,
     };
+    #[cfg(unix)]
+    if meta.is_file() && std::os::unix::fs::MetadataExt::nlink(&meta) != 1 {
+        return Err(io::Error::other("Unexpected shared Fabric profile file"));
+    }
     if !meta.is_file() || meta.len() > MAX_PROFILE {
         return Err(io::Error::other("Invalid Fabric profile file"));
     }

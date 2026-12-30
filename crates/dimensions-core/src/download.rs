@@ -146,12 +146,47 @@ impl Mirror<'_> {
 
 // Version JSON has a trusted digest but no size in the v2 catalog. Use the
 // same redirect policy as sized artifacts, never the unpinned catalog itself.
-pub(crate) fn mirror_package(url: &str, request: &Request<'_>) -> Option<Response<Body>> {
-    let path = url.strip_prefix("https://piston-meta.mojang.com/")?;
+pub(crate) fn mirror_package(
+    url: &str,
+    request: &Request<'_>,
+) -> Result<Option<Response<Body>>, String> {
+    mirror_package_with(url, request, &crate::operation::checkpoint)
+}
+
+pub(crate) fn mirror_package_with(
+    url: &str,
+    request: &Request<'_>,
+    check: &dyn Fn() -> Result<(), String>,
+) -> Result<Option<Response<Body>>, String> {
+    let Some(path) = url.strip_prefix("https://piston-meta.mojang.com/") else {
+        return Ok(None);
+    };
     if !path.starts_with("v1/packages/") {
-        return None;
+        return Ok(None);
     }
-    Mirror { prefix: "", path }.get(request, &|| Ok(())).ok()
+    let mut url = format!("https://bmclapi2.bangbang93.com/{path}");
+    let mut remaining = MAX_REDIRECTS;
+    loop {
+        check()?;
+        let response = match request(&url) {
+            Ok(response) => response,
+            Err(_) => return Ok(None),
+        };
+        let status = response.status().as_u16();
+        if !matches!(status, 301 | 302 | 303 | 307 | 308) || remaining == 0 {
+            return Ok(Some(response));
+        }
+        remaining -= 1;
+        let Some(next) = response
+            .headers()
+            .get("location")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|location| mirror_redirect(&url, location))
+        else {
+            return Ok(None);
+        };
+        url = next;
+    }
 }
 
 fn mirror_redirect(from: &str, location: &str) -> Option<String> {
@@ -180,6 +215,13 @@ fn fetch_with(
     policy: Policy,
     request: &Request<'_>,
 ) -> Result<(), String> {
+    // Revalidate persisted policy once per outbound request. Reads already in
+    // progress finish under their original route; redirects, retries and later
+    // files cannot start under a stale or newly offline policy.
+    let request = |url: &str| {
+        crate::network::request_allowed()?;
+        request(url)
+    };
     // One writer per destination, even when multiple entries share an object.
     let mut jobs = HashMap::with_capacity(files.len());
     for file in files {
@@ -231,7 +273,7 @@ fn fetch_with(
 
     let verified = Mutex::new((cached, 0u64));
     run_jobs(pending.into_iter(), cancel, |job, path, buffer, check| {
-        job.download(root, path, buffer, request, check)?;
+        job.download(root, path, buffer, &request, check)?;
         // Only a persisted, SHA-verified body earns bytes, never a partial read or retry.
         // Serialize the callback with the counters to keep reports in order.
         let (done, bytes) = &mut *verified.lock().unwrap();
@@ -249,6 +291,8 @@ fn run_jobs<'a>(
     run: impl Fn(Job<'a>, &mut PathBuf, &mut [u8], &Check<'_>) -> io::Result<()> + Sync,
 ) -> Result<(), String> {
     let failure = OnceLock::new();
+    let network = crate::network::capture();
+    let operation = crate::operation::capture();
     let check = || {
         if cancel.load(Ordering::Relaxed) || failure.get().is_some() {
             Err(io::Error::other("Download cancelled"))
@@ -260,19 +304,29 @@ fn run_jobs<'a>(
     let pending = Mutex::new(jobs);
     thread::scope(|scope| {
         for _ in 0..workers {
-            scope.spawn(|| {
-                let mut buffer = [0; 64 * 1024];
-                let mut path = PathBuf::new();
-                while check().is_ok() {
-                    let Some(job) = pending.lock().unwrap().next() else {
-                        break;
-                    };
-                    let file = job.file;
-                    if let Err(e) = run(job, &mut path, &mut buffer, &check) {
-                        failure.get_or_init(|| format!("{}: {e}", file.path.display()));
-                        break;
-                    }
-                }
+            let network = network.clone();
+            let operation = operation.clone();
+            let pending = &pending;
+            let run = &run;
+            let failure = &failure;
+            let check = &check;
+            scope.spawn(move || {
+                network.run(|| {
+                    operation.run(|| {
+                        let mut buffer = [0; 64 * 1024];
+                        let mut path = PathBuf::new();
+                        while check().is_ok() {
+                            let Some(job) = pending.lock().unwrap().next() else {
+                                break;
+                            };
+                            let file = job.file;
+                            if let Err(e) = run(job, &mut path, &mut buffer, &check) {
+                                failure.get_or_init(|| format!("{}: {e}", file.path.display()));
+                                break;
+                            }
+                        }
+                    });
+                });
             });
         }
     });
@@ -355,6 +409,8 @@ fn metadata(path: &Path) -> io::Result<fs::Metadata> {
     let linked = std::os::windows::fs::MetadataExt::file_attributes(&meta) & 0x400 != 0;
     #[cfg(not(windows))]
     let linked = meta.is_symlink();
+    #[cfg(unix)]
+    let linked = linked || (meta.is_file() && std::os::unix::fs::MetadataExt::nlink(&meta) != 1);
     if linked {
         return Err(io::Error::other("Link in download cache"));
     }
@@ -858,6 +914,86 @@ mod tests {
     }
 
     #[test]
+    fn worker_rechecks_offline_policy_before_a_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = dir.path().join("settings");
+        let cache = dir.path().join("cache");
+        crate::network::save(
+            &settings,
+            crate::network::Settings {
+                proxy: "direct".into(),
+                offline: false,
+            },
+        )
+        .unwrap();
+        let caller = thread::current().id();
+        let calls = AtomicUsize::new(0);
+        let result = crate::network::with_settings(&settings, || {
+            fetch_with(
+                &cache,
+                &[artifact("first")],
+                &AtomicBool::new(false),
+                &|_, _, _, _| {},
+                Policy::Java,
+                &|_| {
+                    assert_ne!(thread::current().id(), caller);
+                    calls.fetch_add(1, Ordering::Relaxed);
+                    crate::network::save(
+                        &settings,
+                        crate::network::Settings {
+                            proxy: "direct".into(),
+                            offline: true,
+                        },
+                    )
+                    .unwrap();
+                    Err(Error::StatusCode(503))
+                },
+            )
+        });
+        assert!(result.unwrap_err().contains("offline"));
+        assert_eq!(calls.into_inner(), 1);
+        assert!(!cache.join("first").exists());
+    }
+
+    #[test]
+    fn cancellation_stops_redirects_and_transient_retries_at_one_request() {
+        for failure in ["redirect", "retry"] {
+            let dir = tempfile::tempdir().unwrap();
+            let cancel = AtomicBool::new(false);
+            let calls = AtomicUsize::new(0);
+            let policy = if failure == "redirect" {
+                MIRRORED
+            } else {
+                Policy::Java
+            };
+            let result = fetch_with(
+                dir.path(),
+                &[artifact("file")],
+                &cancel,
+                &|_, _, _, _| {},
+                policy,
+                &|url| {
+                    assert_eq!(calls.fetch_add(1, Ordering::Relaxed), 0);
+                    cancel.store(true, Ordering::Relaxed);
+                    if failure == "redirect" {
+                        assert_eq!(url, ASSET);
+                        Ok(Response::builder()
+                            .status(302)
+                            .header("location", "https://cdn.mcsw.io/next")
+                            .body(Body::builder().data("abc"))?)
+                    } else {
+                        assert_eq!(url, "https://resources.download.minecraft.net/a9/object");
+                        Err(Error::StatusCode(503))
+                    }
+                },
+            );
+            assert!(result.unwrap_err().contains("cancelled"), "{failure}");
+            assert_eq!(calls.into_inner(), 1, "{failure}");
+            assert!(!dir.path().join("file").exists());
+        }
+    }
+
+    #[test]
     fn rejects_unsafe_inputs_before_any_writes_or_requests() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("cache");
@@ -907,10 +1043,19 @@ mod tests {
         symlink(outside.path(), root.join("link")).unwrap();
         symlink(&target, root.join("file")).unwrap();
         symlink(root.join("missing"), root.join("dangling")).unwrap();
-        for path in ["link/new/file", "file", "dangling"] {
-            assert!(fetch_java(root, &[artifact(path)], &|_| unreachable!()).is_err());
+        fs::hard_link(&target, root.join("shared")).unwrap();
+        let calls = AtomicUsize::new(0);
+        for path in ["link/new/file", "file", "dangling", "shared"] {
+            assert!(
+                fetch_java(root, &[artifact(path)], &|_| {
+                    calls.fetch_add(1, Ordering::Relaxed);
+                    unreachable!()
+                })
+                .is_err()
+            );
         }
         assert!(fetch_java(&root.join("link"), &[artifact("file")], &|_| unreachable!()).is_err());
+        assert_eq!(calls.into_inner(), 0);
         assert!(!outside.path().join("new").exists());
         assert_eq!(fs::read(target).unwrap(), b"abc");
     }

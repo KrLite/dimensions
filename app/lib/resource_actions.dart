@@ -1,29 +1,114 @@
 part of 'main.dart';
 
+Future<bool> _confirmResource(
+  BuildContext context,
+  String title,
+  String message,
+  String action,
+) async =>
+    await showFloatingDialog<bool>(
+      context: context,
+      child: AlertDialog(
+        title: title,
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(t.common.cancel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(action),
+          ),
+        ],
+        child: Text(message),
+      ),
+    ) ==
+    true;
+
 extension _ResourceActions on _LibraryState {
-  Future<bool> confirmResource(
-    String title,
-    String message,
-    String action,
-  ) async =>
-      await showFloatingDialog<bool>(
-        context: context,
-        child: AlertDialog(
-          title: title,
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(t.common.cancel),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(action),
-            ),
-          ],
-          child: Text(message),
+  void resourceMenu(
+    Object row,
+    Map<String, String> names,
+    Offset position,
+    VoidCallback inspect,
+  ) {
+    final source = section;
+    final data = catalog;
+    bool active() =>
+        mounted &&
+        widget.visible &&
+        !busy &&
+        section == source &&
+        identical(data, catalog);
+    if (!active()) return;
+    _ContextAction item(
+      String label,
+      Glyph icon,
+      VoidCallback action, {
+      bool separate = false,
+      bool danger = false,
+    }) => _ContextAction(
+      label,
+      icon,
+      () {
+        if (active()) action();
+      },
+      separate: separate,
+      danger: danger,
+    );
+
+    _menuAt(position, [
+      item(t.common.details, _settings, inspect),
+      if (row is LibraryWorld) ...[
+        item(
+          t.resources.play,
+          _playGlyph,
+          () => openWorld(row),
+          separate: true,
         ),
-      ) ==
-      true;
+        if (names.length > 1)
+          item(t.resources.openWith, _folder, () async {
+            final id = await chooseDestination(
+              names,
+              t.resources.openWith,
+              initial: row.defaultInstance ?? row.instanceId,
+              action: t.resources.play,
+            );
+            if (id != null && active()) await openWorld(row, id);
+          }),
+        item(
+          t.resources.backUpTo,
+          _archiveGlyph,
+          () => backup(row),
+          separate: true,
+        ),
+      ] else if (row is LibraryServer) ...[
+        item(
+          t.resources.join,
+          _playGlyph,
+          () => join(row, names),
+          separate: true,
+        ),
+        item(t.resources.joinWith, _folder, () => join(row, names, once: true)),
+        item(
+          t.resources.edit,
+          _renameGlyph,
+          () => editServer(names, row),
+          separate: true,
+        ),
+        item(
+          t.common.remove,
+          _deleteGlyph,
+          () => removeServer(row),
+          separate: true,
+          danger: true,
+        ),
+      ],
+    ]);
+  }
+
+  Future<bool> confirmResource(String title, String message, String action) =>
+      _confirmResource(context, title, message, action);
 
   Widget heading(String name, String subtitle, Widget action) => Padding(
     padding: const EdgeInsets.only(bottom: 16),
@@ -46,6 +131,11 @@ extension _ResourceActions on _LibraryState {
           ),
         ),
         action,
+        IconButton(
+          tooltip: t.common.close,
+          icon: const GlyphIcon(Glyphs.close, size: 18),
+          onPressed: () => updateCatalog(() => compactResource = false),
+        ),
       ],
     ),
   );
@@ -64,65 +154,74 @@ extension _ResourceActions on _LibraryState {
             child: Text(t.resources.play),
           ),
         ),
-        _SettingsGroup(
-          title: t.common.world,
-          children: [
-            ListRow(
-              leading: const GlyphIcon(_folder),
-              title: Text(t.resources.storedIn),
-              subtitle: Text(source),
-            ),
-            ListRow(
-              title: Text(t.resources.independentWorld),
-              trailing: Switch(
-                value: world.independent,
-                onChanged: (value) => configure(
-                  world,
-                  value,
-                  value || world.defaultInstance == world.instanceId
-                      ? world.defaultInstance
-                      : null,
-                ),
-              ),
-            ),
-            if (world.independent)
-              _SettingMenu<String?>(
-                title: t.resources.defaultInstance,
-                glyph: _folder,
-                selected: world.defaultInstance,
-                choices: {
-                  null: t.resources.automaticInstance(automatic: automatic),
-                  ...names,
-                },
-                onChanged: (id) => configure(world, true, id),
-              ),
-          ],
-        ),
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
-          children: [
-            if (names.length > 1)
-              PopupAnchor(
-                targetBuilder: (open) => TextButton(
-                  onPressed: open,
-                  child: Text(t.resources.openWith),
-                ),
-                popupBuilder: (_) => PopupMenu(
-                  items: [
-                    for (final instance in names.entries)
-                      PopupMenuItem(
-                        label: instance.value,
-                        onPressed: () => openWorld(world, instance.key),
+        Expanded(
+          child: ListView(
+            primary: false,
+            children: [
+              _SettingsGroup(
+                title: t.common.world,
+                children: [
+                  ListRow(
+                    leading: const GlyphIcon(_folder),
+                    title: Text(t.resources.storedIn),
+                    subtitle: Text(source),
+                  ),
+                  ListRow(
+                    title: Text(t.resources.independentWorld),
+                    trailing: Switch(
+                      value: world.independent,
+                      onChanged: (value) => configure(
+                        world,
+                        value,
+                        value || world.defaultInstance == world.instanceId
+                            ? world.defaultInstance
+                            : null,
                       ),
-                  ],
-                ),
+                    ),
+                  ),
+                  if (world.independent)
+                    _SettingMenu<String?>(
+                      title: t.resources.defaultInstance,
+                      glyph: _folder,
+                      selected: world.defaultInstance,
+                      choices: {
+                        null: t.resources.automaticInstance(
+                          automatic: automatic,
+                        ),
+                        ...names,
+                      },
+                      onChanged: (id) => configure(world, true, id),
+                    ),
+                ],
               ),
-            TextButton(
-              onPressed: () => backup(world),
-              child: Text(t.resources.backUpTo),
-            ),
-          ],
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  if (names.length > 1)
+                    PopupAnchor(
+                      targetBuilder: (open) => TextButton(
+                        onPressed: open,
+                        child: Text(t.resources.openWith),
+                      ),
+                      popupBuilder: (_) => PopupMenu(
+                        items: [
+                          for (final instance in names.entries)
+                            PopupMenuItem(
+                              label: instance.value,
+                              onPressed: () => openWorld(world, instance.key),
+                            ),
+                        ],
+                      ),
+                    ),
+                  TextButton(
+                    onPressed: () => backup(world),
+                    child: Text(t.resources.backUpTo),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ],
     );
@@ -130,11 +229,13 @@ extension _ResourceActions on _LibraryState {
 
   Future<void> configure(LibraryWorld world, bool independent, String? id) =>
       run(() async {
-        await configureLibraryWorld(
-          preview: _preview,
-          id: world.id,
-          independent: independent,
-          defaultInstance: id,
+        await pendingWrites.run(
+          () => configureLibraryWorld(
+            preview: _preview,
+            id: world.id,
+            independent: independent,
+            defaultInstance: id,
+          ),
         );
         if (mounted) await loadCatalog();
       });
@@ -143,66 +244,44 @@ extension _ResourceActions on _LibraryState {
       widget.rows.where((r) => r.id == id && !r.archived).firstOrNull ??
       (throw t.resources.chooseAvailableInstance);
 
-  Future<void> openWorld(LibraryWorld world, [String? instanceId]) =>
-      run(() async {
-        if (!widget.signedIn) {
-          widget.onAccounts();
-          return;
-        }
-        var target = await resolveLibraryWorld(
-          preview: _preview,
-          id: world.id,
-          instanceId: instanceId,
-        );
-        if (!mounted) return;
-        final row = targetRow(target.instanceId);
-        if (target.requiresCopy || !target.direct) {
-          final ok = await confirmResource(
-            target.requiresCopy
-                ? t.resources.confirmOpenCopy
-                : t.resources.confirmOpenGame,
-            [
-              if (target.requiresCopy)
-                t.resources.copyWorldNotice(
-                  world: world.name,
-                  instance: row.name,
-                ),
-              if (!target.direct) t.resources.chooseWorldInGame,
-            ].join('\n'),
-            target.requiresCopy ? t.resources.copyAndPlay : t.resources.launch,
-          );
-          if (!mounted || !ok) return;
-        }
-        if (target.requiresCopy) {
-          target = await copyLibraryWorld(
-            preview: _preview,
-            id: world.id,
-            instanceId: row.id,
-          );
-          if (!mounted) return;
-          await loadCatalog();
-        }
-        if (!mounted || !widget.visible) return;
-        listState.selection
-          ..clear()
-          ..add(world.id);
-        widget.onPlay(
-          row,
-          world: target,
-          worldName: target.direct ? world.name : t.common.mainMenu,
-        );
-      });
+  Future<void> openWorld(LibraryWorld world, [String? instanceId]) => run(
+    () async {
+      if (!widget.signedIn) {
+        widget.onAccounts();
+        return;
+      }
+      final launch = await resolveWorldLaunch(
+        preview: _preview,
+        id: world.id,
+        name: world.name,
+        instanceId: instanceId,
+        targetRow: targetRow,
+        confirm: confirmResource,
+        active: () => mounted && widget.visible,
+        onCopied: () async {
+          if (mounted) await loadCatalog();
+        },
+      );
+      if (!mounted || !widget.visible || launch == null) return;
+      listState.selection
+        ..clear()
+        ..add(world.id);
+      widget.onPlay(launch.row, world: launch.target, worldName: launch.title);
+    },
+  );
 
   Future<void> backup(LibraryWorld world) => run(() async {
     final dir = await getDirectoryPath(
       confirmButtonText: t.resources.backUpHere,
     );
     if (!mounted || dir == null) return;
-    final path = await backupWorldExternal(
-      preview: _preview,
-      id: world.instanceId,
-      folder: world.folder,
-      directory: dir,
+    final path = await pendingWrites.run(
+      () => backupWorldExternal(
+        preview: _preview,
+        id: world.instanceId,
+        folder: world.folder,
+        directory: dir,
+      ),
     );
     if (mounted) widget.notify(t.resources.backupSaved(path: path));
   });
@@ -210,6 +289,7 @@ extension _ResourceActions on _LibraryState {
   Future<String?> chooseDestination(
     Map<String, String> names,
     String title, {
+    required String action,
     String? initial,
     String? account,
   }) {
@@ -226,9 +306,7 @@ extension _ResourceActions on _LibraryState {
             ),
             TextButton(
               onPressed: id == null ? null : () => Navigator.pop(context, id),
-              child: Text(
-                account == null ? t.resources.restoreCopy : t.common.join,
-              ),
+              child: Text(action),
             ),
           ],
           child: Column(
@@ -264,13 +342,12 @@ extension _ResourceActions on _LibraryState {
     final id = await chooseDestination(
       names,
       t.resources.restoreToInstance,
+      action: t.resources.restoreCopy,
       initial: widget.current?.id,
     );
     if (!mounted || id == null) return;
-    final folder = await restoreWorldExternal(
-      preview: _preview,
-      id: id,
-      directory: path,
+    final folder = await pendingWrites.run(
+      () => restoreWorldExternal(preview: _preview, id: id, directory: path),
     );
     if (mounted) await loadCatalog(restored: (source: id, folder: folder));
   });
@@ -292,59 +369,66 @@ extension _ResourceActions on _LibraryState {
             child: Text(t.resources.join),
           ),
         ),
-        _SettingsGroup(
-          title: t.resources.connection,
-          children: [
-            ListRow(
-              leading: const GlyphIcon(_globe),
-              title: Text(switch (server.online) {
-                true => t.resources.online,
-                false => t.common.offline,
-                null => t.resources.statusUnknown,
-              }),
-            ),
-            ListRow(
-              leading: const GlyphIcon(_folder),
-              title: Text(t.resources.defaultInstance),
-              subtitle: Text(
-                server.instanceId == null
-                    ? t.resources.chooseOnJoin
-                    : names[server.instanceId] ?? unavailable,
+        Expanded(
+          child: ListView(
+            primary: false,
+            children: [
+              _SettingsGroup(
+                title: t.resources.connection,
+                children: [
+                  ListRow(
+                    leading: const GlyphIcon(_globe),
+                    title: Text(switch (server.online) {
+                      true => t.resources.online,
+                      false => t.common.offline,
+                      null => t.resources.statusUnknown,
+                    }),
+                  ),
+                  ListRow(
+                    leading: const GlyphIcon(_folder),
+                    title: Text(t.resources.defaultInstance),
+                    subtitle: Text(
+                      server.instanceId == null
+                          ? t.resources.chooseOnJoin
+                          : names[server.instanceId] ?? unavailable,
+                    ),
+                  ),
+                  ListRow(
+                    leading: const GlyphIcon(_person),
+                    title: Text(t.resources.account),
+                    subtitle: Text(
+                      server.accountId == null
+                          ? t.resources.currentAccount
+                          : account?.name ?? unavailable,
+                    ),
+                  ),
+                  if (sources.isNotEmpty)
+                    ListRow(
+                      title: Text(t.resources.foundIn),
+                      subtitle: Text(sources.join(t.resources.sourceSeparator)),
+                    ),
+                ],
               ),
-            ),
-            ListRow(
-              leading: const GlyphIcon(_person),
-              title: Text(t.resources.account),
-              subtitle: Text(
-                server.accountId == null
-                    ? t.resources.currentAccount
-                    : account?.name ?? unavailable,
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  TextButton(
+                    onPressed: () => join(server, names, once: true),
+                    child: Text(t.resources.joinWith),
+                  ),
+                  TextButton(
+                    onPressed: () => editServer(names, server),
+                    child: Text(t.resources.edit),
+                  ),
+                  TextButton(
+                    onPressed: () => removeServer(server),
+                    child: Text(t.common.remove),
+                  ),
+                ],
               ),
-            ),
-            if (sources.isNotEmpty)
-              ListRow(
-                title: Text(t.resources.foundIn),
-                subtitle: Text(sources.join(t.resources.sourceSeparator)),
-              ),
-          ],
-        ),
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
-          children: [
-            TextButton(
-              onPressed: () => join(server, names, once: true),
-              child: Text(t.resources.joinWith),
-            ),
-            TextButton(
-              onPressed: () => editServer(names, server),
-              child: Text(t.resources.edit),
-            ),
-            TextButton(
-              onPressed: () => removeServer(server),
-              child: Text(t.common.remove),
-            ),
-          ],
+            ],
+          ),
         ),
       ],
     );
@@ -389,6 +473,7 @@ extension _ResourceActions on _LibraryState {
       id = await chooseDestination(
         names,
         t.resources.joinNamedServer(server: server.name),
+        action: t.common.join,
         initial: names.containsKey(id) ? id : widget.current?.id,
         account: account.name,
       );
@@ -425,19 +510,23 @@ extension _ResourceActions on _LibraryState {
     if (saved != null && mounted) await loadCatalog(selectId: saved.id);
   }
 
-  Future<void> removeServer(LibraryServer server) => run(() async {
+  Future<void> removeServer(LibraryServer server) async {
     final ok = await confirmResource(
       t.resources.confirmRemoveServer(server: server.name),
       server.sources.isEmpty ? server.address : t.resources.removeServerNotice,
       t.common.remove,
     );
     if (!ok || !mounted) return;
-    await removeLibraryServer(preview: _preview, id: server.id);
-    if (mounted) {
-      compactResource = false;
-      await loadCatalog();
-    }
-  });
+    await run(() async {
+      await pendingWrites.run(
+        () => removeLibraryServer(preview: _preview, id: server.id),
+      );
+      if (mounted) {
+        if (listState.selection.contains(server.id)) compactResource = false;
+        await loadCatalog();
+      }
+    });
+  }
 }
 
 class _ServerEditor extends StatefulWidget {
@@ -485,13 +574,15 @@ class _ServerEditorState extends State<_ServerEditor> {
       error = null;
     });
     try {
-      final row = await saveLibraryServer(
-        preview: _preview,
-        id: widget.server?.id,
-        name: name.text.trim(),
-        address: address.text.trim(),
-        instanceId: instance,
-        accountId: account,
+      final row = await pendingWrites.run(
+        () => saveLibraryServer(
+          preview: _preview,
+          id: widget.server?.id,
+          name: name.text.trim(),
+          address: address.text.trim(),
+          instanceId: instance,
+          accountId: account,
+        ),
       );
       if (mounted) Navigator.pop(context, row);
     } catch (e) {

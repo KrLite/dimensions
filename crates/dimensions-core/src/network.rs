@@ -12,10 +12,14 @@ use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 use ureq::{
     Agent, Body, Proxy, SendBody,
-    config::ConfigBuilder,
-    http::{Request, Response},
-    middleware::MiddlewareNext,
+    config::{Config, ConfigBuilder},
+    http::{Request, Response, Uri},
+    middleware::{Middleware, MiddlewareNext},
     typestate::AgentScope,
+    unversioned::{
+        resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver},
+        transport::{DefaultConnector, NextTimeout},
+    },
 };
 use url::Url;
 
@@ -40,7 +44,7 @@ pub struct Settings {
     pub offline: bool,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 enum Routing {
     #[default]
     System,
@@ -48,11 +52,30 @@ enum Routing {
     Explicit(Proxy),
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Policy {
     root: PathBuf,
     routing: Routing,
+    route: String,
     offline: bool,
+}
+
+#[derive(Clone)]
+struct Snapshot {
+    root: PathBuf,
+    route: String,
+    offline: bool,
+}
+
+impl Middleware for Snapshot {
+    fn handle(
+        &self,
+        request: Request<SendBody>,
+        next: MiddlewareNext,
+    ) -> Result<Response<Body>, ureq::Error> {
+        validate_snapshot(self)?;
+        next.handle(request)
+    }
 }
 
 impl Settings {
@@ -65,6 +88,7 @@ impl Settings {
         Ok(Policy {
             root: PathBuf::new(),
             routing,
+            route: self.proxy.clone(),
             offline: self.offline,
         })
     }
@@ -130,8 +154,55 @@ pub fn save(root: &Path, value: Settings) -> Result<(), String> {
 
 thread_local! {
     static CURRENT: RefCell<Policy> = const {
-        RefCell::new(Policy { root: PathBuf::new(), routing: Routing::System, offline: false })
+        RefCell::new(Policy {
+            root: PathBuf::new(),
+            routing: Routing::System,
+            route: String::new(),
+            offline: false,
+        })
     };
+}
+
+#[derive(Clone)]
+pub(crate) struct Context {
+    policy: Policy,
+}
+
+impl Context {
+    pub(crate) fn run<T>(&self, action: impl FnOnce() -> T) -> T {
+        struct Restore(Policy);
+
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                CURRENT.set(std::mem::take(&mut self.0));
+            }
+        }
+
+        let _restore = Restore(CURRENT.replace(self.policy.clone()));
+        action()
+    }
+}
+
+pub(crate) fn capture() -> Context {
+    CURRENT.with_borrow(|policy| Context {
+        policy: policy.clone(),
+    })
+}
+
+pub(crate) fn data_root() -> Option<PathBuf> {
+    CURRENT.with_borrow(|policy| (!policy.root.as_os_str().is_empty()).then(|| policy.root.clone()))
+}
+
+/// Re-read the active root immediately before an outbound request. This makes
+/// an offline or routing change invalidate work that was queued under an older snapshot.
+pub(crate) fn refresh() -> Result<(), String> {
+    let Some(root) = data_root() else {
+        return Ok(());
+    };
+    let (_, mut policy) = read(&root)?;
+    policy.root = root;
+    CURRENT.set(policy);
+    Ok(())
 }
 
 pub fn with_settings<T>(
@@ -156,21 +227,50 @@ pub(crate) fn offline() -> bool {
     CURRENT.with_borrow(|policy| policy.offline)
 }
 
-// Refuse every method before DNS, including provider requests that must not replay
-// cached authorization. Verified artifact caches are handled by their owners.
-fn block(_: Request<SendBody>, _: MiddlewareNext) -> Result<Response<Body>, ureq::Error> {
-    Err(io::Error::other("Downloads are offline").into())
+fn policy_error(message: &str) -> ureq::Error {
+    io::Error::new(
+        ErrorKind::PermissionDenied,
+        crate::operation::fail("policy", message),
+    )
+    .into()
+}
+
+fn validate_snapshot(snapshot: &Snapshot) -> Result<(), ureq::Error> {
+    if snapshot.root.as_os_str().is_empty() {
+        return if snapshot.offline {
+            Err(policy_error("Downloads are offline"))
+        } else {
+            Ok(())
+        };
+    }
+    let (settings, _) = read(&snapshot.root).map_err(|e| policy_error(&e))?;
+    if settings.offline {
+        return Err(policy_error("Downloads are offline"));
+    }
+    if snapshot.offline || settings.proxy != snapshot.route {
+        return Err(policy_error("Download network settings changed"));
+    }
+    Ok(())
 }
 
 pub(crate) fn builder() -> ConfigBuilder<AgentScope> {
     let builder = Agent::config_builder().https_only(true).max_redirects(0);
-    if crate::download::offline() {
-        return builder.proxy(None).middleware(block);
-    }
-    CURRENT.with_borrow(|policy| match &policy.routing {
-        Routing::System => builder,
-        Routing::Direct => builder.proxy(None),
-        Routing::Explicit(proxy) => builder.proxy(Some(proxy.clone())),
+    CURRENT.with_borrow(|policy| {
+        let snapshot = Snapshot {
+            root: policy.root.clone(),
+            route: policy.route.clone(),
+            offline: crate::download::offline(),
+        };
+        let offline = snapshot.offline;
+        let builder = builder.middleware(snapshot);
+        if offline {
+            return builder.proxy(None);
+        }
+        match &policy.routing {
+            Routing::System => builder,
+            Routing::Direct => builder.proxy(None),
+            Routing::Explicit(proxy) => builder.proxy(Some(proxy.clone())),
+        }
     })
 }
 
@@ -178,6 +278,75 @@ pub(crate) fn builder() -> ConfigBuilder<AgentScope> {
 pub(crate) enum Client {
     Metadata,
     Content,
+    Media,
+}
+
+#[derive(Debug, Default)]
+struct MediaResolver(DefaultResolver);
+
+impl Resolver for MediaResolver {
+    fn resolve(
+        &self,
+        uri: &Uri,
+        config: &Config,
+        timeout: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let addresses = self.0.resolve(uri, config, timeout)?;
+        let host = uri.authority().map(|authority| authority.host());
+        if config
+            .proxy()
+            .zip(host)
+            .is_some_and(|(proxy, host)| proxy.host().eq_ignore_ascii_case(host))
+        {
+            return Ok(addresses);
+        }
+        let mut public = self.empty();
+        for address in &addresses {
+            if public_ip(address.ip()) {
+                public.push(*address);
+            }
+        }
+        if public.is_empty() {
+            Err(ureq::Error::HostNotFound)
+        } else {
+            Ok(public)
+        }
+    }
+}
+
+fn public_ip(address: std::net::IpAddr) -> bool {
+    match address {
+        std::net::IpAddr::V4(address) => {
+            let [a, b, c, d] = address.octets();
+            if a == 198 && matches!(b, 18 | 19) {
+                // TUN proxies synthesize this range; TLS still authenticates the DNS name.
+                return true;
+            }
+            !address.is_private()
+                && !address.is_loopback()
+                && !address.is_link_local()
+                && !address.is_multicast()
+                && !address.is_unspecified()
+                && !matches!(
+                    (a, b, c, d),
+                    (0, _, _, _)
+                        | (100, 64..=127, _, _)
+                        | (192, 0, 0 | 2, _)
+                        | (192, 88, 99, _)
+                        | (198, 51, 100, _)
+                        | (203, 0, 113, _)
+                        | (240..=255, _, _, _)
+                )
+        }
+        std::net::IpAddr::V6(address) => {
+            let segments = address.segments();
+            segments[0] & 0xe000 == 0x2000
+                && !(segments[0] == 0x2001
+                    && (segments[1] == 0x0db8
+                        || segments[1] == 0x0002
+                        || (0x0010..=0x001f).contains(&segments[1])))
+        }
+    }
 }
 
 struct Pool {
@@ -219,7 +388,15 @@ pub(crate) fn pooled(client: Client) -> Agent {
             Pool {
                 root: policy.root.clone(),
                 client,
-                agent: Agent::new_with_config(config),
+                agent: if client == Client::Media {
+                    Agent::with_parts(
+                        config,
+                        DefaultConnector::default(),
+                        MediaResolver::default(),
+                    )
+                } else {
+                    Agent::new_with_config(config)
+                },
             }
         };
         let agent = pool.agent.clone();
@@ -228,8 +405,22 @@ pub(crate) fn pooled(client: Client) -> Agent {
     })
 }
 
+#[cfg(test)]
 pub(crate) fn metadata_agent() -> Agent {
     pooled(Client::Metadata)
+}
+
+pub(crate) fn metadata_get(url: &str) -> Result<Response<Body>, ureq::Error> {
+    request_allowed()?;
+    pooled(Client::Metadata).get(url).call()
+}
+
+pub(crate) fn metadata_head(url: &str) -> Result<Response<Body>, ureq::Error> {
+    request_allowed()?;
+    pooled(Client::Metadata)
+        .head(url)
+        .header("Accept-Encoding", "identity")
+        .call()
 }
 
 // Bound API stalls separately from archive transfers. Retrying only the GET
@@ -238,15 +429,30 @@ pub(crate) fn catalog_get(
     mut get: impl FnMut() -> Result<Response<Body>, ureq::Error>,
 ) -> Result<Response<Body>, ureq::Error> {
     let start = Instant::now();
-    match get() {
-        Err(e) if transient(&e) && start.elapsed() < Duration::from_secs(15) => get(),
+    let mut request = || {
+        request_allowed()?;
+        get()
+    };
+    match request() {
+        Err(e) if transient(&e) && start.elapsed() < Duration::from_secs(15) => request(),
         result => result,
     }
 }
 
-pub(crate) fn content_get(agent: &Agent, url: &str) -> Result<Response<Body>, ureq::Error> {
+pub(crate) fn request_allowed() -> Result<(), ureq::Error> {
+    crate::operation::checkpoint().map_err(io::Error::other)?;
+    refresh().map_err(io::Error::other)?;
+    if crate::download::offline() {
+        return Err(
+            io::Error::other(crate::operation::fail("offline", "Downloads are offline")).into(),
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn content_get(_agent: &Agent, url: &str) -> Result<Response<Body>, ureq::Error> {
     let request = || {
-        agent.get(url).header(
+        pooled(Client::Content).get(url).header(
             "User-Agent",
             concat!(
                 "deltaiota/Dimensions/",
@@ -265,6 +471,7 @@ pub(crate) fn content_get(agent: &Agent, url: &str) -> Result<Response<Body>, ur
                 .call()
         })
     } else {
+        request_allowed()?;
         request().header("Accept-Encoding", "identity").call()
     }
 }

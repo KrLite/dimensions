@@ -7,22 +7,60 @@ String _description(Instance row) => row.loader == 'Vanilla'
 enum _SourceAction { create, pack }
 
 class _AddActions extends StatelessWidget {
-  const _AddActions({required this.add, required this.importFolder});
+  const _AddActions({
+    required this.add,
+    required this.importFolder,
+    this.addGroup,
+  });
+  final VoidCallback? addGroup;
   final ValueChanged<_SourceAction> add;
   final VoidCallback importFolder;
 
   @override
-  Widget build(BuildContext context) => Row(
-    spacing: 8,
-    children: [
-      Expanded(
-        child: FilledButton(
-          onPressed: () => add(_SourceAction.create),
-          child: Text(t.common.newInstance),
+  Widget build(BuildContext context) {
+    final floating = addGroup != null;
+    Widget tool(String label, FaIconData icon, VoidCallback onPressed) =>
+        Tooltip(
+          message: label,
+          child: ChoiceSurface(
+            shape: AppShape.full,
+            fill: Colors.transparent,
+            onPressed: onPressed,
+            child: SizedBox.square(
+              dimension: 40,
+              child: Center(child: FaIcon(icon, size: 17)),
+            ),
+          ),
+        );
+    final create = floating
+        ? FilledButton.icon(
+            onPressed: () => add(_SourceAction.create),
+            icon: const FaIcon(FontAwesomeIcons.plus, size: 16),
+            label: Text(t.common.newInstance),
+          )
+        : FilledButton(
+            onPressed: () => add(_SourceAction.create),
+            child: Text(t.common.newInstance),
+          );
+    Widget menu(BuildContext context) => PopupMenu(
+      items: [
+        PopupMenuItem(
+          label: t.library.chooseModpack,
+          onPressed: () => add(_SourceAction.pack),
         ),
-      ),
-      PopupAnchor(
-        targetBuilder: (open) => TextButton(
+        PopupMenuItem(
+          label: t.library.importInstanceFolder,
+          onPressed: importFolder,
+        ),
+      ],
+    );
+    final importMenu = Builder(
+      builder: (anchor) {
+        void open() => _openMenu(anchor, t.library.importAction, menu);
+        if (floating) {
+          return tool(t.library.importAction, FontAwesomeIcons.download, open);
+        }
+        return TextButton(
           onPressed: open,
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -32,22 +70,21 @@ class _AddActions extends StatelessWidget {
               const GlyphIcon(Glyphs.chevronDown, size: 14),
             ],
           ),
-        ),
-        popupBuilder: (_) => PopupMenu(
-          items: [
-            PopupMenuItem(
-              label: t.library.chooseModpack,
-              onPressed: () => add(_SourceAction.pack),
-            ),
-            PopupMenuItem(
-              label: t.library.importInstanceFolder,
-              onPressed: importFolder,
-            ),
-          ],
-        ),
-      ),
-    ],
-  );
+        );
+      },
+    );
+    return Row(
+      mainAxisSize: floating ? MainAxisSize.min : MainAxisSize.max,
+      spacing: 8,
+      children: floating
+          ? [
+              tool(t.library.addGroup, FontAwesomeIcons.layerGroup, addGroup!),
+              importMenu,
+              create,
+            ]
+          : [Expanded(child: create), importMenu],
+    );
+  }
 }
 
 class _GroupDialog extends StatefulWidget {
@@ -77,12 +114,15 @@ class _GroupDialogState extends State<_GroupDialog> {
       ),
       TextButton(onPressed: save, child: Text(t.common.save)),
     ],
-    child: GroupCombo(
-      controller: controller,
-      autofocus: true,
-      groups: widget.groups,
-      onSubmit: save,
-      hint: t.library.leaveEmptyToUngroup,
+    child: SizedBox(
+      width: 420,
+      child: GroupCombo(
+        controller: controller,
+        autofocus: true,
+        groups: widget.groups,
+        onSubmit: save,
+        hint: t.library.leaveEmptyToUngroup,
+      ),
     ),
   );
 }
@@ -92,6 +132,7 @@ typedef _Guard = Future<void> Function(Future<void> Function());
 class _Library extends StatefulWidget {
   const _Library({
     super.key,
+    required this.search,
     required this.rows,
     required this.modRevision,
     required this.visible,
@@ -106,11 +147,11 @@ class _Library extends StatefulWidget {
     required this.onHome,
     required this.onChange,
     required this.onPlay,
-    required this.onDevelop,
     required this.onAdd,
     required this.guard,
   });
   final List<Instance> rows;
+  final _LibrarySearch search;
   final int modRevision;
   final bool visible;
   final void Function(ModInstall, Rect) submit;
@@ -123,7 +164,6 @@ class _Library extends StatefulWidget {
   final ValueChanged<String> notify;
   final bool locked;
   final ValueChanged<Instance> onSelect, onHome;
-  final ValueChanged<Instance> onDevelop;
   final Future<void> Function([String?]) onChange;
   final void Function(
     Instance, {
@@ -142,9 +182,9 @@ class _Library extends StatefulWidget {
 enum _Tab { settings, mods, logs, worlds, packs }
 
 class _LibraryState extends State<_Library> {
-  final search = TextEditingController();
-  final catalogSearch = TextEditingController();
-  final searchFocus = FocusNode();
+  TextEditingController get search => widget.search.controller;
+  FocusNode get searchFocus => widget.search.focus;
+  bool grid = true;
   ResourceKind section = ResourceKind.instances;
   ResourceLibrary? catalog;
   int catalogRequest = 0;
@@ -152,23 +192,86 @@ class _LibraryState extends State<_Library> {
   String? catalogError;
   ResourceListState get listState => widget.resources[section];
   final scroll = ScrollController(keepScrollOffset: false);
+  final instanceScroll = ScrollController();
+  final archiveScroll = ScrollController();
+
+  void rememberSource() {
+    if (!instances) return;
+    listState.query = search.text;
+    listState.selection.clear();
+    if (widget.current case final selected?) {
+      listState.selection.add(selected.id);
+    }
+    if (widget.current case final selected? when instanceScroll.hasClients) {
+      listState.anchor = (id: selected.id, offset: instanceScroll.offset);
+    }
+  }
+
+  FocusNode? pointerOrigin;
+
+  FocusNode? get sourceFocus {
+    final node = pointerOrigin ?? FocusManager.instance.primaryFocus;
+    return node == searchFocus ||
+            node?.context?.findAncestorStateOfType<_LibraryState>() == this
+        ? node
+        : null;
+  }
+
+  bool focusSource(FocusNode? previous) {
+    if (!widget.visible) return false;
+    if (previous?.context?.mounted == true &&
+        previous!.canRequestFocus &&
+        previous.context!.findAncestorStateOfType<_LibraryState>() == this) {
+      previous.requestFocus();
+      return true;
+    }
+    if (searchFocus.context == null ||
+        !searchFocus.canRequestFocus ||
+        previous == null) {
+      return false;
+    }
+    searchFocus.requestFocus();
+    return true;
+  }
+
   bool compactResource = false;
   bool get instances => section == ResourceKind.instances;
   void updateCatalog(VoidCallback change) => setState(change);
 
   void find() {
+    if (!instances) setState(() => compactResource = false);
+    widget.search.open();
+  }
+
+  void dismiss() {
+    if (widget.search.expanded) {
+      widget.search.close();
+    } else if (selection != null) {
+      setState(() => selection = null);
+    } else if (instances && inspectorOpen) {
+      setState(() => inspectorOpen = false);
+    } else if (compactResource) {
+      setState(() => compactResource = false);
+    }
+  }
+
+  void queryChanged() {
+    if (search.text == listState.query) return;
     setState(() {
-      compactDetail = compactResource = false;
+      listState.query = search.text;
+      listState.anchor = null;
+      if (instances) {
+        retainVisible();
+      } else {
+        compactResource = false;
+      }
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !widget.visible) return;
-      final controller = instances ? search : catalogSearch;
-      searchFocus.requestFocus();
-      controller.selection = TextSelection(
-        baseOffset: 0,
-        extentOffset: controller.text.length,
-      );
-    });
+    final controller = !instances
+        ? scroll
+        : archived
+        ? archiveScroll
+        : instanceScroll;
+    if (controller.hasClients) controller.jumpTo(0);
   }
 
   void switchSection(ResourceKind next) {
@@ -178,8 +281,9 @@ class _LibraryState extends State<_Library> {
       section = next;
       widget.resources.show(next);
       compactResource = false;
-      compactDetail = false;
-      catalogSearch.text = listState.query;
+      inspectorOpen = false;
+      selection = null;
+      search.text = listState.query;
     });
     if (!instances &&
         !loadingCatalog &&
@@ -190,12 +294,13 @@ class _LibraryState extends State<_Library> {
 
   Set<String>? selection;
   Map<String, InstanceLayout> layouts = {};
-  String? group;
+  Set<String> groupNames = {};
   int layoutRequest = 0;
   @override
   void initState() {
     super.initState();
     if (widget.visible) widget.resources.show(section);
+    search.addListener(queryChanged);
     loadLayouts();
   }
 
@@ -203,10 +308,11 @@ class _LibraryState extends State<_Library> {
     final ticket = ++layoutRequest;
     try {
       final values = await instanceLayouts(preview: _preview);
+      final groups = await instanceGroups(preview: _preview);
       if (!mounted || ticket != layoutRequest) return;
       setState(() {
         layouts = {for (final item in values) item.id: item};
-        if (!values.any((l) => l.group == group)) group = null;
+        groupNames = groups.toSet();
         retainVisible();
       });
     } on Object catch (error) {
@@ -219,15 +325,15 @@ class _LibraryState extends State<_Library> {
 
   bool archived = false;
   _Tab tab = _Tab.settings;
-  bool compactDetail = false;
+  bool inspectorOpen = false;
   bool busy = false;
 
   @override
   void dispose() {
-    search.dispose();
-    catalogSearch.dispose();
+    search.removeListener(queryChanged);
     scroll.dispose();
-    searchFocus.dispose();
+    instanceScroll.dispose();
+    archiveScroll.dispose();
     super.dispose();
   }
 
@@ -236,7 +342,28 @@ class _LibraryState extends State<_Library> {
     super.didUpdateWidget(oldWidget);
     if (widget.visible && !oldWidget.visible) {
       section = widget.resources.section ?? section;
-      if (!instances) catalogSearch.text = listState.query;
+      if (search.text != listState.query) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && widget.visible) search.text = listState.query;
+        });
+      }
+      if (instances && listState.selection.isNotEmpty) {
+        final anchor = listState.anchor;
+        if (anchor != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted ||
+                !widget.visible ||
+                !instances ||
+                !instanceScroll.hasClients) {
+              return;
+            }
+            final position = instanceScroll.position;
+            instanceScroll.jumpTo(
+              anchor.offset.clamp(0.0, position.maxScrollExtent),
+            );
+          });
+        }
+      }
     }
     if (widget.visible && widget.resources.section == null) {
       widget.resources.show(section);
@@ -255,9 +382,7 @@ class _LibraryState extends State<_Library> {
       loadCatalog();
     }
     if (oldWidget.current?.id != widget.current?.id) {
-      if (group != null && layouts[widget.current?.id]?.group != group) {
-        group = null;
-      }
+      if (widget.current == null) inspectorOpen = false;
       tab = _Tab.settings;
       archived = false;
       selection = null;
@@ -267,13 +392,14 @@ class _LibraryState extends State<_Library> {
   }
 
   Iterable<Instance> get visibleRows {
-    final query = search.text.toLowerCase();
+    final query = search.text.trim().toLowerCase();
     return widget.rows.where(
-      (r) =>
-          r.archived == archived &&
-          (group == null || (layouts[r.id]?.group ?? '') == group) &&
+      (row) =>
+          row.archived == archived &&
           (query.isEmpty ||
-              '${r.name} ${_description(r)}'.toLowerCase().contains(query)),
+              '${row.name} ${_description(row)} ${layouts[row.id]?.group ?? ''}'
+                  .toLowerCase()
+                  .contains(query)),
     );
   }
 
@@ -287,7 +413,7 @@ class _LibraryState extends State<_Library> {
     if (busy) return;
     setState(() => busy = true);
     try {
-      await widget.guard(() => pendingWrites.run(operation));
+      await widget.guard(operation);
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -295,25 +421,29 @@ class _LibraryState extends State<_Library> {
 
   void update(Instance row, {String? name, int? memory, bool? pin}) =>
       run(() async {
-        await updateInstance(
-          id: row.id,
-          name: name ?? row.name,
-          memoryMb: memory ?? row.memoryMb,
-          archived: row.archived,
-          pinned: pin ?? row.pinned,
-          preview: _preview,
+        await pendingWrites.run(
+          () => updateInstance(
+            id: row.id,
+            name: name ?? row.name,
+            memoryMb: memory ?? row.memoryMb,
+            archived: row.archived,
+            pinned: pin ?? row.pinned,
+            preview: _preview,
+          ),
         );
         await widget.onChange(row.id);
       });
 
   void setArchived(List<String> ids, bool value) => run(() async {
-    await batchArchive(preview: _preview, ids: ids, archived: value);
+    await pendingWrites.run(
+      () => batchArchive(preview: _preview, ids: ids, archived: value),
+    );
     await widget.onChange(value ? null : ids.first);
     if (!mounted) return;
     setState(() {
       selection = null;
       archived = false;
-      compactDetail = false;
+      inspectorOpen = false;
     });
   });
 
@@ -326,16 +456,18 @@ class _LibraryState extends State<_Library> {
       if (widget.visible) widget.resources.show(section);
       search.clear();
       archived = false;
-      compactDetail = true;
+      inspectorOpen = true;
     });
   }
 
   void duplicate(Instance row, {required bool entire}) => run(() async {
     final copy = entire ? copyInstance : duplicateInstance;
-    final created = await copy(
-      id: row.id,
-      name: '${row.name} ${t.library.copySuffix}',
-      preview: _preview,
+    final created = await pendingWrites.run(
+      () => copy(
+        id: row.id,
+        name: '${row.name} ${t.library.copySuffix}',
+        preview: _preview,
+      ),
     );
     await selectCreated(created);
   });
@@ -350,207 +482,50 @@ class _LibraryState extends State<_Library> {
     if (created != null) await selectCreated(created);
   });
 
-  Widget sidebar() {
-    final visible = visibleRows.toList(growable: false);
-    final groups =
-        layouts.values
-            .map((item) => item.group)
-            .where((g) => g.isNotEmpty)
-            .toSet()
-            .toList()
-          ..sort();
-    final selected = selection;
-    final all = selected != null && selected.length == visible.length;
-    final disabled = widget.locked || selected == null || selected.isEmpty;
-    return Column(
-      spacing: 10,
-      children: [
-        sectionPicker(),
-        Row(
-          children: [
-            Expanded(
-              child: SearchField(
-                controller: search,
-                focusNode: searchFocus,
-                hintText: t.library.searchInstances,
-                onChanged: (_) => setState(retainVisible),
-              ),
-            ),
-            if (selected != null || visible.isNotEmpty)
-              TextButton(
-                onPressed: () => setState(
-                  () => selection = selected == null ? <String>{} : null,
-                ),
-                child: Text(
-                  selected == null ? t.common.select : t.common.cancel,
-                ),
-              ),
-          ],
-        ),
-        PopupAnchor(
-          targetBuilder: (open) => TextButton(
-            onPressed: open,
-            child: Row(
-              spacing: 8,
-              children: [
-                Expanded(
-                  child: Text(
-                    archived
-                        ? t.library.archived
-                        : group ?? t.common.allInstances,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                const GlyphIcon(Glyphs.chevronDown, size: 14),
-              ],
-            ),
-          ),
-          popupBuilder: (_) => PopupMenu(
-            items: [
-              for (final g in <String?>[null, ...groups])
-                PopupMenuItem(
-                  label: g ?? t.common.allInstances,
-                  checked: !archived && group == g,
-                  onPressed: () => setState(() {
-                    archived = false;
-                    group = g;
-                    selection = null;
-                  }),
-                ),
-              PopupMenuItem(
-                label: t.library.archived,
-                checked: archived,
-                onPressed: () => setState(() {
-                  archived = true;
-                  group = null;
-                  selection = null;
-                  compactDetail = false;
-                }),
-              ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: visible.isEmpty
-              ? Center(
-                  child: Text(
-                    search.text.isNotEmpty
-                        ? t.library.noMatchingInstances
-                        : archived
-                        ? t.library.noArchivedInstances
-                        : t.common.noInstances,
-                  ),
-                )
-              : ListView.builder(
-                  key: const PageStorageKey(ResourceKind.instances),
-                  itemCount: visible.length,
-                  itemBuilder: (context, i) {
-                    final row = visible[i];
-                    final checked =
-                        selected?.contains(row.id) ??
-                        (!archived && widget.current?.id == row.id);
-                    void choose() {
-                      if (selected == null) {
-                        widget.onSelect(row);
-                        setState(() => compactDetail = true);
-                      } else {
-                        setState(() {
-                          if (checked) {
-                            selected.remove(row.id);
-                          } else {
-                            selected.add(row.id);
-                          }
-                        });
-                      }
-                    }
+  void chooseInstance(Instance row) {
+    if (selection case final selected?) {
+      setState(() {
+        if (!selected.remove(row.id)) selected.add(row.id);
+      });
+      return;
+    }
+    widget.onSelect(row);
+    setState(() => inspectorOpen = true);
+  }
 
-                    final inert = archived && selected == null;
-                    return Padding(
-                      key: ValueKey((row.id, inert)),
-                      padding: const EdgeInsets.only(bottom: 6),
-                      child: Card(
-                        isSelected: checked,
-                        inert: inert,
-                        fill: context.colorScheme.choiceFill(checked),
-                        onPressed: inert ? null : choose,
-                        child: ListRow(
-                          leading: InstanceIcon(
-                            layouts[row.id]?.icon ?? 'grass',
-                            preview: _preview,
-                          ),
-                          title: Text(
-                            row.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          subtitle: Text(_description(row)),
-                          trailing: selected != null
-                              ? ExcludeFocus(
-                                  child: Checkbox(
-                                    value: checked,
-                                    onChanged: (_) => choose(),
-                                  ),
-                                )
-                              : archived
-                              ? TextButton(
-                                  key: ValueKey(widget.locked),
-                                  onPressed: widget.locked
-                                      ? null
-                                      : () => setArchived([row.id], false),
-                                  child: Text(t.common.restore),
-                                )
-                              : row.pinned
-                              ? Text(t.library.pinned)
-                              : null,
-                        ),
-                      ),
-                    );
-                  },
-                ),
-        ),
-        if (selected == null)
-          _AddActions(add: widget.onAdd, importFolder: importInstance)
-        else
-          Wrap(
-            alignment: WrapAlignment.center,
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              if (visible.isNotEmpty)
-                TextButton(
-                  onPressed: () => setState(() {
-                    if (all) {
-                      selected.clear();
-                    } else {
-                      selected.addAll(visible.map((row) => row.id));
-                    }
-                  }),
-                  child: Text(
-                    all ? t.library.deselectAll : t.library.selectVisible,
-                  ),
-                ),
-              TextButton(
-                key: ValueKey(('group', disabled)),
-                onPressed: disabled
-                    ? null
-                    : () => assignGroup(selected.toList()),
-                child: Text(t.library.groupSelection),
-              ),
-              FilledButton(
-                key: ValueKey(disabled),
-                onPressed: disabled
-                    ? null
-                    : () => setArchived(
-                        selected.toList(growable: false),
-                        !archived,
-                      ),
-                child: Text(
-                  '${archived ? t.common.restore : t.library.archive} (${selected.length})',
-                ),
-              ),
-            ],
+  Widget batchActions(List<Instance> visible, Set<String> selected) {
+    final all = selected.length == visible.length;
+    final disabled = widget.locked || selected.isEmpty;
+    return Wrap(
+      alignment: WrapAlignment.end,
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        if (visible.isNotEmpty)
+          TextButton(
+            onPressed: () => setState(() {
+              if (all) {
+                selected.clear();
+              } else {
+                selected.addAll(visible.map((row) => row.id));
+              }
+            }),
+            child: Text(all ? t.library.deselectAll : t.library.selectVisible),
           ),
+        TextButton(
+          key: ValueKey(('group', disabled)),
+          onPressed: disabled ? null : () => assignGroup(selected.toList()),
+          child: Text(t.library.groupSelection),
+        ),
+        FilledButton(
+          key: ValueKey(disabled),
+          onPressed: disabled
+              ? null
+              : () => setArchived(selected.toList(), !archived),
+          child: Text(
+            '${archived ? t.common.restore : t.library.archive} (${selected.length})',
+          ),
+        ),
       ],
     );
   }
@@ -558,16 +533,39 @@ class _LibraryState extends State<_Library> {
   Future<void> assignGroup(List<String> ids) async {
     final value = await showFloatingDialog<String>(
       context: context,
-      child: _GroupDialog(layouts.values.map((item) => item.group)),
+      child: _GroupDialog(groupNames),
     );
     if (!mounted || value == null) return;
+    await moveToGroup(ids, value);
+  }
+
+  Future<void> editGroup({String? previous, String? name}) async {
+    if (widget.locked || busy) return;
     await run(() async {
-      await groupInstances(preview: _preview, ids: ids, group: value);
+      await pendingWrites.run(
+        () => editInstanceGroup(
+          preview: _preview,
+          previous: previous,
+          name: name,
+        ),
+      );
       if (!mounted) return;
-      setState(() {
-        selection = null;
-        group = null;
-      });
+      if (name != null &&
+          !name.toLowerCase().contains(search.text.trim().toLowerCase())) {
+        search.clear();
+      }
+      await loadLayouts();
+    });
+  }
+
+  Future<void> moveToGroup(List<String> ids, String value) async {
+    if (widget.locked || busy) return;
+    await run(() async {
+      await pendingWrites.run(
+        () => groupInstances(preview: _preview, ids: ids, group: value),
+      );
+      if (!mounted) return;
+      setState(() => selection = null);
       await loadLayouts();
     });
   }
@@ -577,16 +575,10 @@ class _LibraryState extends State<_Library> {
       section = ResourceKind.instances;
       archived = false;
       selection = null;
-      compactDetail = true;
+      inspectorOpen = true;
+      widget.resources.show(section);
+      search.clear();
     });
-  }
-
-  Widget transition(Instance row, bool compact, {bool narrow = false}) {
-    final child = KeyedSubtree(
-      key: ValueKey(row.id),
-      child: detail(row, compact, narrow: narrow),
-    );
-    return child;
   }
 
   Future<void> joinServer(Instance row) async {
@@ -639,186 +631,83 @@ class _LibraryState extends State<_Library> {
     }
   }
 
-  Widget detail(Instance row, bool compact, {bool narrow = false}) {
-    final mode = widget.signedIn ? LaunchMode.offline : LaunchMode.demo;
-    final actions = [
-      if (widget.signedIn)
-        TextButton(
-          key: ValueKey(('join', widget.locked)),
-          onPressed: widget.locked ? null : () => joinServer(row),
-          child: Text(t.library.chooseServer),
-        ),
-      TextButton(
-        key: ValueKey((mode, widget.locked)),
-        onPressed: widget.locked ? null : () => widget.onPlay(row, mode: mode),
-        child: Text(
-          widget.signedIn ? t.library.playOffline : t.library.playDemo,
-        ),
-      ),
-      FilledButton(
-        key: ValueKey(widget.locked),
-        onPressed: widget.locked ? null : () => widget.onPlay(row),
-        child: Text(widget.signedIn ? t.library.play : t.common.signIn),
-      ),
-    ];
-    return Column(
-      spacing: 12,
-      children: [
-        Row(
-          spacing: 8,
-          children: [
-            if (compact)
-              TextButton(
-                onPressed: () => setState(() => compactDetail = false),
-                child: Text(t.common.back),
-              ),
-            if (!narrow)
-              Semantics(
-                button: true,
-                child: Tooltip(
-                  message: t.library.showOnHome,
-                  child: PressRegion(
-                    onTap: () => widget.onHome(row),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(7),
-                      child: SizedBox(
-                        width: 56,
-                        height: 42,
-                        child: InstanceArt(row: row),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            if (narrow)
-              TextButton(
-                onPressed: () => widget.onHome(row),
-                child: Text(t.library.home),
-              ),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    row.name,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 20,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  Text(_description(row)),
-                ],
-              ),
-            ),
-            if (!narrow) ...actions,
-          ],
-        ),
-        if (narrow) Wrap(spacing: 8, children: actions),
-        SegmentedControl<_Tab>(
-          segments: [
-            (_Tab.settings, t.common.settings),
-            if (row.supportsMods) (_Tab.mods, t.library.mods),
-            (_Tab.packs, t.library.packs),
-            (_Tab.worlds, t.library.worlds),
-            (_Tab.logs, t.library.logs),
-          ],
-          value: tab,
-          onChanged: (t) => setState(() => tab = t),
-        ),
-        Expanded(
-          child: IndexedStack(
-            index: tab.index,
-            children: [
-              _Editor(
-                key: ValueKey(('editor', row.id)),
-                row: row,
-                locked: widget.locked,
-                guard: widget.guard,
-                onSave: (name, memory) =>
-                    update(row, name: name, memory: memory),
-                onCover: () => widget.onHome(row),
-                onDevelop: () => widget.onDevelop(row),
-                onPin: () => update(row, pin: !row.pinned),
-                onCopySettings: () => duplicate(row, entire: false),
-                onDuplicate: () => duplicate(row, entire: true),
-                onArchive: () => setArchived([row.id], true),
-                verify: () => widget.onPlay(row, mode: LaunchMode.verify),
-                refresh: widget.onChange,
-              ),
-              if (row.supportsMods)
-                ModsPanel(
-                  key: ValueKey(('mods', row.id, widget.modRevision)),
-                  submit: widget.submit,
-                  visible: widget.visible && tab == _Tab.mods,
-                  instance: row,
-                  preview: _preview,
-                  locked: widget.locked,
-                )
-              else
-                const SizedBox.shrink(),
-              if (tab == _Tab.logs)
-                _Logs(
-                  key: ValueKey((row.id, widget.modRevision)),
-                  row: row,
-                  locked: widget.locked,
-                  submit: widget.submit,
-                )
-              else
-                const SizedBox.shrink(),
-              if (tab == _Tab.worlds)
-                _Worlds(
-                  key: ValueKey(('worlds', row.id)),
-                  row: row,
-                  rows: widget.rows,
-                  locked: widget.locked,
-                )
-              else
-                const SizedBox.shrink(),
-              if (tab == _Tab.packs)
-                _Packs(key: ValueKey(row.id), row: row, locked: widget.locked)
-              else
-                const SizedBox.shrink(),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
   Widget layout(BuildContext context, BoxConstraints size) {
     if (!instances) return resourceLayout(size.maxWidth < 720);
+    final visible = visibleRows.toList(growable: false);
+    final query = search.text.trim().toLowerCase();
+    final names = archived
+        ? const <String>{}
+        : query.isEmpty
+        ? groupNames
+        : groupNames
+              .where((name) => name.toLowerCase().contains(query))
+              .toSet();
+    final selected = selection;
     final row = widget.current;
-    if (size.maxWidth < 720) {
-      return compactDetail && row != null && !archived && selection == null
-          ? transition(
-              row,
-              true,
-              narrow: size.maxWidth < (widget.signedIn ? 560 : 420),
+    final open = inspectorOpen && row != null && selected == null && !archived;
+    return _LibraryCanvas(
+      archived: archived,
+      inspector: open
+          ? KeyedSubtree(
+              key: ValueKey(row.id),
+              child: inspectorContent(
+                row,
+                () => setState(() => inspectorOpen = false),
+              ),
             )
-          : sidebar();
-    }
-    return Row(
-      spacing: 20,
-      children: [
-        SizedBox(width: 250, child: sidebar()),
-        Expanded(
-          child: row == null || archived
-              ? const SizedBox.shrink()
-              : ExcludeFocus(
-                  excluding: selection != null,
-                  child: Offstage(
-                    offstage: selection != null,
-                    child: transition(
-                      row,
-                      false,
-                      narrow: widget.signedIn && size.maxWidth < 830,
-                    ),
-                  ),
-                ),
-        ),
-      ],
+          : null,
+      controls: _LibraryControls(
+        sections: sectionPicker(),
+        grid: grid,
+        toggleGrid: () => setState(() => grid = !grid),
+        archived: archived,
+        toggleArchive: () => setState(() {
+          selection = null;
+          inspectorOpen = false;
+          archived = !archived;
+        }),
+        selecting: selected != null,
+        toggleSelect: visible.isEmpty && selected == null
+            ? null
+            : () => setState(() {
+                inspectorOpen = false;
+                selection = selected == null ? <String>{} : null;
+              }),
+      ),
+      actions: selected != null
+          ? batchActions(visible, selected)
+          : archived
+          ? null
+          : _AddActions(
+              add: widget.onAdd,
+              importFolder: importInstance,
+              addGroup: addGroup,
+            ),
+      child: visible.isEmpty && names.isEmpty
+          ? EmptyState(
+              search.text.isNotEmpty
+                  ? t.library.noMatchingInstances
+                  : archived
+                  ? t.library.noArchivedInstances
+                  : t.common.noInstances,
+              icon: search.text.isNotEmpty ? Glyphs.search : _libraryIcon,
+            )
+          : _InstanceGroups(
+              rows: visible,
+              names: names,
+              onGroupMenu: groupMenu,
+              onInstanceMenu: instanceMenu,
+              layouts: layouts,
+              controller: archived ? archiveScroll : instanceScroll,
+              grid: grid,
+              archived: archived,
+              locked: widget.locked || busy,
+              currentId: open ? row.id : null,
+              selection: selected,
+              onChoose: chooseInstance,
+              onRestore: (row) => setArchived([row.id], false),
+              onMove: (row, target) => moveToGroup([row.id], target),
+            ),
     );
   }
 
@@ -830,9 +719,15 @@ class _LibraryState extends State<_Library> {
         excluding: busy,
         child: AbsorbPointer(
           absorbing: busy,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-            child: LayoutBuilder(builder: layout),
+          child: Listener(
+            onPointerDown: (_) =>
+                pointerOrigin = FocusManager.instance.primaryFocus,
+            onPointerCancel: (_) => pointerOrigin = null,
+            onPointerUp: (_) => scheduleMicrotask(() => pointerOrigin = null),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+              child: LayoutBuilder(builder: layout),
+            ),
           ),
         ),
       ),
@@ -872,7 +767,9 @@ String? _serverError(String address) {
   }
   final port = parts?[3];
   if (port != null &&
-      (port.length > 5 || _ClientSettings._number(port, 1, 65535) == null)) {
+      (!RegExp(r'^[0-9]{1,5}$').hasMatch(port) ||
+          int.parse(port) < 1 ||
+          int.parse(port) > 65535)) {
     return t.common.invalidPort;
   }
   return null;
@@ -902,12 +799,14 @@ Future<Instance?> importLauncherFolder(
     child: _LauncherReview(source: source, profile: profile, review: review),
   );
   if (options == null || !context.mounted) return null;
-  return importLauncher(
-    preview: _preview,
-    source: source,
-    name: options.name,
-    reuse: profile.canReuse && options.reuse,
-    fingerprint: review.fingerprint,
+  return pendingWrites.run(
+    () => importLauncher(
+      preview: _preview,
+      source: source,
+      name: options.name,
+      reuse: profile.canReuse && options.reuse,
+      fingerprint: review.fingerprint,
+    ),
   );
 }
 
@@ -1064,10 +963,10 @@ class _Editor extends StatefulWidget {
     required this.locked,
     required this.onSave,
     required this.onCover,
-    required this.onDevelop,
     required this.onPin,
     required this.onCopySettings,
     required this.onDuplicate,
+    required this.branchItems,
     required this.onArchive,
     required this.verify,
     required this.refresh,
@@ -1076,7 +975,7 @@ class _Editor extends StatefulWidget {
   final Instance row;
   final bool locked;
   final void Function(String, int) onSave;
-  final VoidCallback onDevelop;
+  final List<PopupMenuItem> Function() branchItems;
   final VoidCallback onCover,
       onPin,
       onCopySettings,
@@ -1114,10 +1013,26 @@ class _EditorState extends State<_Editor> {
     await applyCover(row, file?.path);
   });
   Future<void> applyCover(Instance row, String? path) async {
-    await setCover(preview: _preview, id: row.id, path: path);
-    if (row.coverPath != null) await FileImage(File(row.coverPath!)).evict();
-    await widget.refresh();
+    await pendingWrites.run(
+      () => setCover(preview: _preview, id: row.id, path: path),
+    );
+    if (row.coverPath != null) {
+      await FileImage(File(row.coverPath!)).evict();
+    }
+    if (mounted) await widget.refresh();
   }
+
+  void reviewEnvironment() => widget.guard(() async {
+    await showFloatingDialog<void>(
+      context: context,
+      child: EnvironmentRecovery(
+        preview: _preview,
+        id: widget.row.id,
+        writable: !widget.locked,
+        onChanged: widget.refresh,
+      ),
+    );
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -1126,152 +1041,221 @@ class _EditorState extends State<_Editor> {
     final dirty =
         name.text.trim().isNotEmpty &&
         (name.text.trim() != row.name || memory != row.memoryMb);
-    Widget group(List<Widget> rows) => DecoratedBox(
-      decoration: BoxDecoration(
-        color: SurfaceLevel.card.colorOf(context.colorScheme),
-        borderRadius: BorderRadius.circular(16),
+    final colors = context.colorScheme;
+    final actionStyle = AppTextStyle.subheadline.of(context, emphasized: true);
+    Widget setting({
+      required Widget icon,
+      required String title,
+      required VoidCallback? onPressed,
+      String? action,
+      String? description,
+      Widget? trailing,
+    }) => ChoiceSurface(
+      shape: AppShape.none,
+      fill: Colors.transparent,
+      onPressed: onPressed,
+      child: ListRow(
+        minHeight: 48,
+        minVerticalPadding: 8,
+        horizontalTitleGap: 8,
+        leading: SizedBox.square(dimension: 20, child: icon),
+        title: action == null
+            ? Text(title)
+            : Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                children: [
+                  Text(title),
+                  Text(
+                    action,
+                    style: actionStyle.copyWith(
+                      color: onPressed == null
+                          ? colors.onSurface.withValues(alpha: .38)
+                          : colors.primary,
+                    ),
+                  ),
+                ],
+              ),
+        subtitle: description == null ? null : Text(description),
+        trailing: trailing,
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: rows,
-      ),
+    );
+
+    final footerStyle = ButtonStyle.from(
+      backgroundColor: colors.secondaryContainer,
+      foregroundColor: colors.onSecondaryContainer,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
     );
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 560),
-        child: ListView(
-          padding: const EdgeInsets.only(bottom: 12),
+        child: Column(
           children: [
-            group([
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                child: Row(
-                  spacing: 12,
+            Expanded(
+              child: FadedScroll(
+                child: ListView(
+                  key: PageStorageKey(('instance-settings', row.id)),
+                  primary: false,
                   children: [
-                    Expanded(
-                      child: FilledInputTheme(
-                        fillColor: context.colorScheme.surfaceContainerHighest,
-                        child: TextField(
-                          controller: name,
-                          decoration: InputDecoration(
-                            hintText: t.common.instanceName,
+                    _SettingsGroup(
+                      children: [
+                        ListRow(
+                          minHeight: 60,
+                          minVerticalPadding: 6,
+                          horizontalTitleGap: 8,
+                          leading: const GlyphIcon(_renameGlyph, size: 20),
+                          title: FilledInputTheme(
+                            fillColor: colors.surfaceContainerHighest,
+                            child: Semantics(
+                              label: t.common.instanceName,
+                              child: TextField(
+                                controller: name,
+                                decoration: InputDecoration(
+                                  hintText: t.common.instanceName,
+                                ),
+                                onChanged: (_) => setState(() {}),
+                              ),
+                            ),
                           ),
-                          onChanged: (_) => setState(() {}),
                         ),
-                      ),
+                        ListRow(
+                          minVerticalPadding: 4,
+                          title: _MemorySlider(
+                            title: t.library.maximumMemory,
+                            value: memory,
+                            onChanged: (v) => setState(() => memory = v),
+                          ),
+                        ),
+                        MotionSize(
+                          duration: const Duration(milliseconds: 190),
+                          child: dirty
+                              ? Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    16,
+                                    0,
+                                    16,
+                                    12,
+                                  ),
+                                  child: SizedBox(
+                                    width: double.infinity,
+                                    child: FilledButton(
+                                      key: ValueKey(locked),
+                                      onPressed: locked
+                                          ? null
+                                          : () => widget.onSave(
+                                              name.text.trim(),
+                                              memory.round(),
+                                            ),
+                                      child: Text(t.common.save),
+                                    ),
+                                  ),
+                                )
+                              : const SizedBox.shrink(),
+                        ),
+                      ],
                     ),
-                    FilledButton(
-                      key: ValueKey(locked || !dirty),
-                      onPressed: locked || !dirty
-                          ? null
-                          : () =>
-                                widget.onSave(name.text.trim(), memory.round()),
-                      child: Text(t.common.save),
+                    const SizedBox(height: 10),
+                    _SettingsGroup(
+                      children: [
+                        MergeSemantics(
+                          child: setting(
+                            icon: const GlyphIcon(Glyphs.pin, size: 20),
+                            title: t.library.pinToHome,
+                            onPressed: locked ? null : widget.onPin,
+                            trailing: ExcludeFocus(
+                              child: Switch(
+                                key: ValueKey(locked),
+                                value: row.pinned,
+                                onChanged: locked
+                                    ? null
+                                    : (_) => widget.onPin(),
+                              ),
+                            ),
+                          ),
+                        ),
+                        setting(
+                          icon: const LocalImageIcon(),
+                          title: t.library.cover,
+                          action: t.library.chooseImage,
+                          onPressed: () => cover(false),
+                          trailing: row.coverPath == null
+                              ? null
+                              : TextButton(
+                                  onPressed: () => cover(true),
+                                  child: Text(t.common.reset),
+                                ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    _SettingsGroup(
+                      children: [
+                        setting(
+                          icon: const GlyphIcon(packageGlyph, size: 20),
+                          title: t.library.gameFiles,
+                          action: t.library.installOrRepair,
+                          onPressed: locked ? null : widget.verify,
+                        ),
+                        setting(
+                          icon: const FaIcon(
+                            FontAwesomeIcons.clockRotateLeft,
+                            size: 17,
+                          ),
+                          title: t.library.environmentRecovery,
+                          description: t.library.environmentRecoveryDescription,
+                          action: t.library.reviewRecovery,
+                          onPressed: reviewEnvironment,
+                        ),
+                      ],
                     ),
                   ],
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
-                child: _MemorySlider(
-                  title: t.library.maximumMemory,
-                  value: memory,
-                  onChanged: (v) => setState(() => memory = v),
-                ),
-              ),
-            ]),
-            const SizedBox(height: 12),
-            group([
-              ListRow(
-                title: Text(t.library.pinToHome),
-                trailing: Switch(
-                  key: ValueKey(locked),
-                  value: row.pinned,
-                  onChanged: locked ? null : (_) => widget.onPin(),
-                ),
-              ),
-              ListRow(
-                title: Text(t.library.cover),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  spacing: 8,
-                  children: [
-                    if (row.coverPath != null)
-                      TextButton(
-                        onPressed: () => cover(true),
-                        child: Text(t.common.reset),
-                      ),
-                    TextButton(
-                      onPressed: () => cover(false),
-                      child: Text(t.library.chooseImage),
-                    ),
-                  ],
-                ),
-              ),
-              ListRow(
-                title: Text(t.library.gameFiles),
-                trailing: TextButton(
-                  key: ValueKey(locked),
-                  onPressed: locked ? null : widget.verify,
-                  child: Text(t.library.installOrRepair),
-                ),
-              ),
-            ]),
+            ),
             const SizedBox(height: 12),
             Row(
               spacing: 8,
               children: [
-                for (final screenshots in [false, true])
-                  Expanded(
-                    child: TextButton(
-                      onPressed: () => widget.guard(() async {
-                        if (!screenshots) {
-                          await openFolder(
-                            preview: _preview,
-                            id: row.id,
-                            screenshots: false,
-                          );
-                          return;
-                        }
-                        await showFloatingDialog<void>(
-                          context: context,
-                          child: _Gallery(
-                            row: row,
-                            onCover: (path) async {
-                              await applyCover(row, path);
-                              if (mounted) widget.onCover();
-                            },
-                          ),
-                        );
-                      }),
-                      child: Text(
-                        screenshots
-                            ? t.common.screenshots
-                            : t.common.openFolder,
+                Expanded(
+                  child: FilledButton.icon(
+                    style: footerStyle,
+                    onPressed: () => widget.guard(
+                      () => openFolder(
+                        preview: _preview,
+                        id: row.id,
+                        screenshots: false,
                       ),
                     ),
+                    icon: const GlyphIcon(_folder, size: 18),
+                    label: Text(t.common.openFolder),
                   ),
+                ),
                 PopupAnchor(
-                  targetBuilder: (open) => TextButton(
+                  targetBuilder: (open) => FilledButton.icon(
+                    key: ValueKey(locked),
+                    style: footerStyle,
                     onPressed: locked ? null : open,
-                    child: Text(t.common.more),
+                    icon: const GlyphIcon(Glyphs.more, size: 18),
+                    label: Text(t.common.more),
                   ),
                   popupBuilder: (_) => PopupMenu(
                     items: [
                       PopupMenuItem(
+                        glyph: _settings,
                         label: t.library.copySettings,
                         onPressed: widget.onCopySettings,
                       ),
                       PopupMenuItem(
+                        glyph: Glyphs.copy,
                         label: t.library.duplicateInstance,
                         onPressed: widget.onDuplicate,
                       ),
+                      ...widget.branchItems(),
                       PopupMenuItem(
-                        label: t.library.startDeveloperSession,
-                        onPressed: widget.onDevelop,
-                      ),
-                      PopupMenuItem(
+                        section: const PopupMenuSection(),
+                        glyph: _archiveGlyph,
                         label: t.library.archiveInstance,
                         onPressed: widget.onArchive,
                       ),

@@ -3,12 +3,41 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart'
     show AnyhowException;
+import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import 'dependency_graph.dart';
 import 'download_manager.dart';
+import 'empty_state.dart';
+import 'pending_writes.dart';
 import 'src/rust/api.dart';
 import 'strings.dart';
+
+typedef InstalledModsLoader = Future<List<GameMod>> Function({
+  required String id,
+  required bool preview,
+});
+typedef ModUndoLoader = Future<bool> Function({
+  required String id,
+  required bool preview,
+});
+typedef ModChangesLoader = Future<ModChanges> Function({
+  required bool preview,
+  required String id,
+});
+typedef ModChangesResolver = Future<void> Function({
+  required bool preview,
+  required String id,
+  required String fingerprint,
+  required bool keep,
+});
+typedef ModFilePicker = Future<XFile?> Function();
+typedef ModImporter = Future<void> Function({
+  required String id,
+  required bool preview,
+  required String path,
+  String? attempt,
+});
 
 class ModsPanel extends StatefulWidget {
   const ModsPanel({
@@ -19,6 +48,12 @@ class ModsPanel extends StatefulWidget {
     required this.locked,
     this.visible = true,
     this.issue,
+    this.loadInstalled = listMods,
+    this.loadUndo = canUndoMod,
+    this.loadChanges = modChanges,
+    this.resolveChanges = resolveModChanges,
+    this.pickFile = _pickModFile,
+    this.importFile = importMod,
   });
 
   final Instance instance;
@@ -27,10 +62,22 @@ class ModsPanel extends StatefulWidget {
   final bool locked;
   final bool visible;
   final DependencyIssue? issue;
+  final InstalledModsLoader loadInstalled;
+  final ModUndoLoader loadUndo;
+  final ModChangesLoader loadChanges;
+  final ModChangesResolver resolveChanges;
+  final ModFilePicker pickFile;
+  final ModImporter importFile;
 
   @override
   State<ModsPanel> createState() => _ModsPanelState();
 }
+
+Future<XFile?> _pickModFile() => openFile(
+  acceptedTypeGroups: const [
+    XTypeGroup(label: 'JAR', extensions: ['jar']),
+  ],
+);
 
 class _ModRequirement extends StatelessWidget {
   const _ModRequirement({required this.issue, required this.onFix});
@@ -81,7 +128,14 @@ class _ModRequirement extends StatelessWidget {
   }
 }
 
-typedef _Review = ({Project project, ModPlan plan});
+typedef _Review = ({
+  Project project,
+  ModPlan plan,
+  String id,
+  bool preview,
+  bool locked,
+  String? attempt,
+});
 
 class _ModsPanelState extends State<ModsPanel> {
   final _filter = TextEditingController();
@@ -92,16 +146,40 @@ class _ModsPanelState extends State<ModsPanel> {
   List<Project>? _projects;
   _Review? _review;
   int _request = 0;
+  int _changesRequest = 0;
   String? _activity;
   String? _error;
+  ModChanges? _changeSet;
+  bool _loadingChanges = true;
+  String? _changesError;
 
   String get _id => widget.instance.id;
   bool get _busy => _activity != null;
-  bool get _canChange => !_busy && !widget.locked;
+  String? get _attempt => _changeSet?.attempt;
+  bool get _canChange =>
+      !_busy &&
+      (!widget.locked ||
+          (_changeSet?.canStage == true && _changeSet?.attempt != null));
+
+  bool _sameTarget({
+    required String id,
+    required bool preview,
+    required bool locked,
+    required String? attempt,
+  }) =>
+      mounted &&
+      id == _id &&
+      preview == widget.preview &&
+      locked == widget.locked &&
+      (!locked ||
+          (_changeSet?.canStage == true &&
+              attempt != null &&
+              attempt == _attempt));
 
   @override
   void initState() {
     super.initState();
+    _loadChanges(notify: false);
     if (widget.issue case final issue?) {
       _browsing = true;
       _query.text = issue.modId;
@@ -115,9 +193,13 @@ class _ModsPanelState extends State<ModsPanel> {
     if (oldWidget.instance.id != _id || oldWidget.preview != widget.preview) {
       _resetSearch();
       _showInstalled();
+      _loadChanges(notify: false);
     } else if (widget.visible && !oldWidget.visible) {
       _mods = null;
       _undo = null;
+      _loadChanges(notify: false);
+    } else if (oldWidget.locked != widget.locked) {
+      _loadChanges(notify: false);
     }
   }
 
@@ -141,6 +223,48 @@ class _ModsPanelState extends State<ModsPanel> {
     String message => message,
     _ => t.mods.operationFailed,
   };
+
+  void _loadChanges({bool notify = true}) {
+    final request = ++_changesRequest;
+    final id = _id;
+    final preview = widget.preview;
+    void start() {
+      _changeSet = null;
+      _loadingChanges = true;
+      _changesError = null;
+      _error = null;
+    }
+
+    if (notify) {
+      setState(start);
+    } else {
+      start();
+    }
+    widget
+        .loadChanges(id: id, preview: preview)
+        .then(
+          (changes) {
+            if (!mounted || request != _changesRequest) return;
+            setState(() {
+              _loadingChanges = false;
+              _changeSet = changes;
+            });
+          },
+          onError: (Object error) {
+            if (!mounted || request != _changesRequest) return;
+            setState(() {
+              _loadingChanges = false;
+              _changesError = _message(error);
+            });
+          },
+        );
+  }
+
+  void _changed() {
+    _mods = null;
+    _undo = null;
+    _loadChanges(notify: false);
+  }
 
   Future<void> _run<T>(
     String activity,
@@ -176,8 +300,11 @@ class _ModsPanelState extends State<ModsPanel> {
     if (!_canChange) return;
     _run<void>(
       '${t.mods.updating} ${mod.name}',
-      () => toggleMod(id: _id, preview: widget.preview, filename: mod.filename),
-      (_) => _mods = null,
+      () => pendingWrites.run(
+        () =>
+            toggleMod(id: _id, preview: widget.preview, filename: mod.filename),
+      ),
+      (_) => _changed(),
     );
   }
 
@@ -195,35 +322,54 @@ class _ModsPanelState extends State<ModsPanel> {
     }
     _run<void>(
       t.mods.enablingMod(mod: issue.id),
-      () => enableDependency(
-        id: _id,
-        preview: widget.preview,
-        dependency: issue.id,
-        filename: file,
+      () => pendingWrites.run(
+        () => enableDependency(
+          id: _id,
+          preview: widget.preview,
+          dependency: issue.id,
+          filename: file,
+        ),
       ),
-      (_) => _mods = null,
+      (_) => _changed(),
     );
   }
 
   void _import() {
     if (!_canChange) return;
+    final id = _id;
+    final preview = widget.preview;
+    final locked = widget.locked;
+    final attempt = locked ? _attempt : null;
     _run<bool>(
       t.mods.importingJar,
       () async {
         final request = _request;
-        final file = await openFile(
-          acceptedTypeGroups: const [
-            XTypeGroup(label: 'JAR', extensions: ['jar']),
-          ],
-        );
-        if (file == null || !mounted || request != _request || widget.locked) {
+        final file = await widget.pickFile();
+        if (file == null ||
+            request != _request ||
+            !_sameTarget(
+              id: id,
+              preview: preview,
+              locked: locked,
+              attempt: attempt,
+            )) {
           return false;
         }
-        await importMod(id: _id, preview: widget.preview, path: file.path);
+        await pendingWrites.run(
+          () => widget.importFile(
+            id: id,
+            preview: preview,
+            path: file.path,
+            attempt: attempt,
+          ),
+        );
         return true;
       },
       (imported) {
-        if (imported) _showInstalled();
+        if (imported) {
+          _showInstalled();
+          _loadChanges(notify: false);
+        }
       },
     );
   }
@@ -249,26 +395,55 @@ class _ModsPanelState extends State<ModsPanel> {
   }
 
   void _plan(Project project) {
+    final id = _id;
+    final preview = widget.preview;
+    final locked = widget.locked;
+    final attempt = locked ? _attempt : null;
     _run<ModPlan>(
       t.mods.checkingFiles,
       () => planMod(
-        id: _id,
-        preview: widget.preview,
+        id: id,
+        preview: preview,
         project: project.id,
         repair: widget.issue?.repair,
       ),
-      (plan) => _review = (project: project, plan: plan),
+      (plan) {
+        if (_sameTarget(
+          id: id,
+          preview: preview,
+          locked: locked,
+          attempt: attempt,
+        )) {
+          _review = (
+            project: project,
+            plan: plan,
+            id: id,
+            preview: preview,
+            locked: locked,
+            attempt: attempt,
+          );
+        }
+      },
     );
   }
 
   void _install(_Review review, BuildContext button) {
-    if (!_canChange) return;
+    if (!_canChange ||
+        !_sameTarget(
+          id: review.id,
+          preview: review.preview,
+          locked: review.locked,
+          attempt: review.attempt,
+        )) {
+      return;
+    }
     final box = button.findRenderObject()! as RenderBox;
     widget.submit(
       ModInstall(
         target: _id,
         name: review.project.title,
         project: review.project.id,
+        iconUrl: review.project.iconUrl,
         digest: review.plan.digest,
         repair: widget.issue?.repair,
       ),
@@ -282,7 +457,11 @@ class _ModsPanelState extends State<ModsPanel> {
   }
 
   Future<void> _restore() async {
+    if (!_canChange) return;
     final id = _id;
+    final preview = widget.preview;
+    final locked = widget.locked;
+    final attempt = locked ? _attempt : null;
     final ok = await showFloatingDialog<bool>(
       context: context,
       child: AlertDialog(
@@ -300,16 +479,81 @@ class _ModsPanelState extends State<ModsPanel> {
         child: Text(t.mods.undoReplacementDescription),
       ),
     );
-    if (ok != true || !mounted || id != _id || !_canChange) return;
+    if (ok != true ||
+        !_canChange ||
+        !_sameTarget(
+          id: id,
+          preview: preview,
+          locked: locked,
+          attempt: attempt,
+        )) {
+      return;
+    }
     _run<void>(
       t.mods.restoringMod,
-      () => undoMod(id: id, preview: widget.preview),
-      (_) => _showInstalled(),
+      () => pendingWrites.run(() => undoMod(id: id, preview: preview)),
+      (_) {
+        _showInstalled();
+        _loadChanges(notify: false);
+      },
     );
   }
 
-  Widget _notice(String message) =>
-      Center(child: Text(message, style: context.listSubtitleStyle));
+  Future<void> _resolveChanges(bool keep) async {
+    if (!_canChange) return;
+    final id = _id;
+    final preview = widget.preview;
+    final locked = widget.locked;
+    final attempt = locked ? _attempt : null;
+    final fingerprint = _changeSet?.fingerprint;
+    if (fingerprint == null) return;
+    final confirmed = await showFloatingDialog<bool>(
+      context: context,
+      child: AlertDialog(
+        title: keep ? t.mods.confirmKeepChanges : t.mods.confirmDiscardChanges,
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(t.common.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(
+              keep ? t.mods.keepPlannedChanges : t.mods.discardPlannedChanges,
+            ),
+          ),
+        ],
+        child: Text(
+          keep
+              ? t.mods.confirmKeepChangesDescription
+              : t.mods.confirmDiscardChangesDescription,
+        ),
+      ),
+    );
+    if (confirmed != true ||
+        !_canChange ||
+        !_sameTarget(
+          id: id,
+          preview: preview,
+          locked: locked,
+          attempt: attempt,
+        ) ||
+        _changeSet?.fingerprint != fingerprint) {
+      return;
+    }
+    _run<void>(
+      keep ? t.mods.keepingPlannedChanges : t.mods.discardingPlannedChanges,
+      () => pendingWrites.run(
+        () => widget.resolveChanges(
+          id: id,
+          preview: preview,
+          fingerprint: fingerprint,
+          keep: keep,
+        ),
+      ),
+      (_) => _changed(),
+    );
+  }
 
   Widget _problem(String message, String action, VoidCallback onPressed) => Row(
     children: [
@@ -333,6 +577,118 @@ class _ModsPanelState extends State<ModsPanel> {
     ],
   );
 
+  Widget _changeSection(
+    String title,
+    List<String> items, {
+    bool alert = false,
+  }) {
+    if (items.isEmpty) return const SizedBox.shrink();
+    final color = alert ? context.colorScheme.error : null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 3,
+      children: [
+        Text(
+          title,
+          style: context.listSubtitleStyle.copyWith(
+            color: color,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        for (final item in items)
+          Text(
+            '• $item',
+            style: context.listSubtitleStyle.copyWith(color: color),
+          ),
+      ],
+    );
+  }
+
+  Widget _changeStatus() {
+    if (_loadingChanges) {
+      return widget.locked
+          ? Center(
+              child: ActivityIndicator(
+                size: 16,
+                semanticLabel: t.mods.checkingChanges,
+              ),
+            )
+          : const SizedBox.shrink();
+    }
+    if (_changesError case final error?) {
+      return _problem(error, t.common.retry, _loadChanges);
+    }
+    final changes = _changeSet;
+    if (changes == null) return const SizedBox.shrink();
+    final staged = widget.locked && changes.canStage;
+    if (changes.fingerprint == null) {
+      return staged
+          ? Text(
+              t.mods.appliesNextLaunch,
+              style: context.listSubtitleStyle,
+              textAlign: TextAlign.center,
+            )
+          : const SizedBox.shrink();
+    }
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: context.colorScheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 8,
+          children: [
+            if (staged)
+              Text(t.mods.appliesNextLaunch, style: context.listSubtitleStyle),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 150),
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 8,
+                  children: [
+                    _changeSection(t.mods.plannedChanges, changes.changes),
+                    _changeSection(
+                      t.mods.externalConflicts,
+                      changes.conflicts,
+                      alert: true,
+                    ),
+                    if (changes.conflicts.isNotEmpty)
+                      Text(
+                        t.mods.conflictsNotOverwritten,
+                        style: context.listSubtitleStyle,
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              children: [
+                TextButton(
+                  onPressed: _busy ? null : _loadChanges,
+                  child: Text(t.common.refresh),
+                ),
+                TextButton(
+                  onPressed: _canChange ? () => _resolveChanges(false) : null,
+                  child: Text(t.mods.discardPlannedChanges),
+                ),
+                FilledButton(
+                  onPressed: _canChange ? () => _resolveChanges(true) : null,
+                  child: Text(t.mods.keepPlannedChanges),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _installed(
     BuildContext context,
     AsyncSnapshot<List<GameMod>> snapshot,
@@ -351,7 +707,9 @@ class _ModsPanelState extends State<ModsPanel> {
         child: ActivityIndicator(size: 24, semanticLabel: t.mods.loadingMods),
       );
     }
-    if (mods.isEmpty) return _notice(t.mods.noModsInstalled);
+    if (mods.isEmpty) {
+      return EmptyState(t.mods.noModsInstalled, icon: packageGlyph);
+    }
     final filter = _filter.text.trim().toLowerCase();
     final matches = filter.isEmpty
         ? mods
@@ -364,7 +722,9 @@ class _ModsPanelState extends State<ModsPanel> {
                     mod.issues.any((issue) => issue.id.contains(filter)),
               )
               .toList(growable: false);
-    if (matches.isEmpty) return _notice(t.mods.noMatchingMods);
+    if (matches.isEmpty) {
+      return EmptyState(t.mods.noMatchingMods, icon: Glyphs.search);
+    }
     return ListView.builder(
       itemCount: matches.length,
       itemBuilder: (context, index) {
@@ -410,7 +770,9 @@ class _ModsPanelState extends State<ModsPanel> {
   Widget _results() {
     final projects = _projects;
     if (projects == null) return const SizedBox.shrink();
-    if (projects.isEmpty) return _notice(t.mods.noMatchingMods);
+    if (projects.isEmpty) {
+      return EmptyState(t.mods.noMatchingMods, icon: Glyphs.search);
+    }
     return ListView.builder(
       itemCount: projects.length,
       itemBuilder: (context, index) {
@@ -538,6 +900,7 @@ class _ModsPanelState extends State<ModsPanel> {
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
           ),
+        if (review == null) _changeStatus(),
         if (_activity case final activity?)
           Center(child: ActivityIndicator(size: 20, semanticLabel: activity)),
         if (_error case final error?)
@@ -580,13 +943,16 @@ class _ModsPanelState extends State<ModsPanel> {
           Expanded(
             child: FutureBuilder<List<GameMod>>(
               key: ValueKey((_id, widget.preview)),
-              future: _mods ??= listMods(id: _id, preview: widget.preview),
+              future: _mods ??= widget.loadInstalled(
+                id: _id,
+                preview: widget.preview,
+              ),
               builder: _installed,
             ),
           ),
         if (!_browsing && widget.issue == null)
           FutureBuilder<bool>(
-            future: _undo ??= canUndoMod(id: _id, preview: widget.preview),
+            future: _undo ??= widget.loadUndo(id: _id, preview: widget.preview),
             builder: (_, snapshot) => snapshot.data == true
                 ? Align(
                     alignment: Alignment.centerRight,

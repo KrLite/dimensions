@@ -25,10 +25,10 @@ mod manifest;
 #[cfg(test)]
 mod manifest_tests;
 pub use catalog::{
-    Details, Filters, PackOptions, PackProject, PackRelease, PackTag, fetch, modpack_details,
-    modpack_filters, releases, search_modpacks,
+    Details, Filters, PackOptions, PackPage, PackProject, PackRelease, PackTag, fetch,
+    modpack_details, modpack_filters, releases, search_modpacks, search_modpacks_page,
 };
-pub use catalog::{content_releases, fetch_content, search_content};
+pub use catalog::{content_releases, fetch_content, search_content, search_content_page};
 
 pub(crate) const MIB: u64 = 1024 * 1024;
 pub(crate) const MAX_ARCHIVE: u64 = 256 * MIB;
@@ -260,7 +260,7 @@ fn install_with(
             plan.publish(
                 root,
                 target,
-                (files, &payload::client("Modrinth", allowed)),
+                (files, &payload::client("Modrinth", allowed, cancel)),
                 cancel,
                 progress,
                 prepare,
@@ -274,7 +274,7 @@ fn install_with(
                 target,
                 (
                     downloads,
-                    &payload::client("CurseForge", curseforge::allowed),
+                    &payload::client("CurseForge", curseforge::allowed, cancel),
                 ),
                 cancel,
                 progress,
@@ -289,7 +289,7 @@ pub(crate) fn check(cancel: &AtomicBool) -> io::Result<()> {
     if cancel.load(Ordering::Relaxed) {
         return Err(io::Error::new(
             io::ErrorKind::Interrupted,
-            "Import cancelled",
+            crate::operation::fail("cancelled", "Import cancelled"),
         ));
     }
     Ok(())
@@ -646,19 +646,35 @@ pub(crate) fn agent() -> Agent {
 
 pub(crate) fn request_error(provider: &str, error: ureq::Error) -> String {
     use ureq::{Error, Timeout};
-    match error {
-        Error::StatusCode(code) => format!("{provider} request failed (HTTP {code})"),
-        Error::HostNotFound => format!("Could not resolve {provider} host"),
-        Error::Timeout(Timeout::Resolve) => format!("{provider} DNS lookup timed out"),
-        Error::Timeout(Timeout::Connect) => format!("{provider} connection timed out"),
-        Error::Timeout(Timeout::PerRead | Timeout::RecvResponse) => {
-            format!("{provider} response timed out")
-        }
-        Error::Timeout(_) => format!("{provider} request timed out"),
-        Error::Tls(_) | Error::Rustls(_) => format!("{provider} TLS connection failed"),
-        Error::Io(err) => format!("{provider} network error: {}", err.kind()),
-        _ => format!("Could not reach {provider}"),
+    if let Err(cancelled) = crate::operation::checkpoint() {
+        return cancelled;
     }
+    if crate::download::offline() {
+        return crate::operation::fail("offline", "Downloads are offline");
+    }
+    let category = match &error {
+        Error::Timeout(_) => "timeout",
+        Error::HostNotFound => "dns",
+        Error::Tls(_) | Error::Rustls(_) => "tls",
+        Error::StatusCode(_) => "http",
+        _ => "network",
+    };
+    crate::operation::fail(
+        category,
+        match error {
+            Error::StatusCode(code) => format!("{provider} request failed (HTTP {code})"),
+            Error::HostNotFound => format!("Could not resolve {provider} host"),
+            Error::Timeout(Timeout::Resolve) => format!("{provider} DNS lookup timed out"),
+            Error::Timeout(Timeout::Connect) => format!("{provider} connection timed out"),
+            Error::Timeout(Timeout::PerRead | Timeout::RecvResponse) => {
+                format!("{provider} response timed out")
+            }
+            Error::Timeout(_) => format!("{provider} request timed out"),
+            Error::Tls(_) | Error::Rustls(_) => format!("{provider} TLS connection failed"),
+            Error::Io(err) => format!("{provider} network error: {}", err.kind()),
+            _ => format!("Could not reach {provider}"),
+        },
+    )
 }
 
 pub(crate) fn client(provider: &'static str) -> impl Fn(&str) -> Result<Body, String> {
@@ -748,7 +764,7 @@ impl Payload for Download {
     }
 }
 
-fn allowed(url: &str) -> bool {
+pub(crate) fn allowed(url: &str) -> bool {
     let Some((authority, _)) = url.strip_prefix("https://").and_then(|s| s.split_once('/')) else {
         return false;
     };
@@ -837,11 +853,13 @@ impl Plan<'_> {
         let mut meter = payload::Meter::new(total, progress);
         for file in files {
             check(cancel)?;
+            crate::operation::stage("transfer", Some(file.path()));
             payload::install(&file, request, &cache, game.path(), cancel, &mut meter)
                 .map_err(|e| file_error(file.path(), e))?;
             meter.complete(file.path(), file.size());
         }
         for (path, i) in self.overrides {
+            crate::operation::stage("extract", Some(path));
             check(cancel)?;
             let entry = self
                 .archive
@@ -860,6 +878,7 @@ impl Plan<'_> {
             meter.complete(path, size);
         }
         check(cancel)?;
+        crate::operation::commit().map_err(io::Error::other)?;
         record
             .persist_noclobber(instances.join(filename))
             .map_err(|e| e.error)?;

@@ -5,6 +5,8 @@ import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import 'menu_surface.dart';
+import 'selection.dart';
 import 'strings.dart';
 
 class GroupCombo extends StatefulWidget {
@@ -174,24 +176,32 @@ class _GroupComboState extends State<GroupCombo> {
         expanded: _groups.isEmpty ? null : _open,
         onExpand: _groups.isEmpty || _open ? null : _showAll,
         onCollapse: _open ? _close : null,
-        child: TextField(
-          controller: widget.controller,
-          focusNode: _focus,
-          autofocus: widget.autofocus,
-          onChanged: _show,
-          onEditingComplete: _commit,
-          onTapOutside: (_) => _focus.unfocus(),
-          decoration: InputDecoration(
-            hintText: widget.hint,
-            suffixIcon: _groups.isEmpty
-                ? null
-                : ExcludeFocus(
-                    child: IconButton(
-                      tooltip: t.instances.chooseGroup,
-                      icon: const GlyphIcon(Glyphs.chevronDown, size: 18),
-                      onPressed: _open && _query.isEmpty ? _close : _showAll,
+        child: FilledInputTheme(
+          fillColor: context.colorScheme.surfaceContainerHighest,
+          // Keep the standalone outline's insets even under AlertDialog.hasFields.
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 12,
+            vertical: 16,
+          ),
+          child: TextField(
+            controller: widget.controller,
+            focusNode: _focus,
+            autofocus: widget.autofocus,
+            onChanged: _show,
+            onEditingComplete: _commit,
+            onTapOutside: (_) => _focus.unfocus(),
+            decoration: InputDecoration(
+              hintText: widget.hint,
+              suffixIcon: _groups.isEmpty
+                  ? null
+                  : ExcludeFocus(
+                      child: IconButton(
+                        tooltip: t.instances.chooseGroup,
+                        icon: const GlyphIcon(Glyphs.chevronDown, size: 18),
+                        onPressed: _open && _query.isEmpty ? _close : _showAll,
+                      ),
                     ),
-                  ),
+            ),
           ),
         ),
       ),
@@ -213,7 +223,6 @@ class _GroupComboState extends State<GroupCombo> {
     final up = below < ideal && above > below;
     final height = math.min(ideal, up ? above : below);
     if (height <= 12) return const SizedBox.shrink();
-    final colors = context.colorScheme;
     return Positioned(
       left: field.left,
       top: up ? field.top - height - 4 : field.bottom + 4,
@@ -221,24 +230,15 @@ class _GroupComboState extends State<GroupCombo> {
       height: height,
       child: TextFieldTapRegion(
         child: ExcludeFocus(
-          child: DecoratedBox(
-            decoration: ShapeDecoration(
-              shape: AppShape.lg,
-              shadows: menuShadows(colors),
-            ),
-            child: Surface(
-              shape: AppShape.lg,
-              color: SurfaceLevel.floatingOf(colors).colorOf(colors),
-              clipBehavior: Clip.antiAlias,
-              child: Padding(
-                padding: const EdgeInsets.all(6),
-                child: ListView.builder(
-                  controller: _scroll,
-                  padding: EdgeInsets.zero,
-                  itemExtent: _rowHeight,
-                  itemCount: _matches.length,
-                  itemBuilder: _row,
-                ),
+          child: MenuSurface(
+            child: Padding(
+              padding: const EdgeInsets.all(6),
+              child: ListView.builder(
+                controller: _scroll,
+                padding: EdgeInsets.zero,
+                itemExtent: _rowHeight,
+                itemCount: _matches.length,
+                itemBuilder: _row,
               ),
             ),
           ),
@@ -250,7 +250,7 @@ class _GroupComboState extends State<GroupCombo> {
   Widget _row(BuildContext context, int index) {
     final name = _matches[index];
     final active = index == _index;
-    return PressSurface(
+    return ChoiceSurface(
       shape: AppShape.md,
       selected: active,
       fill: active

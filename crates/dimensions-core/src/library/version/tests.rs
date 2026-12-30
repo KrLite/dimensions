@@ -95,15 +95,15 @@ fn changes_only_the_profile_even_across_concurrent_settings_edits() {
 }
 
 #[test]
-fn preserves_explicit_java_and_rejects_development_players_missing_their_marker() {
+fn preserves_explicit_java_and_rejects_legacy_player_records() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let java = library::JavaSettings {
         path: root.join("jdk").to_str().unwrap().into(),
         args: vec!["-ea".into()],
     };
-    for development in [false, true] {
-        let original = library::create_record(
+    for legacy_player in [false, true] {
+        let mut original = library::create_record(
             &root.join("instances"),
             library::Creation::new("Player".into(), None, None).unwrap(),
             "26.3".into(),
@@ -116,20 +116,27 @@ fn preserves_explicit_java_and_rejects_development_players_missing_their_marker(
                     ..Default::default()
                 },
             ),
-            development,
         )
         .unwrap();
-        let id = &original.id;
-        let changed = change_version(root, id, "26.4.1".into(), fabric());
-        if development {
+        let id = original.id.clone();
+        if legacy_player {
+            let path = root.join("instances").join(format!("{id}.json"));
+            let mut json: serde_json::Value =
+                serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            json["development"] = true.into();
+            fs::write(path, serde_json::to_vec(&json).unwrap()).unwrap();
+            original = load(&root.join("instances"), &id).unwrap().instance;
+        }
+        let changed = change_version(root, &id, "26.4.1".into(), fabric());
+        if legacy_player {
             assert!(changed.is_err());
             assert_eq!(
-                load(&root.join("instances"), id).unwrap().instance,
+                load(&root.join("instances"), &id).unwrap().instance,
                 original
             );
         } else {
             assert_eq!(changed.unwrap().java, java);
-            assert_eq!(undo_version(root, id).unwrap(), original);
+            assert_eq!(undo_version(root, &id).unwrap(), original);
         }
     }
 }
@@ -434,4 +441,72 @@ fn links_never_authorize_version_changes_or_route_backups_outside_the_instance()
     fs::hard_link(game.join("options.txt"), game.join("config/alias")).unwrap();
     assert!(undo_version(root, &id).is_err());
     assert_eq!(bytes(root, &id), before);
+}
+
+#[test]
+fn recorded_backup_restores_only_to_a_named_independent_copy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let id = create(root);
+    let game = runtime::game_dir(root, &id).unwrap();
+    fs::create_dir(game.join("mods")).unwrap();
+    fs::write(game.join("mods/example.jar"), "mod").unwrap();
+    fs::write(game.join("options.txt"), "recorded").unwrap();
+    change_version(root, &id, "26.4.1".into(), fabric()).unwrap();
+
+    let mod_backup = game
+        .join(".dimensions-backups")
+        .join(uuid::Uuid::now_v7().to_string());
+    fs::create_dir(&mod_backup).unwrap();
+    fs::write(mod_backup.join("mod.jar"), b"unrelated").unwrap();
+    let previews = version_backups(root, &id).unwrap();
+    assert_eq!(previews.len(), 1);
+    let preview = &previews[0];
+    assert_eq!(preview.source_id, id);
+    assert_eq!(preview.version, "26.3");
+    assert_eq!(preview.loader, Loader::Vanilla);
+    assert_eq!(preview.file_count, 2);
+    assert!(restore_version_backup(root, preview, "Copy".into(), "wrong").is_err());
+
+    let copy = restore_version_backup(
+        root,
+        preview,
+        "Recovered environment".into(),
+        &preview.confirmation,
+    )
+    .unwrap();
+    assert_ne!(copy.id, id);
+    assert_eq!(copy.name, "Recovered environment");
+    assert_eq!(copy.version, "26.3");
+    assert_eq!(fs::read(game.join("options.txt")).unwrap(), b"recorded");
+    let restored = runtime::game_dir(root, &copy.id).unwrap();
+    assert_eq!(fs::read(restored.join("mods/example.jar")).unwrap(), b"mod");
+    assert_eq!(fs::read(restored.join("options.txt")).unwrap(), b"recorded");
+    assert!(!restored.join("saves").exists());
+}
+
+#[test]
+fn stale_or_corrupt_recorded_backups_never_publish_a_copy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let id = create(root);
+    let game = runtime::game_dir(root, &id).unwrap();
+    fs::write(game.join("options.txt"), "recorded").unwrap();
+    change_version(root, &id, "26.4.1".into(), fabric()).unwrap();
+    let preview = version_backups(root, &id).unwrap().pop().unwrap();
+    let backup = game.join(".dimensions-backups").join(&preview.backup_id);
+    fs::write(&backup, "corrupt").unwrap();
+    let before = library::list(&root.join("instances")).unwrap();
+    assert!(
+        restore_version_backup(
+            root,
+            &preview,
+            "Must not exist".into(),
+            &preview.confirmation,
+        )
+        .is_err()
+    );
+    assert_eq!(library::list(&root.join("instances")).unwrap(), before);
+
+    assert!(version_backups(root, &id).is_err());
 }

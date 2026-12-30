@@ -1,12 +1,5 @@
 part of 'main.dart';
 
-ThemeData _theme(Brightness brightness) => ThemeData(
-  colorScheme: seededColorScheme(
-    seedColor: const Color(0xff7c3cf4),
-    brightness: brightness,
-  ),
-);
-
 const _homeIcon = Glyph([
   GlyphPath(
     'M3 10 L10.5 3.8 Q12 2.6 13.5 3.8 L21 10 V18.5 Q21 21 18.5 21 H15 V14 H9 V21 H5.5 Q3 21 3 18.5 Z',
@@ -51,11 +44,13 @@ enum _Tool {
 class _ToolDrawer extends StatelessWidget {
   const _ToolDrawer({
     required this.tool,
+    required this.transfers,
     required this.close,
     required this.background,
     required this.child,
   });
   final _Tool? tool;
+  final DownloadManager transfers;
   final Widget background;
   final VoidCallback close;
   final Widget? child;
@@ -134,23 +129,33 @@ class _ToolDrawer extends StatelessWidget {
                           padding: const EdgeInsets.fromLTRB(20, 12, 14, 8),
                           child: Row(
                             children: [
-                              Expanded(
-                                child: Text(
-                                  current.label,
-                                  style: AppTextStyle.title2.of(
-                                    context,
-                                    emphasized: true,
-                                  ),
+                              Text(
+                                current.label,
+                                style: AppTextStyle.title2.of(
+                                  context,
+                                  emphasized: true,
                                 ),
+                              ),
+                              Expanded(
+                                child: current == _Tool.downloads
+                                    ? Padding(
+                                        padding: const EdgeInsets.only(
+                                          left: 18,
+                                          right: 10,
+                                        ),
+                                        child: DownloadProgress(
+                                          manager: transfers,
+                                        ),
+                                      )
+                                    : const SizedBox.shrink(),
                               ),
                               _DismissButton(onPressed: close, label: dismiss),
                             ],
                           ),
                         ),
                         Expanded(
-                          child: _DrawerScrollEdge(
+                          child: FadedScroll(
                             key: ValueKey(current),
-                            fade: current != _Tool.accounts,
                             child: LiquidGlassScope(
                               enabled: current == _Tool.settings,
                               quality: LiquidGlassQuality.standard,
@@ -189,6 +194,7 @@ class _DismissButton extends StatelessWidget {
         onPressed: onPressed,
         shape: AppShape.full,
         fill: const Color(0x00000000),
+        ringColor: color,
         child: SizedBox.square(
           dimension: 34,
           child: Center(
@@ -204,118 +210,151 @@ class _DismissButton extends StatelessWidget {
   );
 }
 
-class _DrawerScrollEdge extends StatefulWidget {
-  const _DrawerScrollEdge({super.key, required this.fade, required this.child});
-  final bool fade;
-  final Widget child;
-  @override
-  State<_DrawerScrollEdge> createState() => _DrawerScrollEdgeState();
-}
-
-class _DrawerScrollEdgeState extends State<_DrawerScrollEdge> {
-  static const fadeHeight = 24.0;
-  double extent = 0;
-  bool update(ScrollMetrics metrics, int depth) {
-    if (depth != 0 || metrics.axis != Axis.vertical) return false;
-    final next = metrics.extentBefore.clamp(
-      0.0,
-      widget.fade ? fadeHeight : 1.0,
-    );
-    if (next != extent) setState(() => extent = next);
-    return false;
-  }
-
-  @override
-  Widget build(BuildContext context) =>
-      NotificationListener<ScrollMetricsNotification>(
-        onNotification: (n) => update(n.metrics, n.depth),
-        child: NotificationListener<ScrollNotification>(
-          onNotification: (n) => update(n.metrics, n.depth),
-          child: widget.fade
-              ? ShaderMask(
-                  blendMode: BlendMode.dstIn,
-                  shaderCallback: (bounds) => LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      const Color(0xff000000)
-                          .withValues(alpha: 1 - extent / fadeHeight),
-                      const Color(0xff000000),
-                    ],
-                  ).createShader(Rect.fromLTWH(0, 0, bounds.width, fadeHeight)),
-                  child: widget.child,
-                )
-              : Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    widget.child,
-                    Positioned(
-                      top: 0,
-                      left: 0,
-                      right: 0,
-                      child: IgnorePointer(
-                        child: AnimatedContainer(
-                          duration: context.motionDuration(
-                            const Duration(milliseconds: 120),
-                          ),
-                          height: 1 / MediaQuery.devicePixelRatioOf(context),
-                          color: context.colorScheme.onSurface.withValues(
-                            alpha: extent > 0 ? 0.24 : 0,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-        ),
-      );
-}
-
 // Both pages share a single position, including when a click reverses a slide.
 class _WorkspaceDeck extends StatelessWidget {
-  const _WorkspaceDeck({required this.current, required this.pages});
-  final LauncherPage? current;
+  const _WorkspaceDeck({
+    required this.current,
+    required this.session,
+    required this.pages,
+    required this.onEnd,
+  });
+  final VoidCallback onEnd;
+  final LauncherPage current;
+  final Widget? session;
   final List<Widget> pages;
+
   @override
-  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
-    tween: Tween(end: (current?.index ?? 0).toDouble()),
-    duration: current == null
-        ? Duration.zero
-        : context.motionDuration(const Duration(milliseconds: 235)),
-    curve: Curves.easeOutCubic,
-    builder: (context, position, _) => Stack(
+  Widget build(BuildContext context) {
+    final duration = _libraryDuration(context);
+    final reduced = Motion.fadesOnly(context);
+    return Stack(
       fit: StackFit.expand,
       children: [
-        for (final (index, page) in pages.indexed)
-          Visibility(
-            visible: current != null && (index - position).abs() < 1,
+        TweenAnimationBuilder<double>(
+          tween: Tween(end: session == null ? 1 : 0),
+          onEnd: onEnd,
+          duration: duration,
+          curve: Curves.easeInOut,
+          builder: (_, value, child) => Visibility(
+            visible: value > 0,
             maintainState: true,
             child: ExcludeFocus(
-              excluding: current?.index != index,
+              excluding: session != null,
               child: IgnorePointer(
-                ignoring: current?.index != index,
-                child: FractionalTranslation(
-                  translation: Offset(index - position, 0),
-                  child: RepaintBoundary(child: page),
-                ),
+                ignoring: session != null,
+                child: Opacity(opacity: value, child: child),
               ),
             ),
           ),
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(end: current.index.toDouble()),
+            onEnd: onEnd,
+            duration: context.motionDuration(const Duration(milliseconds: 235)),
+            curve: Curves.easeOutCubic,
+            builder: (context, position, _) => Stack(
+              fit: StackFit.expand,
+              children: [
+                for (final (index, page) in pages.indexed)
+                  Visibility(
+                    visible: (index - position).abs() < 1,
+                    maintainState: true,
+                    child: ExcludeFocus(
+                      excluding: current.index != index,
+                      child: IgnorePointer(
+                        ignoring: current.index != index,
+                        child: FractionalTranslation(
+                          translation: Offset(index - position, 0),
+                          child: RepaintBoundary(child: page),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        Positioned.fill(
+          top: 64,
+          child: AnimatedSwitcher(
+            duration: duration,
+            layoutBuilder: (current, previous) => Stack(
+              fit: StackFit.expand,
+              children: [
+                for (final old in previous)
+                  IgnorePointer(child: ExcludeFocus(child: old)),
+                ?current,
+              ],
+            ),
+            transitionBuilder: (child, animation) => FadeTransition(
+              opacity: animation,
+              child: SlideTransition(
+                position:
+                    Tween(
+                          begin: reduced ? Offset.zero : const Offset(.04, 0),
+                          end: Offset.zero,
+                        )
+                        .chain(CurveTween(curve: Curves.easeOutCubic))
+                        .animate(animation),
+                child: child,
+              ),
+            ),
+            child: session,
+          ),
+        ),
       ],
-    ),
-  );
+    );
+  }
+}
+
+class _LibrarySearch extends ChangeNotifier {
+  final controller = TextEditingController();
+  final focus = FocusNode();
+  bool _expanded = false;
+  bool get expanded => _expanded;
+
+  void open() {
+    if (_expanded) {
+      focus.requestFocus();
+      return;
+    }
+    _expanded = true;
+    notifyListeners();
+    // Request only on explicit open, after the field enters the focus tree.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_expanded && focus.parent != null) focus.requestFocus();
+    });
+  }
+
+  void close() {
+    focus.unfocus();
+    controller.clear();
+    if (!_expanded) return;
+    _expanded = false;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    controller.dispose();
+    focus.dispose();
+    super.dispose();
+  }
 }
 
 class _TitleBar extends StatelessWidget {
   const _TitleBar({
+    required this.account,
     required this.downloadTarget,
     required this.transfers,
+    required this.search,
     required this.tabs,
     required this.go,
     required this.showTool,
     required this.overArtwork,
   });
   final GlobalKey downloadTarget;
+  final _LibrarySearch search;
+  final Widget account;
   final DownloadManager transfers;
   final bool overArtwork;
   static final _frost = ImageFilter.blur(sigmaX: 10, sigmaY: 10);
@@ -330,9 +369,13 @@ class _TitleBar extends StatelessWidget {
     final navigation = overArtwork
         ? theme.copyWith(
             colorScheme: colors.copyWith(
-              primary: const Color(0xbdeceaff),
-              onPrimary: const Color(0xff18172b),
-              secondaryContainer: const Color(0x850e1020),
+              primary: Color.lerp(
+                colors.primaryFixed,
+                Colors.white,
+                .55,
+              )!.withValues(alpha: .74),
+              onPrimary: Color.lerp(Colors.black, colors.primaryFixed, .12),
+              secondaryContainer: Colors.black.withValues(alpha: .52),
               onSurfaceVariant: const Color(0xffffffff),
             ),
           )
@@ -342,94 +385,93 @@ class _TitleBar extends StatelessWidget {
       (LauncherPage.library, t.navigation.instanceLibrary),
       if (tabs.page == LauncherPage.projects) (LauncherPage.projects, 'Gradle'),
     ];
+    final library = tabs.page == LauncherPage.library;
+    // Reserve the same space on both pages so opening search never moves the tabs.
+    final actionsWidth = (MediaQuery.sizeOf(context).width / 2 - 144).clamp(
+      224.0,
+      280.0,
+    );
     return SizedBox(
       height: 38,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Positioned.fill(
-            child: Padding(
-              padding: MediaQuery.sizeOf(context).width < 720
-                  ? const EdgeInsets.only(left: 100, right: 204)
-                  : const EdgeInsets.symmetric(horizontal: 204),
-              child: Center(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Theme(
-                    data: navigation,
-                    child: ConnectedButtonGroup(
-                      children: [
-                        for (final (page, label) in pages)
-                          ConnectedButton(
-                            selected: tabs.page == page,
-                            first: page == pages.first.$1,
-                            last: page == pages.last.$1,
-                            outer: 19,
-                            inner: 6,
-                            background: overArtwork
-                                ? const Color(0x00000000)
-                                : colors.choiceFill(false, solid: true),
-                            semanticLabel: label,
-                            onTap: () => go(page),
-                            builder: (color) {
-                              final content = Container(
-                                height: 38,
-                                constraints: const BoxConstraints(minWidth: 80),
-                                alignment: Alignment.center,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 19,
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  spacing: 7,
-                                  children: [
-                                    GlyphIcon(
-                                      switch (page) {
-                                        LauncherPage.home => _homeIcon,
-                                        LauncherPage.library => _libraryIcon,
-                                        LauncherPage.projects => _terminal,
-                                      },
-                                      size: 17,
-                                      color: color,
-                                    ),
-                                    Text(
-                                      label,
-                                      style: AppTextStyle.subheadline
-                                          .of(context, emphasized: true)
-                                          .copyWith(color: color),
-                                    ),
-                                  ],
-                                ),
-                              );
-                              // Filter inside the raised button's animated clip, after
-                              // the adjacent button and its text have been painted.
-                              if (!overArtwork || tabs.page == page) {
-                                return content;
-                              }
-                              return BackdropFilter(
-                                filter: _frost,
-                                child: ColoredBox(
-                                  color:
-                                      navigation.colorScheme.secondaryContainer,
-                                  child: content,
-                                ),
-                              );
-                            },
-                          ),
-                      ],
-                    ),
+      child: NavigationToolbar(
+        leading: const SizedBox(width: 92),
+        middleSpacing: 8,
+        middle: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Theme(
+            data: navigation,
+            child: ConnectedButtonGroup(
+              children: [
+                for (final (page, label) in pages)
+                  ConnectedButton(
+                    selected: tabs.page == page,
+                    first: page == pages.first.$1,
+                    last: page == pages.last.$1,
+                    outer: 19,
+                    inner: 6,
+                    background: overArtwork
+                        ? const Color(0x00000000)
+                        : colors.choiceFill(false, solid: true),
+                    semanticLabel: label,
+                    onTap: () => go(page),
+                    builder: (color) {
+                      final content = Container(
+                        height: 38,
+                        constraints: const BoxConstraints(minWidth: 80),
+                        alignment: Alignment.center,
+                        padding: const EdgeInsets.symmetric(horizontal: 19),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: 7,
+                          children: [
+                            GlyphIcon(
+                              switch (page) {
+                                LauncherPage.home => _homeIcon,
+                                LauncherPage.library => _libraryIcon,
+                                LauncherPage.projects => _terminal,
+                              },
+                              size: 17,
+                              color: color,
+                            ),
+                            Text(
+                              label,
+                              style: AppTextStyle.subheadline
+                                  .of(context, emphasized: true)
+                                  .copyWith(color: color),
+                            ),
+                          ],
+                        ),
+                      );
+                      // Filter inside the raised button's animated clip, after
+                      // the adjacent button and its text have been painted.
+                      if (!overArtwork || tabs.page == page) {
+                        return content;
+                      }
+                      return BackdropFilter(
+                        filter: _frost,
+                        child: ColoredBox(
+                          color: navigation.colorScheme.secondaryContainer,
+                          child: content,
+                        ),
+                      );
+                    },
                   ),
-                ),
-              ),
+              ],
             ),
           ),
-          Positioned(
-            right: 14,
-            child: LiquidGlassGroup(
+        ),
+        trailing: Padding(
+          padding: const EdgeInsets.only(right: 14),
+          child: LiquidGlassGroup(
+            child: _TitleActions(
+              width: actionsWidth,
+              library: library,
+              search: search,
               child: TonalButtonTheme(
                 glass: true,
                 size: TonalButtonSize.section,
                 child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   spacing: 8,
                   children: [
                     _LiveSessions(tabs: tabs, go: go),
@@ -466,11 +508,9 @@ class _TitleBar extends StatelessWidget {
                                     ),
                                     child: const GlyphIcon(downloadGlyph),
                                   )
-                                : GlyphIcon(
-                                    tool == _Tool.accounts
-                                        ? _person
-                                        : _settings,
-                                  ),
+                                : tool == _Tool.accounts
+                                ? account
+                                : const GlyphIcon(_settings),
                             onPressed: () => showTool(tool),
                           ),
                       ],
@@ -480,10 +520,452 @@ class _TitleBar extends StatelessWidget {
               ),
             ),
           ),
-        ],
+        ),
       ),
     );
   }
+}
+
+class _TitleLayer extends StatelessWidget {
+  const _TitleLayer({required this.enabled, this.opacity, required this.child});
+  final bool enabled;
+  final double? opacity;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ExcludeFocus(
+    excluding: !enabled,
+    child: ExcludeSemantics(
+      excluding: !enabled,
+      child: IgnorePointer(
+        ignoring: !enabled,
+        child: opacity == null
+            ? child
+            : LiquidGlassFade(
+                opacity: AlwaysStoppedAnimation(opacity!),
+                child: child,
+              ),
+      ),
+    ),
+  );
+}
+
+class _TitleActions extends StatelessWidget {
+  const _TitleActions({
+    required this.width,
+    required this.library,
+    required this.search,
+    required this.child,
+  });
+  final double width;
+  final bool library;
+  final _LibrarySearch search;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: width,
+    child: ListenableBuilder(
+      listenable: search,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: SizedBox(height: 38, child: child),
+      ),
+      builder: (context, actions) {
+        final height = TonalButtonSize.section.button;
+        final slot = width - height - _cancelGap;
+        // Keep the editor at its final width while the glass reveals it.
+        final field = OverflowBox(
+          alignment: Alignment.centerLeft,
+          minWidth: slot,
+          maxWidth: slot,
+          child: SearchField(
+            height: height,
+            controller: search.controller,
+            focusNode: search.focus,
+            hintText: t.library.searchInstances,
+            autocorrect: false,
+          ),
+        );
+        return _SearchMorph(
+          open: search.expanded,
+          builder: (frame) {
+            final covered = library && (search.expanded || frame.actions < 1);
+            return CustomMultiChildLayout(
+              delegate: _TitleActionsLayout(library ? frame.growth : 0),
+              children: [
+                LayoutId(
+                  id: _TitleSlot.actions,
+                  child: _TitleLayer(
+                    enabled: !covered,
+                    opacity: library ? frame.actions * frame.opacity : 1,
+                    child: actions!,
+                  ),
+                ),
+                LayoutId(
+                  id: _TitleSlot.search,
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween(end: library ? 1 : 0),
+                    duration: search.expanded
+                        ? Duration.zero
+                        : context.motionDuration(
+                            const Duration(milliseconds: 160),
+                          ),
+                    builder: (_, visibility, child) =>
+                        !library && visibility == 0
+                        ? const SizedBox.shrink()
+                        : _TitleLayer(
+                            enabled: library,
+                            opacity: visibility * frame.opacity,
+                            child: child!,
+                          ),
+                    child: _TitleSearchField(
+                      search: search,
+                      slot: slot,
+                      frame: library ? frame : const _SearchFrame.atRest(false),
+                      field: field,
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    ),
+  );
+}
+
+class _SearchFrame {
+  const _SearchFrame({
+    required this.growth,
+    required this.actions,
+    required this.glyph,
+    required this.content,
+    required this.cancel,
+    this.lift = 0,
+    this.opacity = 1,
+  });
+
+  const _SearchFrame.atRest(bool open, {double opacity = 1})
+    : this(
+        growth: open ? 1 : 0,
+        actions: open ? 0 : 1,
+        glyph: open ? 0 : 1,
+        content: open ? 1 : 0,
+        cancel: open ? 1 : 0,
+        opacity: opacity,
+      );
+
+  final double growth, actions, glyph, content, cancel, lift, opacity;
+}
+
+class _SearchMorph extends StatefulWidget {
+  const _SearchMorph({required this.open, required this.builder});
+  final bool open;
+  final Widget Function(_SearchFrame frame) builder;
+
+  @override
+  State<_SearchMorph> createState() => _SearchMorphState();
+}
+
+class _SearchMorphState extends State<_SearchMorph>
+    with SingleTickerProviderStateMixin {
+  static final _open = SpringDescription.withDampingRatio(
+    mass: 1,
+    stiffness: 390,
+    ratio: .75,
+  );
+  static final _close = SpringDescription.withDampingRatio(
+    mass: 1,
+    stiffness: 241,
+    ratio: .77,
+  );
+  late final _clock = AnimationController(
+    vsync: this,
+    value: 1,
+    animationBehavior: AnimationBehavior.preserve,
+  );
+  late _SearchFrame _from;
+  late ScrollSpringSimulation _spring;
+  double _delay = 0;
+  bool _fade = false;
+  bool _off = false;
+
+  double get _time => _clock.value * _clock.duration!.inMilliseconds / 1000;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final fade = Motion.fadesOnly(context);
+    final off = context.disableAnimations && !fade;
+    if (fade != _fade || off != _off) {
+      _fade = fade;
+      _off = off;
+      _clock.value = 1;
+    }
+  }
+
+  @override
+  void didUpdateWidget(_SearchMorph oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.open == oldWidget.open || _off) return;
+    _from = _frame(oldWidget.open);
+    if (!_fade) {
+      // A reversal inherits the moving edge's velocity, not a new press delay.
+      final moving = _clock.isAnimating && _time > _delay;
+      final velocity = moving ? _spring.dx(_time - _delay) : 0.0;
+      _spring = ScrollSpringSimulation(
+        widget.open ? _open : _close,
+        _from.growth,
+        widget.open ? 1 : 0,
+        velocity,
+      );
+      _delay = widget.open && !moving ? .05 : 0;
+    }
+    _clock.duration = Duration(
+      milliseconds: _fade
+          ? 160
+          : widget.open
+          ? 500
+          : 750,
+    );
+    _clock.forward(from: 0);
+  }
+
+  _SearchFrame _frame(bool open) {
+    if (_clock.isCompleted) return _SearchFrame.atRest(open);
+    final t = _time;
+    double step(
+      double from,
+      double to,
+      double start,
+      double end, [
+      Curve curve = Curves.linear,
+    ]) =>
+        from +
+        (to - from) *
+            curve.transform(((t - start) / (end - start)).clamp(0.0, 1.0));
+    if (_fade) {
+      return t < .08
+          ? _SearchFrame.atRest(
+              _from.growth == 1,
+              opacity: step(_from.opacity, 0, 0, .08),
+            )
+          : _SearchFrame.atRest(open, opacity: step(0, 1, .08, .16));
+    }
+    final growth = _spring.x(math.max(0, t - _delay));
+    if (open) {
+      return _SearchFrame(
+        growth: growth,
+        actions: step(_from.actions, 0, 0, .05),
+        glyph: step(_from.glyph, 0, 0, .03),
+        content: step(_from.content, 1, .07, .22),
+        cancel: step(_from.cancel, 1, .08, .2),
+        lift: step(
+          step(_from.lift, 1, .02, .12, Curves.easeOut),
+          0,
+          .16,
+          .29,
+          Curves.easeInOut,
+        ),
+      );
+    }
+    return _SearchFrame(
+      growth: growth,
+      actions: step(_from.actions, 1, .21, .29),
+      glyph: step(_from.glyph, 1, .33, .45),
+      content: step(_from.content, 0, 0, .04),
+      cancel: step(_from.cancel, 0, .11, .2),
+      lift: step(_from.lift, 0, 0, .1) + .8 * riseAndFall(t - .25, .26, 18),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _clock,
+    builder: (_, _) => widget.builder(_frame(widget.open)),
+  );
+
+  @override
+  void dispose() {
+    _clock.dispose();
+    super.dispose();
+  }
+}
+
+const _cancelGap = 12.0;
+
+class _TitleSearchField extends StatelessWidget {
+  const _TitleSearchField({
+    required this.search,
+    required this.slot,
+    required this.frame,
+    required this.field,
+  });
+  final _LibrarySearch search;
+  final double slot;
+  final _SearchFrame frame;
+  final Widget field;
+
+  static Widget _reveal(double opacity, Widget child) {
+    final sigma = 6 * (1 - opacity);
+    return Opacity(
+      opacity: opacity,
+      child: ImageFiltered(
+        enabled: sigma > 0 && opacity > 0,
+        imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+        child: child,
+      ),
+    );
+  }
+
+  Widget _contents() => Stack(
+    alignment: Alignment.center,
+    children: [
+      if (search.expanded || frame.content > 0)
+        Positioned.fill(
+          child: _TitleLayer(
+            enabled: search.expanded,
+            child: _reveal(frame.content, field),
+          ),
+        ),
+      if (frame.glyph > 0)
+        _TitleLayer(
+          enabled: !search.expanded,
+          child: TonalButtonTheme(
+            grouped: true,
+            size: TonalButtonSize.section,
+            child: IconButton(
+              tooltip: t.library.searchInstances,
+              icon: _reveal(frame.glyph, const GlyphIcon(Glyphs.search)),
+              onPressed: search.open,
+            ),
+          ),
+        ),
+    ],
+  );
+
+  Widget _cancel(bool elastic) => _TitleLayer(
+    enabled: search.expanded && frame.cancel > 0,
+    child: ElasticPress(
+      enabled: elastic,
+      child: TonalButtonTheme(
+        size: TonalButtonSize.section,
+        child: IconButton(
+          tooltip: t.common.close,
+          icon: _reveal(frame.cancel, const GlyphIcon(Glyphs.close)),
+          onPressed: search.close,
+        ),
+      ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colorScheme;
+    final height = TonalButtonSize.section.button;
+    final travel = height + _cancelGap;
+    final growth = frame.growth;
+    final fieldWidth = height + (slot - height) * growth;
+    final swell = ElasticPress.growthOf(fieldWidth);
+    final lift = frame.lift * swell;
+    final elastic = !context.disableAnimations;
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): search.close,
+      },
+      child: TextFieldTapRegion(
+        child: GooSurface(
+          glass: LiquidGlassStyle.regular(colors),
+          color: SurfaceLevel.floatingOf(colors).colorOf(colors),
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Positioned.fill(
+                right: travel,
+                child: Transform.scale(
+                  scale: 1 + lift,
+                  child: ElasticPress(
+                    enabled: elastic,
+                    // The tap and the morph share one press-sized swell.
+                    maxGrowth: fieldWidth * (swell - lift) / (1 + lift),
+                    child: GooPane(
+                      child: ClipRSuperellipse(
+                        borderRadius: AppRadius.full,
+                        child: _contents(),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              // Its center starts at the field's end cap. Both outlines are
+              // sampled by GooSurface, so the neck follows the moving edge.
+              if (growth > 0)
+                Positioned(
+                  right: 0,
+                  top: 0,
+                  width: height,
+                  height: height,
+                  child: Transform.translate(
+                    offset: Offset(
+                      fieldWidth * lift / 2 - travel * (1 - growth),
+                      0,
+                    ),
+                    child: Transform.scale(
+                      scale:
+                          growth *
+                          (1 + frame.lift * ElasticPress.growthOf(height)),
+                      child: _cancel(elastic),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+enum _TitleSlot { actions, search }
+
+// Measure only the uncovered controls. They stay outside the goo surface:
+// even a transparent GooPane contributes its outline to the shared glass.
+class _TitleActionsLayout extends MultiChildLayoutDelegate {
+  _TitleActionsLayout(this.growth);
+  final double growth;
+
+  @override
+  void performLayout(Size size) {
+    final height = TonalButtonSize.section.button;
+    final room = size.width - height - 8;
+    final actions = layoutChild(
+      _TitleSlot.actions,
+      BoxConstraints.loose(Size(room, size.height)),
+    );
+    positionChild(
+      _TitleSlot.actions,
+      Offset(size.width - actions.width, (size.height - actions.height) / 2),
+    );
+    final start = room - actions.width;
+    final collapsed = 2 * height + _cancelGap;
+    layoutChild(
+      _TitleSlot.search,
+      BoxConstraints.tightFor(
+        width: collapsed + (size.width - collapsed) * growth,
+        height: height,
+      ),
+    );
+    positionChild(
+      _TitleSlot.search,
+      Offset(start * (1 - growth), (size.height - height) / 2),
+    );
+  }
+
+  @override
+  bool shouldRelayout(_TitleActionsLayout oldDelegate) =>
+      growth != oldDelegate.growth;
 }
 
 class _LiveSessions extends StatefulWidget {
@@ -567,7 +1049,7 @@ class _LiveSessionsState extends State<_LiveSessions> {
           for (final s in sessions)
             PopupMenuItem(
               label: s.title,
-              subtitle: s.clientStatus,
+              subtitle: s.indicator,
               checked: widget.tabs.focused == s,
               onPressed: () {
                 if (mounted && widget.tabs.isCurrent(s)) widget.go(s);

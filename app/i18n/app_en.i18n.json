@@ -1,7 +1,6 @@
 {
   "add": "Add",
   "closeActiveSession": "Close the active session for ${instance: String} first.",
-  "compareLogs": "Compare Logs",
   "confirmQuit": "Quit Dimensions?",
   "dimensionsPreview": "Dimensions Preview",
   "duplicateOfflinePlayer": "This offline player already exists.",

@@ -1,7 +1,7 @@
 //! Native saves only. Callers hold the shared storage guard across each operation.
 use crate::{
     library::{self, Instance},
-    migration, preferences, worlds,
+    migration, preferences, world_trust, worlds,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -13,10 +13,27 @@ use std::{
 use tempfile::NamedTempFile;
 
 mod play;
-mod scan;
-pub(crate) use play::for_launch;
+pub(crate) mod scan;
 pub use play::{WorldTarget, copy_to, resolve};
 use scan::{Level, Stamp};
+
+/// Locate a physical save without authorizing launch or mutation.
+pub(crate) fn locate(root: &Path, row: &Instance, id: &str) -> Result<String, String> {
+    play::locate(root, row, id)
+}
+
+/// Resolve a launch folder only when its current physical and environment
+/// evidence remains admitted.
+pub(crate) fn for_launch(root: &Path, row: &Instance, id: &str) -> Result<String, String> {
+    let folder = locate(root, row, id)?;
+    let game = scan::games(root)?.join(&row.id);
+    let environment = world_trust::environment(&game, row)?;
+    let world = game.join("saves").join(&folder);
+    if !world_trust::permitted(root, &world, &environment)? {
+        return Err("This world is not admitted for the selected environment".into());
+    }
+    Ok(folder)
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Entry {
@@ -130,7 +147,7 @@ pub fn list(root: &Path, rows: &[Instance]) -> Result<Vec<Entry>, String> {
     let saved = load(root).map_err(|e| e.to_string())?;
     let active: HashSet<_> = rows
         .iter()
-        .filter(|r| !r.archived && !r.development)
+        .filter(|r| !r.archived && !r.legacy_player)
         .map(|r| r.id.as_str())
         .collect();
     let mut entries: Vec<_> = scan::discover(&games, rows, &saved)
@@ -189,7 +206,30 @@ pub fn configure(
 
 /// Call after exit only with positive evidence of entry, not merely a JVM launch.
 pub fn record_opened(root: &Path, id: &str, instance_id: &str) -> Result<(), String> {
-    edit(root, id, Change::Opened(instance_id))
+    edit(
+        root,
+        id,
+        Change::Opened {
+            instance_id,
+            key: None,
+        },
+    )
+}
+
+pub(crate) fn record_opened_if_latest(
+    root: &Path,
+    id: &str,
+    instance_id: &str,
+    key: &library::settlement::Key,
+) -> Result<(), String> {
+    edit(
+        root,
+        id,
+        Change::Opened {
+            instance_id,
+            key: Some(key),
+        },
+    )
 }
 
 enum Change<'a> {
@@ -197,18 +237,30 @@ enum Change<'a> {
         independent: bool,
         default_instance: Option<String>,
     },
-    Opened(&'a str),
+    Opened {
+        instance_id: &'a str,
+        key: Option<&'a library::settlement::Key>,
+    },
 }
 
 fn edit(root: &Path, id: &str, change: Change<'_>) -> Result<(), String> {
     let mut rows = library::list(&root.join("instances"))?;
-    rows.retain(|row| !row.archived && matches!(migration::development(root, row), Ok(None)));
+    rows.retain(|row| !row.archived && matches!(migration::legacy_player(root, row), Ok(false)));
     update(root, &rows, Some((id, change)))
 }
 
 fn update(root: &Path, rows: &[Instance], edit: Option<(&str, Change<'_>)>) -> Result<(), String> {
     let games = scan::games(root)?;
     let _lock = lock(root).map_err(|e| e.to_string())?;
+    if let Some((id, Change::Opened { key: Some(key), .. })) = &edit
+        && !library::settlement::target_is_latest(
+            &root.join("instances"),
+            &library::PlayedTarget::World((*id).to_owned()),
+            key,
+        )?
+    {
+        return Ok(());
+    }
     let mut saved = load(root).map_err(|e| e.to_string())?;
     let scan::Discovery {
         mut records,
@@ -217,7 +269,13 @@ fn update(root: &Path, rows: &[Instance], edit: Option<(&str, Change<'_>)>) -> R
     let mut guard_ids = HashSet::new();
     if let Some((id, change)) = edit {
         records.retain(|r| r.id == id);
-        let world = records.first_mut().ok_or("World is no longer available")?;
+        let Some(world) = records.first_mut() else {
+            return if matches!(&change, Change::Opened { key: Some(_), .. }) {
+                Ok(())
+            } else {
+                Err("World is no longer available".into())
+            };
+        };
         let target = match change {
             Change::Configure {
                 independent,
@@ -231,9 +289,9 @@ fn update(root: &Path, rows: &[Instance], edit: Option<(&str, Change<'_>)>) -> R
                 world.default_instance = default_instance;
                 world.default_instance.as_deref()
             }
-            Change::Opened(instance) => {
-                world.last_instance = Some(instance.to_owned());
-                Some(instance)
+            Change::Opened { instance_id, .. } => {
+                world.last_instance = Some(instance_id.to_owned());
+                Some(instance_id)
             }
         };
         if let Some(target) = target {

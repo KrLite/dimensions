@@ -7,7 +7,7 @@ import 'package:prism_ui/prism_ui.dart';
 
 Widget _shell(
   GameTags tags, {
-  double width = 780,
+  double width = 1100,
   double scale = 1,
   Brightness brightness = Brightness.light,
 }) => PrismApp(
@@ -39,6 +39,8 @@ void main() {
     testWidgets('loader names, icons and contrast in $brightness', (
       tester,
     ) async {
+      await tester.binding.setSurfaceSize(const Size(1200, 600));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
       await tester.pumpWidget(
         _shell(
           const GameTags(
@@ -64,7 +66,7 @@ void main() {
       );
       final inks = <Color>{};
       for (final label in [
-        '1.21.1',
+        'Minecraft 1.21.1',
         'Fabric',
         'Forge',
         'NeoForge',
@@ -121,9 +123,13 @@ void main() {
     );
     const message =
         'Minecraft 1.21.1, 1.20.4, 1.20.1\nNeoForge, Forge, Fabric, Quilt, Custom Loader\nBeta';
+    await tester.binding.setSurfaceSize(const Size(1200, 600));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(_shell(tags));
-    expect(find.text('1.21.1 +2'), findsOneWidget);
+    expect(find.text('Minecraft 1.21.1 +2'), findsOneWidget);
     expect(find.text('Custom Loader'), findsOneWidget);
+    await tester.pumpWidget(_shell(tags, width: 260));
+    expect(find.text('1.21.1 +2'), findsOneWidget);
     for (final width in [200.0, 100.0, 32.0]) {
       await tester.pumpWidget(_shell(tags, width: width, scale: 1.3));
       expect(tester.takeException(), isNull);

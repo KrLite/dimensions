@@ -1,5 +1,14 @@
 part of 'identity.dart';
 
+class LocalImageIcon extends StatelessWidget {
+  const LocalImageIcon({super.key, this.size = 18});
+  final double size;
+
+  @override
+  Widget build(BuildContext context) =>
+      FaIcon(FontAwesomeIcons.image, size: size);
+}
+
 class InstanceIcon extends StatelessWidget {
   const InstanceIcon(
     this.icon, {
@@ -241,7 +250,7 @@ class _IconPickerState extends State<_IconPicker> {
             IconButton(
               key: ValueKey(picking),
               tooltip: labels.importIcon,
-              icon: const FaIcon(FontAwesomeIcons.download, size: 17),
+              icon: const LocalImageIcon(size: 17),
               onPressed: picking ? null : upload,
             ),
           ],

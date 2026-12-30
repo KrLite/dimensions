@@ -19,7 +19,7 @@ extension LocalPackDetails on LocalPack {
         : enabled
         ? t.resourcePacks.availableInGame
         : t.resourcePacks.hiddenFromGame;
-    final source = folder ? t.resourcePacks.folder : _size(bytes);
+    final source = folder ? t.resourcePacks.folder : transferSize(bytes);
     return '$status\n$source';
   }
 }
@@ -92,21 +92,25 @@ class _PacksState extends State<_Packs> {
     if (file == null || !mounted || request != packs || widget.locked) {
       return false;
     }
-    await importPack(
-      id: id,
-      preview: _preview,
-      shaders: shaders,
-      path: file.path,
+    await pendingWrites.run(
+      () => importPack(
+        id: id,
+        preview: _preview,
+        shaders: shaders,
+        path: file.path,
+      ),
     );
     return true;
   }
 
   Future<bool> toggle(LocalPack pack) async {
-    await togglePack(
-      id: id,
-      preview: _preview,
-      shaders: shaders,
-      name: pack.name,
+    await pendingWrites.run(
+      () => togglePack(
+        id: id,
+        preview: _preview,
+        shaders: shaders,
+        name: pack.name,
+      ),
     );
     return true;
   }
@@ -135,10 +139,9 @@ class _PacksState extends State<_Packs> {
       );
     }
     if (items.isEmpty) {
-      return Center(
-        child: Text(
-          shaders ? t.resourcePacks.noShaders : t.resourcePacks.noResourcePacks,
-        ),
+      return EmptyState(
+        shaders ? t.resourcePacks.noShaders : t.resourcePacks.noResourcePacks,
+        icon: packageGlyph,
       );
     }
     final ready = snapshot.connectionState == ConnectionState.done && !locked;

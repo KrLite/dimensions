@@ -20,6 +20,8 @@ pub struct JavaRuntimeSetting {
 pub struct Preferences {
     pub language: String,
     pub appearance: String,
+    pub accent: String,
+    pub custom_hue: u16,
     pub motion: String,
     #[serde(default = "default_app_icon")]
     pub app_icon: String,
@@ -36,6 +38,10 @@ pub struct Preferences {
 struct StoredPreferences {
     language: String,
     appearance: String,
+    #[serde(default = "default_accent")]
+    accent: String,
+    #[serde(default = "default_hue")]
+    custom_hue: u16,
     #[serde(default = "default_motion")]
     motion: String,
     #[serde(default = "default_app_icon")]
@@ -56,6 +62,8 @@ impl From<StoredPreferences> for Preferences {
         Self {
             language: p.language,
             appearance: p.appearance,
+            accent: p.accent,
+            custom_hue: p.custom_hue,
             motion: p.motion,
             app_icon: p.app_icon,
             dark_app_icon: p.dark_app_icon,
@@ -72,6 +80,14 @@ impl From<StoredPreferences> for Preferences {
     }
 }
 
+fn default_accent() -> String {
+    "purple".into()
+}
+
+fn default_hue() -> u16 {
+    261
+}
+
 fn default_motion() -> String {
     "full".into()
 }
@@ -86,6 +102,8 @@ impl Default for Preferences {
             language: "system".into(),
             appearance: "system".into(),
             motion: default_motion(),
+            accent: default_accent(),
+            custom_hue: default_hue(),
             app_icon: default_app_icon(),
             dark_app_icon: default_app_icon(),
             use_dark_app_icon: false,
@@ -106,6 +124,14 @@ impl Preferences {
         }
         if !matches!(self.appearance.as_str(), "system" | "light" | "dark") {
             return Err(io::Error::other("Invalid appearance"));
+        }
+        if self.custom_hue > 360
+            || !matches!(
+                self.accent.as_str(),
+                "purple" | "blue" | "teal" | "green" | "amber" | "coral" | "pink" | "custom"
+            )
+        {
+            return Err(io::Error::other("Invalid theme color"));
         }
         for icon in [&self.app_icon, &self.dark_app_icon] {
             if !matches!(
@@ -203,7 +229,7 @@ pub(super) fn checked_metadata(path: &Path) -> io::Result<fs::Metadata> {
     Err(io::Error::other("Invalid path"))
 }
 
-fn read_file(root: &Path) -> io::Result<Preferences> {
+pub(crate) fn read_file(root: &Path) -> io::Result<Preferences> {
     let path = root.join("preferences.json");
     let value: Preferences = match checked_metadata(&path) {
         Ok(meta) if meta.is_file() => serde_json::from_slice(&fs::read(path)?)?,
@@ -247,14 +273,166 @@ pub fn load(root: &Path) -> Result<Preferences, String> {
         .map_err(|e| e.to_string())
 }
 
-/// The caller serializes settings changes and holds storage exclusively for moves.
-pub fn save(root: &Path, value: Preferences) -> Result<(), String> {
-    store(root, value).map_err(|e| e.to_string())
+/// Only the fields the user actually edited. Moving a library requires a
+/// separate command with the source shown in the confirmation dialog.
+#[derive(Default)]
+pub struct Patch {
+    pub language: Option<String>,
+    pub appearance: Option<String>,
+    pub accent: Option<String>,
+    pub custom_hue: Option<u16>,
+    pub motion: Option<String>,
+    pub app_icon: Option<String>,
+    pub dark_app_icon: Option<String>,
+    pub use_dark_app_icon: Option<bool>,
+    pub memory_mb: Option<u32>,
+    pub java_runtimes: Vec<JavaRuntimeSetting>,
 }
 
-fn store(root: &Path, mut value: Preferences) -> io::Result<()> {
+impl Patch {
+    fn apply(self, value: &mut Preferences) -> Result<(), String> {
+        if let Some(v) = self.language {
+            value.language = v;
+        }
+        if let Some(v) = self.appearance {
+            value.appearance = v;
+        }
+        if let Some(v) = self.accent {
+            value.accent = v;
+        }
+        if let Some(v) = self.custom_hue {
+            value.custom_hue = v;
+        }
+        if let Some(v) = self.motion {
+            value.motion = v;
+        }
+        if let Some(v) = self.app_icon {
+            value.app_icon = v;
+        }
+        if let Some(v) = self.dark_app_icon {
+            value.dark_app_icon = v;
+        }
+        if let Some(v) = self.use_dark_app_icon {
+            value.use_dark_app_icon = v;
+        }
+        if let Some(v) = self.memory_mb {
+            value.memory_mb = v;
+        }
+        let mut majors = std::collections::BTreeSet::new();
+        for entry in self.java_runtimes {
+            if !majors.insert(entry.major) {
+                return Err("Duplicate Java major".into());
+            }
+            if let Some(item) = value
+                .java_runtimes
+                .iter_mut()
+                .find(|v| v.major == entry.major)
+            {
+                item.path = entry.path;
+            } else {
+                value.java_runtimes.push(entry);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn lock_file(root: &Path, name: &str) -> Result<fs::File, String> {
+    fs::create_dir_all(root).map_err(|e| e.to_string())?;
+    let path = root.join(name);
+    match fs::File::create_new(&path) {
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => crate::worlds::open_file(&path, true),
+        result => result,
+    }
+    .map_err(|e| e.to_string())
+}
+
+/// A preview never creates a lock or completes a pending relocation. If no
+/// writer has ever opened storage, callers also verify the source after scanning.
+pub(crate) fn existing_storage(root: &Path) -> Result<Option<fs::File>, String> {
+    let path = root.join("storage.lock");
+    let guard = match checked_metadata(&path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Ok(m) if m.is_file() => {
+            let guard = crate::worlds::open_file(&path, false).map_err(|e| e.to_string())?;
+            guard
+                .try_lock_shared()
+                .map_err(|_| "Game storage is in use")?;
+            Some(guard)
+        }
+        _ => return Err("Invalid storage lock".into()),
+    };
+    relocation::ensure_settled(root)?;
+    Ok(guard)
+}
+
+pub fn storage(root: &Path, exclusive: bool) -> Result<fs::File, String> {
+    let file = lock_file(root, "storage.lock")?;
+    if exclusive {
+        file.try_lock()
+    } else {
+        file.try_lock_shared()
+    }
+    .map_err(|_| "Game storage is in use. Finish active tasks before moving it.".to_string())?;
+    #[cfg(windows)]
+    if exclusive {
+        crate::runtime::check_storage(root)?;
+    }
+    Ok(file)
+}
+
+pub fn patch(root: &Path, patch: Patch) -> Result<Preferences, String> {
+    update(root, false, |current| patch.apply(current))
+}
+
+pub fn relocate(
+    root: &Path,
+    expected_source: &str,
+    destination: String,
+) -> Result<Preferences, String> {
+    update(root, true, |current| {
+        if current.games != expected_source {
+            return Err(
+                "The games folder changed. Review its current location before moving it.".into(),
+            );
+        }
+        current.games = destination;
+        Ok(())
+    })
+}
+
+// Existing test fixtures describe whole configurations, not UI mutation intents.
+#[cfg(test)]
+pub(crate) fn save(root: &Path, value: Preferences) -> Result<(), String> {
+    update(root, true, |current| {
+        *current = value;
+        Ok(())
+    })
+    .map(drop)
+}
+
+fn update(
+    root: &Path,
+    exclusive: bool,
+    change: impl FnOnce(&mut Preferences) -> Result<(), String>,
+) -> Result<Preferences, String> {
+    let writer = lock_file(root, "settings.lock")?;
+    writer.lock().map_err(|e| e.to_string())?;
+    let _storage = storage(root, exclusive)?;
+    let (previous, source) = read(root).map_err(|e| e.to_string())?;
+    let mut value = previous.clone();
+    change(&mut value)?;
+    store(root, previous, source, &mut value).map_err(|e| e.to_string())?;
+    Ok(value)
+}
+
+fn store(
+    root: &Path,
+    previous: Preferences,
+    source: Option<PathBuf>,
+    value: &mut Preferences,
+) -> io::Result<()> {
     value.validate()?;
-    let (previous, source) = read(root)?;
     let default = root.join("games");
     if Path::new(&value.games) == default {
         value.games.clear();
@@ -272,13 +450,12 @@ fn store(root: &Path, mut value: Preferences) -> io::Result<()> {
                 .map_err(io::Error::other)?;
         }
     }
-    fs::create_dir_all(root)?;
-    let staged = stage(root, &value)?;
+    let staged = stage(root, value)?;
     let commit = || publish(root, staged);
     if !moving {
         return commit();
     }
-    relocation::relocate(root, source.as_deref(), previous, value, commit)
+    relocation::relocate(root, source.as_deref(), previous, value.clone(), commit)
 }
 
 fn stage(root: &Path, value: &impl Serialize) -> io::Result<NamedTempFile> {
@@ -400,6 +577,134 @@ mod tests {
             games: path.to_str().unwrap().into(),
             ..Preferences::default()
         }
+    }
+
+    #[test]
+    fn stale_window_only_updates_its_field_and_cannot_move_a_new_library() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("data");
+        let old = root.join("games");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("world"), b"unchanged").unwrap();
+        let window_a = load(&root).unwrap();
+        let window_b = load(&root).unwrap();
+        let chosen = temp.path().join("chosen");
+        let destination = chosen.to_str().unwrap();
+        patch(
+            &root,
+            Patch {
+                language: Some("zh".into()),
+                memory_mb: Some(6144),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let moved = relocate(&root, &window_a.games, destination.into()).unwrap();
+        assert_eq!(moved.language, "zh");
+        let current = patch(
+            &root,
+            Patch {
+                appearance: Some("dark".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(current.games, destination);
+        assert_eq!(current.memory_mb, 6144);
+        assert_eq!(current.language, "zh");
+        assert_eq!(current.appearance, "dark");
+        let other = temp.path().join("unconfirmed");
+        assert!(relocate(&root, &window_b.games, other.to_str().unwrap().into()).is_err());
+        assert_eq!(load(&root).unwrap(), current);
+        assert!(!old.exists() && !other.exists());
+        assert_eq!(fs::read(chosen.join("world")).unwrap(), b"unchanged");
+        let reset = relocate(&root, destination, String::new()).unwrap();
+        assert!(reset.games.is_empty());
+        assert_eq!(fs::read(old.join("world")).unwrap(), b"unchanged");
+    }
+
+    #[test]
+    fn patches_merge_java_majors_without_storing_detected_homes() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let mut original = Preferences::default();
+        let entry = |major, path: String| JavaRuntimeSetting { major, path };
+        original.java_runtimes = vec![
+            entry(17, root.join("stale17").display().to_string()),
+            entry(21, root.join("stale21").display().to_string()),
+        ];
+        fs::write(
+            root.join("preferences.json"),
+            serde_json::to_vec(&original).unwrap(),
+        )
+        .unwrap();
+        let reset = |major| entry(major, String::new());
+        let apply = |changes| {
+            patch(
+                root,
+                Patch {
+                    java_runtimes: changes,
+                    ..Default::default()
+                },
+            )
+        };
+        let first = apply(vec![reset(17)]).unwrap();
+        assert_eq!(first.java_runtimes[1], original.java_runtimes[1]);
+        let both = apply(vec![reset(21)]).unwrap();
+        assert_eq!(both.java_runtimes, [reset(17), reset(21)]);
+        assert!(apply(vec![reset(31), reset(31)]).is_err());
+        assert_eq!(load(root).unwrap(), both);
+        assert!(!root.join("games").exists());
+    }
+
+    #[test]
+    fn normal_settings_do_not_require_an_exclusive_game_lock() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let _reader = storage(root, false).unwrap();
+        let current = patch(
+            root,
+            Patch {
+                motion: Some("off".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(current.motion, "off");
+        assert!(relocate(root, "", root.join("new").display().to_string()).is_err());
+        assert_eq!(load(root).unwrap(), current);
+        assert!(!root.join("new").exists());
+    }
+
+    #[test]
+    fn legacy_theme_and_independent_hue_edits() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(
+            root.join("preferences.json"),
+            br#"{"language":"zh","appearance":"dark","memory_mb":4096,"games":""}"#,
+        )
+        .unwrap();
+        let prefs = load(root).unwrap();
+        assert_eq!((prefs.accent.as_str(), prefs.custom_hue), ("purple", 261));
+        let color = |name: &str, hue| {
+            patch(
+                root,
+                Patch {
+                    accent: Some(name.into()),
+                    custom_hue: hue,
+                    ..Default::default()
+                },
+            )
+        };
+        for hue in [0, 174, 360] {
+            color("custom", Some(hue)).unwrap();
+            assert_eq!(color("green", None).unwrap().custom_hue, hue);
+        }
+        let saved = load(root).unwrap();
+        assert!(color("custom", Some(361)).is_err());
+        assert!(color("unknown", None).is_err());
+        assert_eq!(load(root).unwrap(), saved);
     }
 
     #[test]

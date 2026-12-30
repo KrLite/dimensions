@@ -7,8 +7,9 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `active_instances`, `archive_instances`, `data`, `game`, `instance`, `instances_by_kind`, `launch_mode`, `local_packs`, `migration_review`, `mod_game`, `mod_plan`, `offline_appearance`, `profiles`, `projects`, `read_library`, `receipt`, `releases`, `removal_preview`, `run`, `sample`, `selected_loader`, `server_entry`, `skin_path`, `storage`, `world_game`, `world_target`
+// These functions are ignored because they are not marked as `pub`: `active_instances`, `archive_instances`, `archive_result`, `branch_loader`, `continue_view`, `data`, `game`, `instance`, `launch_mode`, `local_packs`, `migration_review`, `mod_game`, `mod_plan`, `offline_appearance`, `operation_failure`, `ordinary_instances`, `page`, `probe_sessions`, `profiles`, `projects`, `read_library`, `receipt`, `releases`, `removal_preview`, `run`, `sample`, `selected_loader`, `server_entry`, `settings_view`, `skin_path`, `transfer`, `world_game`, `world_target`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Meter`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `eq`
 
 Future<List<RecentProject>> recentProjects({required bool preview}) =>
     RustLib.instance.api.crateApiRecentProjects(preview: preview);
@@ -55,10 +56,21 @@ Future<int> javaRuntimeMajor({required String path}) =>
 Future<AppSettings> settingsGet({required bool preview}) =>
     RustLib.instance.api.crateApiSettingsGet(preview: preview);
 
-Future<void> settingsSave({
+Future<AppSettings> settingsPatch({
   required bool preview,
-  required AppSettings value,
-}) => RustLib.instance.api.crateApiSettingsSave(preview: preview, value: value);
+  required AppSettingsPatch patch,
+}) =>
+    RustLib.instance.api.crateApiSettingsPatch(preview: preview, patch: patch);
+
+Future<AppSettings> relocateGames({
+  required bool preview,
+  required String expectedSource,
+  required String destination,
+}) => RustLib.instance.api.crateApiRelocateGames(
+  preview: preview,
+  expectedSource: expectedSource,
+  destination: destination,
+);
 
 Future<DownloadSettings> downloadSettings({required bool preview}) =>
     RustLib.instance.api.crateApiDownloadSettings(preview: preview);
@@ -122,11 +134,53 @@ Future<Instance> copyInstance({
   name: name,
 );
 
-Future<bool> awaitingGameExit({required bool preview, required String id}) =>
-    RustLib.instance.api.crateApiAwaitingGameExit(preview: preview, id: id);
+Future<BranchReview> branchReview({
+  required bool preview,
+  required String sourceId,
+}) => RustLib.instance.api.crateApiBranchReview(
+  preview: preview,
+  sourceId: sourceId,
+);
 
-Future<List<RunningGame>> runningGames({required bool preview}) =>
-    RustLib.instance.api.crateApiRunningGames(preview: preview);
+Future<Instance?> branchSource({required bool preview, required String id}) =>
+    RustLib.instance.api.crateApiBranchSource(preview: preview, id: id);
+
+Future<BranchFamily> branchFamily({
+  required bool preview,
+  required String id,
+}) => RustLib.instance.api.crateApiBranchFamily(preview: preview, id: id);
+
+Future<BranchComparison> branchComparison({
+  required bool preview,
+  required String id,
+}) => RustLib.instance.api.crateApiBranchComparison(preview: preview, id: id);
+
+Future<void> recoverBranches({required bool preview}) =>
+    RustLib.instance.api.crateApiRecoverBranches(preview: preview);
+
+Stream<BranchEvent> createBranch({
+  required bool preview,
+  required String sourceId,
+  required String operationId,
+  required String confirmation,
+  required String name,
+  required List<String> worldIds,
+}) => RustLib.instance.api.crateApiCreateBranch(
+  preview: preview,
+  sourceId: sourceId,
+  operationId: operationId,
+  confirmation: confirmation,
+  name: name,
+  worldIds: worldIds,
+);
+
+Future<List<SessionProbe>> sessionProbes({
+  required bool preview,
+  required List<TrackedSession> tracked,
+}) => RustLib.instance.api.crateApiSessionProbes(
+  preview: preview,
+  tracked: tracked,
+);
 
 Future<ResourceLibrary> resourceLibrary({required bool preview}) =>
     RustLib.instance.api.crateApiResourceLibrary(preview: preview);
@@ -160,14 +214,24 @@ Future<WorldTarget> copyLibraryWorld({
   required bool preview,
   required String id,
   required String instanceId,
+  required String trial,
 }) => RustLib.instance.api.crateApiCopyLibraryWorld(
   preview: preview,
   id: id,
   instanceId: instanceId,
+  trial: trial,
 );
 
-Future<RecentPlay?> recentPlay({required bool preview}) =>
-    RustLib.instance.api.crateApiRecentPlay(preview: preview);
+Future<ContinueTarget?> continueTarget({required bool preview}) =>
+    RustLib.instance.api.crateApiContinueTarget(preview: preview);
+
+Future<ContinueTarget> revalidateContinue({
+  required bool preview,
+  required ContinueTarget target,
+}) => RustLib.instance.api.crateApiRevalidateContinue(
+  preview: preview,
+  target: target,
+);
 
 Future<RemovalPreview> previewInstanceRemoval({
   required bool preview,
@@ -260,29 +324,6 @@ Future<ServerTarget> resolveLibraryServer({
 Future<List<Instance>> listInstances({required bool preview}) =>
     RustLib.instance.api.crateApiListInstances(preview: preview);
 
-Future<List<Instance>> developmentInstances({required bool preview}) =>
-    RustLib.instance.api.crateApiDevelopmentInstances(preview: preview);
-
-Future<List<Instance>> createDevelopment({
-  required String id,
-  required bool preview,
-  required int count,
-  required int memory,
-  String? server,
-}) => RustLib.instance.api.crateApiCreateDevelopment(
-  id: id,
-  preview: preview,
-  count: count,
-  memory: memory,
-  server: server,
-);
-
-Future<void> discardDevelopment({required String id, required bool preview}) =>
-    RustLib.instance.api.crateApiDiscardDevelopment(id: id, preview: preview);
-
-Future<int> physicalMemoryMb() =>
-    RustLib.instance.api.crateApiPhysicalMemoryMb();
-
 Future<List<GameVersion>> gameVersions({
   required bool preview,
   required bool refresh,
@@ -345,8 +386,55 @@ Future<Instance> undoInstanceVersion({
 }) =>
     RustLib.instance.api.crateApiUndoInstanceVersion(id: id, preview: preview);
 
+Future<EnvironmentReview> environmentReview({
+  required bool preview,
+  required String id,
+}) => RustLib.instance.api.crateApiEnvironmentReview(preview: preview, id: id);
+
+Future<void> openRecovery({required bool preview, required String id}) =>
+    RustLib.instance.api.crateApiOpenRecovery(preview: preview, id: id);
+
+Future<void> resolveConfig({
+  required bool preview,
+  required String id,
+  required String conflictId,
+  required bool acceptSession,
+}) => RustLib.instance.api.crateApiResolveConfig(
+  preview: preview,
+  id: id,
+  conflictId: conflictId,
+  acceptSession: acceptSession,
+);
+
+Future<Instance> restoreEnvironment({
+  required bool preview,
+  required String id,
+  required String backupId,
+  required String confirmation,
+  required String name,
+}) => RustLib.instance.api.crateApiRestoreEnvironment(
+  preview: preview,
+  id: id,
+  backupId: backupId,
+  confirmation: confirmation,
+  name: name,
+);
+
 Future<List<InstanceLayout>> instanceLayouts({required bool preview}) =>
     RustLib.instance.api.crateApiInstanceLayouts(preview: preview);
+
+Future<List<String>> instanceGroups({required bool preview}) =>
+    RustLib.instance.api.crateApiInstanceGroups(preview: preview);
+
+Future<void> editInstanceGroup({
+  required bool preview,
+  String? previous,
+  String? name,
+}) => RustLib.instance.api.crateApiEditInstanceGroup(
+  preview: preview,
+  previous: previous,
+  name: name,
+);
 
 Future<void> groupInstances({
   required bool preview,
@@ -603,6 +691,21 @@ Future<bool> mirrorEnabled({required bool preview}) =>
 Future<void> setMirror({required bool preview, required bool enabled}) =>
     RustLib.instance.api.crateApiSetMirror(preview: preview, enabled: enabled);
 
+Future<ModChanges> modChanges({required bool preview, required String id}) =>
+    RustLib.instance.api.crateApiModChanges(preview: preview, id: id);
+
+Future<void> resolveModChanges({
+  required bool preview,
+  required String id,
+  required String fingerprint,
+  required bool keep,
+}) => RustLib.instance.api.crateApiResolveModChanges(
+  preview: preview,
+  id: id,
+  fingerprint: fingerprint,
+  keep: keep,
+);
+
 Future<List<GameMod>> listMods({required String id, required bool preview}) =>
     RustLib.instance.api.crateApiListMods(id: id, preview: preview);
 
@@ -610,10 +713,12 @@ Future<void> importMod({
   required String id,
   required bool preview,
   required String path,
+  String? attempt,
 }) => RustLib.instance.api.crateApiImportMod(
   id: id,
   preview: preview,
   path: path,
+  attempt: attempt,
 );
 
 Future<bool> canUndoMod({required String id, required bool preview}) =>
@@ -676,7 +781,7 @@ Future<ModPlan> planModBatch({
   projects: projects,
 );
 
-Future<void> installModBatch({
+Stream<PackEvent> installModBatch({
   required String id,
   required bool preview,
   required List<String> projects,
@@ -688,7 +793,7 @@ Future<void> installModBatch({
   digest: digest,
 );
 
-Future<void> installMod({
+Stream<PackEvent> installMod({
   required String id,
   required bool preview,
   required String project,
@@ -780,6 +885,16 @@ Future<void> openPacks({
   shaders: shaders,
 );
 
+Future<String> fetchMedia({
+  required bool preview,
+  required String url,
+  required String kind,
+}) => RustLib.instance.api.crateApiFetchMedia(
+  preview: preview,
+  url: url,
+  kind: kind,
+);
+
 Future<PackDetails> modpackDetails({
   required bool preview,
   required bool curseforge,
@@ -798,7 +913,7 @@ Future<PackFilterOptions> modpackFilters({
   curseforge: curseforge,
 );
 
-Future<List<PackProject>> searchModpacks({
+Future<PackPage> searchModpacks({
   required bool preview,
   required bool curseforge,
   required String query,
@@ -830,7 +945,7 @@ Future<List<PackRelease>> packReleases({
   preview: preview,
 );
 
-Future<List<PackProject>> searchContent({
+Future<PackPage> searchContent({
   required bool preview,
   required String id,
   required String kind,
@@ -875,7 +990,7 @@ Future<void> installContent({
 Future<bool> curseforgeConfigured() =>
     RustLib.instance.api.crateApiCurseforgeConfigured();
 
-Future<List<PackProject>> searchCurseforge({
+Future<PackPage> searchCurseforge({
   required String kind,
   required String query,
   required int offset,
@@ -897,7 +1012,7 @@ Future<List<PackRelease>> curseforgeReleases({
   preview: preview,
 );
 
-Future<String> fetchCurseforge({
+Stream<PackEvent> fetchCurseforge({
   required bool preview,
   required String kind,
   required String project,
@@ -909,7 +1024,7 @@ Future<String> fetchCurseforge({
   version: version,
 );
 
-Future<String> fetchPack({
+Stream<PackEvent> fetchPack({
   required bool preview,
   required String project,
   required String version,
@@ -922,7 +1037,13 @@ Future<String> fetchPack({
 Future<PackReview> inspectPack({required String path}) =>
     RustLib.instance.api.crateApiInspectPack(path: path);
 
-Future<void> cancelPack() => RustLib.instance.api.crateApiCancelPack();
+Future<bool> cancelOperation({
+  required bool preview,
+  required String operationId,
+}) => RustLib.instance.api.crateApiCancelOperation(
+  preview: preview,
+  operationId: operationId,
+);
 
 Stream<PackEvent> installPack({
   required bool preview,
@@ -943,6 +1064,8 @@ Stream<PackEvent> installPack({
 );
 
 class AppSettings {
+  final String accent;
+  final int customHue;
   final String appIcon;
   final String darkAppIcon;
   final bool useDarkAppIcon;
@@ -954,6 +1077,8 @@ class AppSettings {
   final String games;
 
   const AppSettings({
+    required this.accent,
+    required this.customHue,
     required this.appIcon,
     required this.darkAppIcon,
     required this.useDarkAppIcon,
@@ -967,6 +1092,8 @@ class AppSettings {
 
   @override
   int get hashCode =>
+      accent.hashCode ^
+      customHue.hashCode ^
       appIcon.hashCode ^
       darkAppIcon.hashCode ^
       useDarkAppIcon.hashCode ^
@@ -982,6 +1109,8 @@ class AppSettings {
       identical(this, other) ||
       other is AppSettings &&
           runtimeType == other.runtimeType &&
+          accent == other.accent &&
+          customHue == other.customHue &&
           appIcon == other.appIcon &&
           darkAppIcon == other.darkAppIcon &&
           useDarkAppIcon == other.useDarkAppIcon &&
@@ -991,6 +1120,396 @@ class AppSettings {
           memoryMb == other.memoryMb &&
           javaRuntimes == other.javaRuntimes &&
           games == other.games;
+}
+
+class AppSettingsPatch {
+  final String? accent;
+  final int? customHue;
+  final String? appIcon;
+  final String? darkAppIcon;
+  final bool? useDarkAppIcon;
+  final String? language;
+  final String? appearance;
+  final String? motion;
+  final int? memoryMb;
+  final List<JavaRuntimeSetting>? javaRuntimes;
+
+  const AppSettingsPatch({
+    this.accent,
+    this.customHue,
+    this.appIcon,
+    this.darkAppIcon,
+    this.useDarkAppIcon,
+    this.language,
+    this.appearance,
+    this.motion,
+    this.memoryMb,
+    this.javaRuntimes,
+  });
+
+  static Future<AppSettingsPatch> default_() =>
+      RustLib.instance.api.crateApiAppSettingsPatchDefault();
+
+  @override
+  int get hashCode =>
+      accent.hashCode ^
+      customHue.hashCode ^
+      appIcon.hashCode ^
+      darkAppIcon.hashCode ^
+      useDarkAppIcon.hashCode ^
+      language.hashCode ^
+      appearance.hashCode ^
+      motion.hashCode ^
+      memoryMb.hashCode ^
+      javaRuntimes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AppSettingsPatch &&
+          runtimeType == other.runtimeType &&
+          accent == other.accent &&
+          customHue == other.customHue &&
+          appIcon == other.appIcon &&
+          darkAppIcon == other.darkAppIcon &&
+          useDarkAppIcon == other.useDarkAppIcon &&
+          language == other.language &&
+          appearance == other.appearance &&
+          motion == other.motion &&
+          memoryMb == other.memoryMb &&
+          javaRuntimes == other.javaRuntimes;
+}
+
+class BranchChange {
+  final String path;
+  final BranchChangeKind kind;
+  final bool? beforeEnabled;
+  final bool? afterEnabled;
+
+  const BranchChange({
+    required this.path,
+    required this.kind,
+    this.beforeEnabled,
+    this.afterEnabled,
+  });
+
+  @override
+  int get hashCode =>
+      path.hashCode ^
+      kind.hashCode ^
+      beforeEnabled.hashCode ^
+      afterEnabled.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BranchChange &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          kind == other.kind &&
+          beforeEnabled == other.beforeEnabled &&
+          afterEnabled == other.afterEnabled;
+}
+
+enum BranchChangeKind { added, removed, changed, enabled, disabled }
+
+class BranchComparison {
+  final String versionBefore;
+  final String versionNow;
+  final String loaderBefore;
+  final String loaderNow;
+  final bool pending;
+  final List<BranchChange> mods;
+  final List<BranchChange> configs;
+
+  const BranchComparison({
+    required this.versionBefore,
+    required this.versionNow,
+    required this.loaderBefore,
+    required this.loaderNow,
+    required this.pending,
+    required this.mods,
+    required this.configs,
+  });
+
+  @override
+  int get hashCode =>
+      versionBefore.hashCode ^
+      versionNow.hashCode ^
+      loaderBefore.hashCode ^
+      loaderNow.hashCode ^
+      pending.hashCode ^
+      mods.hashCode ^
+      configs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BranchComparison &&
+          runtimeType == other.runtimeType &&
+          versionBefore == other.versionBefore &&
+          versionNow == other.versionNow &&
+          loaderBefore == other.loaderBefore &&
+          loaderNow == other.loaderNow &&
+          pending == other.pending &&
+          mods == other.mods &&
+          configs == other.configs;
+}
+
+class BranchEvent {
+  final String cancelId;
+  final Instance? instance;
+  final OperationFailure? failure;
+
+  const BranchEvent({required this.cancelId, this.instance, this.failure});
+
+  @override
+  int get hashCode => cancelId.hashCode ^ instance.hashCode ^ failure.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BranchEvent &&
+          runtimeType == other.runtimeType &&
+          cancelId == other.cancelId &&
+          instance == other.instance &&
+          failure == other.failure;
+}
+
+class BranchFamily {
+  final BranchOrigin? origin;
+  final List<BranchMember> siblings;
+  final List<BranchMember> children;
+
+  const BranchFamily({
+    this.origin,
+    required this.siblings,
+    required this.children,
+  });
+
+  @override
+  int get hashCode => origin.hashCode ^ siblings.hashCode ^ children.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BranchFamily &&
+          runtimeType == other.runtimeType &&
+          origin == other.origin &&
+          siblings == other.siblings &&
+          children == other.children;
+}
+
+class BranchMember {
+  final String id;
+  final String name;
+  final bool archived;
+
+  const BranchMember({
+    required this.id,
+    required this.name,
+    required this.archived,
+  });
+
+  @override
+  int get hashCode => id.hashCode ^ name.hashCode ^ archived.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BranchMember &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          archived == other.archived;
+}
+
+class BranchOrigin {
+  final String id;
+  final String createdName;
+  final String? currentName;
+  final bool archived;
+
+  const BranchOrigin({
+    required this.id,
+    required this.createdName,
+    this.currentName,
+    required this.archived,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      createdName.hashCode ^
+      currentName.hashCode ^
+      archived.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BranchOrigin &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          createdName == other.createdName &&
+          currentName == other.currentName &&
+          archived == other.archived;
+}
+
+class BranchReview {
+  final String operationId;
+  final String confirmation;
+  final String sourceName;
+  final String version;
+  final String loader;
+  final BigInt bytes;
+  final List<BranchWorld> worlds;
+
+  const BranchReview({
+    required this.operationId,
+    required this.confirmation,
+    required this.sourceName,
+    required this.version,
+    required this.loader,
+    required this.bytes,
+    required this.worlds,
+  });
+
+  @override
+  int get hashCode =>
+      operationId.hashCode ^
+      confirmation.hashCode ^
+      sourceName.hashCode ^
+      version.hashCode ^
+      loader.hashCode ^
+      bytes.hashCode ^
+      worlds.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BranchReview &&
+          runtimeType == other.runtimeType &&
+          operationId == other.operationId &&
+          confirmation == other.confirmation &&
+          sourceName == other.sourceName &&
+          version == other.version &&
+          loader == other.loader &&
+          bytes == other.bytes &&
+          worlds == other.worlds;
+}
+
+class BranchWorld {
+  final bool trial;
+  final String id;
+  final String name;
+  final String folder;
+  final BigInt bytes;
+
+  const BranchWorld({
+    required this.trial,
+    required this.id,
+    required this.name,
+    required this.folder,
+    required this.bytes,
+  });
+
+  @override
+  int get hashCode =>
+      trial.hashCode ^
+      id.hashCode ^
+      name.hashCode ^
+      folder.hashCode ^
+      bytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BranchWorld &&
+          runtimeType == other.runtimeType &&
+          trial == other.trial &&
+          id == other.id &&
+          name == other.name &&
+          folder == other.folder &&
+          bytes == other.bytes;
+}
+
+class ConfigConflict {
+  final String id;
+  final String path;
+  final String? current;
+  final String session;
+
+  const ConfigConflict({
+    required this.id,
+    required this.path,
+    this.current,
+    required this.session,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^ path.hashCode ^ current.hashCode ^ session.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ConfigConflict &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          path == other.path &&
+          current == other.current &&
+          session == other.session;
+}
+
+class ContinueTarget {
+  final String? worldName;
+  final String? serverName;
+  final String instanceId;
+  final String? accountId;
+  final String? worldId;
+  final String? serverId;
+  final String? address;
+  final String? configuredInstanceId;
+  final String? configuredAccountId;
+
+  const ContinueTarget({
+    this.worldName,
+    this.serverName,
+    required this.instanceId,
+    this.accountId,
+    this.worldId,
+    this.serverId,
+    this.address,
+    this.configuredInstanceId,
+    this.configuredAccountId,
+  });
+
+  @override
+  int get hashCode =>
+      worldName.hashCode ^
+      serverName.hashCode ^
+      instanceId.hashCode ^
+      accountId.hashCode ^
+      worldId.hashCode ^
+      serverId.hashCode ^
+      address.hashCode ^
+      configuredInstanceId.hashCode ^
+      configuredAccountId.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ContinueTarget &&
+          runtimeType == other.runtimeType &&
+          worldName == other.worldName &&
+          serverName == other.serverName &&
+          instanceId == other.instanceId &&
+          accountId == other.accountId &&
+          worldId == other.worldId &&
+          serverId == other.serverId &&
+          address == other.address &&
+          configuredInstanceId == other.configuredInstanceId &&
+          configuredAccountId == other.configuredAccountId;
 }
 
 class DependencyIssue {
@@ -1056,6 +1575,69 @@ class DownloadSettings {
           runtimeType == other.runtimeType &&
           proxy == other.proxy &&
           offline == other.offline;
+}
+
+class EnvironmentBackup {
+  final String backupId;
+  final String version;
+  final String loader;
+  final String confirmation;
+  final int fileCount;
+  final BigInt totalBytes;
+
+  const EnvironmentBackup({
+    required this.backupId,
+    required this.version,
+    required this.loader,
+    required this.confirmation,
+    required this.fileCount,
+    required this.totalBytes,
+  });
+
+  @override
+  int get hashCode =>
+      backupId.hashCode ^
+      version.hashCode ^
+      loader.hashCode ^
+      confirmation.hashCode ^
+      fileCount.hashCode ^
+      totalBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EnvironmentBackup &&
+          runtimeType == other.runtimeType &&
+          backupId == other.backupId &&
+          version == other.version &&
+          loader == other.loader &&
+          confirmation == other.confirmation &&
+          fileCount == other.fileCount &&
+          totalBytes == other.totalBytes;
+}
+
+class EnvironmentReview {
+  final List<EnvironmentBackup> backups;
+  final List<ConfigConflict> conflicts;
+  final List<String> retained;
+
+  const EnvironmentReview({
+    required this.backups,
+    required this.conflicts,
+    required this.retained,
+  });
+
+  @override
+  int get hashCode => backups.hashCode ^ conflicts.hashCode ^ retained.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EnvironmentReview &&
+          runtimeType == other.runtimeType &&
+          backups == other.backups &&
+          conflicts == other.conflicts &&
+          retained == other.retained;
 }
 
 class GameMod {
@@ -1203,7 +1785,8 @@ class Instance {
   final int memoryMb;
   final PlatformInt64 lastPlayed;
   final String? coverPath;
-  final String? server;
+  final String? sourceId;
+  final String? sourceName;
 
   const Instance({
     required this.id,
@@ -1216,7 +1799,8 @@ class Instance {
     required this.memoryMb,
     required this.lastPlayed,
     this.coverPath,
-    this.server,
+    this.sourceId,
+    this.sourceName,
   });
 
   @override
@@ -1231,7 +1815,8 @@ class Instance {
       memoryMb.hashCode ^
       lastPlayed.hashCode ^
       coverPath.hashCode ^
-      server.hashCode;
+      sourceId.hashCode ^
+      sourceName.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1248,7 +1833,8 @@ class Instance {
           memoryMb == other.memoryMb &&
           lastPlayed == other.lastPlayed &&
           coverPath == other.coverPath &&
-          server == other.server;
+          sourceId == other.sourceId &&
+          sourceName == other.sourceName;
 }
 
 class InstanceJava {
@@ -1599,6 +2185,41 @@ class MigrationReview {
           bytes == other.bytes;
 }
 
+class ModChanges {
+  final String? attempt;
+  final bool canStage;
+  final String? fingerprint;
+  final List<String> changes;
+  final List<String> conflicts;
+
+  const ModChanges({
+    this.attempt,
+    required this.canStage,
+    this.fingerprint,
+    required this.changes,
+    required this.conflicts,
+  });
+
+  @override
+  int get hashCode =>
+      attempt.hashCode ^
+      canStage.hashCode ^
+      fingerprint.hashCode ^
+      changes.hashCode ^
+      conflicts.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ModChanges &&
+          runtimeType == other.runtimeType &&
+          attempt == other.attempt &&
+          canStage == other.canStage &&
+          fingerprint == other.fingerprint &&
+          changes == other.changes &&
+          conflicts == other.conflicts;
+}
+
 class ModIssue {
   final String id;
   final String constraint;
@@ -1703,6 +2324,34 @@ class OfflineSkin {
           path == other.path;
 }
 
+class OperationFailure {
+  final String category;
+  final String stage;
+  final String? file;
+  final String message;
+
+  const OperationFailure({
+    required this.category,
+    required this.stage,
+    this.file,
+    required this.message,
+  });
+
+  @override
+  int get hashCode =>
+      category.hashCode ^ stage.hashCode ^ file.hashCode ^ message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OperationFailure &&
+          runtimeType == other.runtimeType &&
+          category == other.category &&
+          stage == other.stage &&
+          file == other.file &&
+          message == other.message;
+}
+
 class PackDetails {
   final String body;
   final List<PackLink> links;
@@ -1722,6 +2371,10 @@ class PackDetails {
 }
 
 class PackEvent {
+  final String? operationId;
+  final OperationFailure? failure;
+  final String? archive;
+  final bool? published;
   final String? file;
   final int fileDone;
   final int fileTotal;
@@ -1730,6 +2383,10 @@ class PackEvent {
   final Instance? instance;
 
   const PackEvent({
+    this.operationId,
+    this.failure,
+    this.archive,
+    this.published,
     this.file,
     required this.fileDone,
     required this.fileTotal,
@@ -1738,8 +2395,15 @@ class PackEvent {
     this.instance,
   });
 
+  static Future<PackEvent> default_() =>
+      RustLib.instance.api.crateApiPackEventDefault();
+
   @override
   int get hashCode =>
+      operationId.hashCode ^
+      failure.hashCode ^
+      archive.hashCode ^
+      published.hashCode ^
       file.hashCode ^
       fileDone.hashCode ^
       fileTotal.hashCode ^
@@ -1752,6 +2416,10 @@ class PackEvent {
       identical(this, other) ||
       other is PackEvent &&
           runtimeType == other.runtimeType &&
+          operationId == other.operationId &&
+          failure == other.failure &&
+          archive == other.archive &&
+          published == other.published &&
           file == other.file &&
           fileDone == other.fileDone &&
           fileTotal == other.fileTotal &&
@@ -1815,6 +2483,24 @@ class PackLink {
           runtimeType == other.runtimeType &&
           label == other.label &&
           url == other.url;
+}
+
+class PackPage {
+  final List<PackProject> projects;
+  final int? nextOffset;
+
+  const PackPage({required this.projects, this.nextOffset});
+
+  @override
+  int get hashCode => projects.hashCode ^ nextOffset.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PackPage &&
+          runtimeType == other.runtimeType &&
+          projects == other.projects &&
+          nextOffset == other.nextOffset;
 }
 
 class PackProject {
@@ -1993,6 +2679,7 @@ class Profile {
 }
 
 class Progress {
+  final String? attempt;
   final Stage stage;
   final int verified;
   final int total;
@@ -2001,6 +2688,7 @@ class Progress {
   final int pid;
 
   const Progress({
+    this.attempt,
     required this.stage,
     required this.verified,
     required this.total,
@@ -2011,6 +2699,7 @@ class Progress {
 
   @override
   int get hashCode =>
+      attempt.hashCode ^
       stage.hashCode ^
       verified.hashCode ^
       total.hashCode ^
@@ -2023,6 +2712,7 @@ class Progress {
       identical(this, other) ||
       other is Progress &&
           runtimeType == other.runtimeType &&
+          attempt == other.attempt &&
           stage == other.stage &&
           verified == other.verified &&
           total == other.total &&
@@ -2032,48 +2722,31 @@ class Progress {
 }
 
 class Project {
+  final String? iconUrl;
   final String id;
   final String title;
   final String description;
 
   const Project({
+    this.iconUrl,
     required this.id,
     required this.title,
     required this.description,
   });
 
   @override
-  int get hashCode => id.hashCode ^ title.hashCode ^ description.hashCode;
+  int get hashCode =>
+      iconUrl.hashCode ^ id.hashCode ^ title.hashCode ^ description.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is Project &&
           runtimeType == other.runtimeType &&
+          iconUrl == other.iconUrl &&
           id == other.id &&
           title == other.title &&
           description == other.description;
-}
-
-class RecentPlay {
-  final String instanceId;
-  final String? worldId;
-  final String? serverId;
-
-  const RecentPlay({required this.instanceId, this.worldId, this.serverId});
-
-  @override
-  int get hashCode =>
-      instanceId.hashCode ^ worldId.hashCode ^ serverId.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is RecentPlay &&
-          runtimeType == other.runtimeType &&
-          instanceId == other.instanceId &&
-          worldId == other.worldId &&
-          serverId == other.serverId;
 }
 
 class RecentProject {
@@ -2229,34 +2902,6 @@ class ResourceLibrary {
           servers == other.servers;
 }
 
-class RunningGame {
-  final String id;
-  final int pid;
-  final PlatformInt64 started;
-  final bool demo;
-
-  const RunningGame({
-    required this.id,
-    required this.pid,
-    required this.started,
-    required this.demo,
-  });
-
-  @override
-  int get hashCode =>
-      id.hashCode ^ pid.hashCode ^ started.hashCode ^ demo.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is RunningGame &&
-          runtimeType == other.runtimeType &&
-          id == other.id &&
-          pid == other.pid &&
-          started == other.started &&
-          demo == other.demo;
-}
-
 class ServerTarget {
   final String instanceId;
   final String accountId;
@@ -2280,6 +2925,55 @@ class ServerTarget {
           instanceId == other.instanceId &&
           accountId == other.accountId &&
           address == other.address;
+}
+
+enum SessionOwnership { owned, unconfirmed, ended }
+
+class SessionProbe {
+  final String id;
+  final String? attempt;
+  final int? pid;
+  final PlatformInt64? started;
+  final bool? demo;
+  final SessionOwnership ownership;
+  final SessionSettlement settlement;
+  final String? error;
+
+  const SessionProbe({
+    required this.id,
+    this.attempt,
+    this.pid,
+    this.started,
+    this.demo,
+    required this.ownership,
+    required this.settlement,
+    this.error,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      attempt.hashCode ^
+      pid.hashCode ^
+      started.hashCode ^
+      demo.hashCode ^
+      ownership.hashCode ^
+      settlement.hashCode ^
+      error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SessionProbe &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          attempt == other.attempt &&
+          pid == other.pid &&
+          started == other.started &&
+          demo == other.demo &&
+          ownership == other.ownership &&
+          settlement == other.settlement &&
+          error == other.error;
 }
 
 class SessionReport {
@@ -2317,7 +3011,27 @@ class SessionReport {
           diagnosticCode == other.diagnosticCode;
 }
 
+enum SessionSettlement { pending, settled }
+
 enum Stage { metadata, java, libraries, assets, authorizing, starting, running }
+
+class TrackedSession {
+  final String id;
+  final String? attempt;
+
+  const TrackedSession({required this.id, this.attempt});
+
+  @override
+  int get hashCode => id.hashCode ^ attempt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TrackedSession &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          attempt == other.attempt;
+}
 
 class World {
   final String folder;
@@ -2367,6 +3081,8 @@ class World {
 }
 
 class WorldTarget {
+  final bool? menuOnly;
+  final String? trial;
   final String instanceId;
   final String worldId;
   final String folder;
@@ -2374,6 +3090,8 @@ class WorldTarget {
   final bool requiresCopy;
 
   const WorldTarget({
+    this.menuOnly,
+    this.trial,
     required this.instanceId,
     required this.worldId,
     required this.folder,
@@ -2383,6 +3101,8 @@ class WorldTarget {
 
   @override
   int get hashCode =>
+      menuOnly.hashCode ^
+      trial.hashCode ^
       instanceId.hashCode ^
       worldId.hashCode ^
       folder.hashCode ^
@@ -2394,6 +3114,8 @@ class WorldTarget {
       identical(this, other) ||
       other is WorldTarget &&
           runtimeType == other.runtimeType &&
+          menuOnly == other.menuOnly &&
+          trial == other.trial &&
           instanceId == other.instanceId &&
           worldId == other.worldId &&
           folder == other.folder &&

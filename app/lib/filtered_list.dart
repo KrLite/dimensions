@@ -3,28 +3,10 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import 'edge_fade.dart';
 import 'motion.dart';
 
-class FadedScroll extends StatelessWidget {
-  const FadedScroll({super.key, required this.child});
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => ShaderMask(
-    blendMode: BlendMode.dstIn,
-    shaderCallback: (bounds) {
-      final edge = (10 / bounds.height).clamp(0.0, .5);
-      const clear = Color(0x00000000), solid = Color(0xff000000);
-      return LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: const [clear, solid, solid, clear],
-        stops: [0, edge, 1 - edge, 1],
-      ).createShader(bounds);
-    },
-    child: child,
-  );
-}
+export 'edge_fade.dart' show FadedScroll;
 
 /// Fixed-extent results with stable, unique row identities.
 class FilteredList<T extends Object> extends StatefulWidget {

@@ -53,16 +53,15 @@ class Translations with BaseTranslations<AppLocale, Translations> {
     _root,
   );
   late final Translations$app$en app = Translations$app$en._(_root);
+  late final Translations$branches$en branches = Translations$branches$en._(
+    _root,
+  );
   late final Translations$common$en common = Translations$common$en._(_root);
-  late final Translations$compare$en compare = Translations$compare$en._(_root);
   late final Translations$creation$en creation = Translations$creation$en._(
     _root,
   );
   late final Translations$dependencies$en dependencies =
       Translations$dependencies$en._(_root);
-  late final Translations$developer$en developer = Translations$developer$en._(
-    _root,
-  );
   late final Translations$diagnostics$en diagnostics =
       Translations$diagnostics$en._(_root);
   late final Translations$gallery$en gallery = Translations$gallery$en._(_root);
@@ -149,9 +148,6 @@ class Translations$app$en {
   String closeActiveSession({required String instance}) =>
       'Close the active session for ${instance} first.';
 
-  /// en: 'Compare Logs'
-  String get compareLogs => 'Compare Logs';
-
   /// en: 'Quit Dimensions?'
   String get confirmQuit => 'Quit Dimensions?';
 
@@ -207,6 +203,90 @@ class Translations$app$en {
   /// en: 'Wait for the current operation to finish before quitting.'
   String get waitForTheCurrentOperationToFinishBeforeQuitting =>
       'Wait for the current operation to finish before quitting.';
+}
+
+// Path: branches
+class Translations$branches$en {
+  Translations$branches$en._(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'Create Branch…'
+  String get create => 'Create Branch…';
+
+  /// en: 'Create Branch'
+  String get title => 'Create Branch';
+
+  /// en: 'Branches…'
+  String get family => 'Branches…';
+
+  /// en: 'Source'
+  String get source => 'Source';
+
+  /// en: 'Other branches from this source'
+  String get siblings => 'Other branches from this source';
+
+  /// en: 'Branches from this instance'
+  String get children => 'Branches from this instance';
+
+  /// en: 'Changes since creation'
+  String get compare => 'Changes since creation';
+
+  /// en: 'Comparing files…'
+  String get comparing => 'Comparing files…';
+
+  /// en: 'Could not verify the branch comparison.'
+  String get unverified => 'Could not verify the branch comparison.';
+
+  /// en: 'No changes since creation.'
+  String get unchanged => 'No changes since creation.';
+
+  /// en: 'Pending Mods are not included until applied.'
+  String get pending => 'Pending Mods are not included until applied.';
+
+  /// en: 'Configuration files'
+  String get configs => 'Configuration files';
+
+  /// en: 'Added'
+  String get added => 'Added';
+
+  /// en: 'Removed'
+  String get removed => 'Removed';
+
+  /// en: 'Changed'
+  String get changed => 'Changed';
+
+  /// en: 'Enabled'
+  String get enabled => 'Enabled';
+
+  /// en: 'Disabled'
+  String get disabled => 'Disabled';
+
+  /// en: 'Return to Source'
+  String get goBack => 'Return to Source';
+
+  /// en: 'Source unavailable'
+  String get unavailable => 'Source unavailable';
+
+  /// en: '${source: String} Branch'
+  String name({required String source}) => '${source} Branch';
+
+  /// en: 'Copy selected worlds independently'
+  String get copy => 'Copy selected worlds independently';
+
+  /// en: 'Trial copy'
+  String get trial => 'Trial copy';
+
+  /// en: 'Estimated size: ${size: String}'
+  String size({required String size}) => 'Estimated size: ${size}';
+
+  /// en: 'Reviewing source…'
+  String get loading => 'Reviewing source…';
+
+  /// en: 'The branch operation ended without a result.'
+  String get missing => 'The branch operation ended without a result.';
 }
 
 // Path: common
@@ -374,48 +454,11 @@ class Translations$common$en {
   /// en: 'Submit'
   String get submit => 'Submit';
 
-  /// en: 'Switch client'
-  String get switchClient => 'Switch client';
-
   /// en: 'Vanilla'
   String get vanilla => 'Vanilla';
 
   /// en: 'World'
   String get world => 'World';
-}
-
-// Path: compare
-class Translations$compare$en {
-  Translations$compare$en._(this._root);
-
-  final Translations _root; // ignore: unused_field
-
-  // Translations
-
-  /// en: '${client: String}: ${message: String}'
-  String clientMessage({required String client, required String message}) =>
-      '${client}: ${message}';
-
-  /// en: 'Close comparison'
-  String get closeComparison => 'Close comparison';
-
-  /// en: 'Jump to error'
-  String get jumpToError => 'Jump to error';
-
-  /// en: 'Latest'
-  String get latest => 'Latest';
-
-  /// en: 'Line ${line: int}'
-  String lineNumber({required int line}) => 'Line ${line}';
-
-  /// en: 'Loading log…'
-  String get loadingLogProgress => 'Loading log…';
-
-  /// en: 'No session log'
-  String get noSessionLog => 'No session log';
-
-  /// en: 'Retry log'
-  String get retryLog => 'Retry log';
 }
 
 // Path: creation
@@ -491,60 +534,6 @@ class Translations$dependencies$en {
 
   /// en: 'Requires ${file: String}'
   String requiresFile({required String file}) => 'Requires ${file}';
-}
-
-// Path: developer
-class Translations$developer$en {
-  Translations$developer$en._(this._root);
-
-  final Translations _root; // ignore: unused_field
-
-  // Translations
-
-  /// en: 'Checking server'
-  String get checkingServer => 'Checking server';
-
-  /// en: '${count: int} clients'
-  String clientCount({required int count}) => '${count} clients';
-
-  /// en: 'Developer Session'
-  String get developerSession => 'Developer Session';
-
-  /// en: 'Enter 1024–8192 MB.'
-  String get invalidMemory => 'Enter 1024–8192 MB.';
-
-  /// en: 'Launch Demo'
-  String get launchDemo => 'Launch Demo';
-
-  /// en: 'Launch Offline'
-  String get launchOffline => 'Launch Offline';
-
-  /// en: 'Local server'
-  String get localServer => 'Local server';
-
-  /// en: 'Local server port'
-  String get localServerPort => 'Local server port';
-
-  /// en: 'Local server unavailable.'
-  String get localServerUnavailable => 'Local server unavailable.';
-
-  /// en: '${total: int} MB total exceeds ${physical: int} MB of physical memory.'
-  String memoryExceeded({required int total, required int physical}) =>
-      '${total} MB total exceeds ${physical} MB of physical memory.';
-
-  /// en: 'Memory per client'
-  String get memoryPerClient => 'Memory per client';
-
-  /// en: 'Each client uses a different local name. The server must accept offline players.'
-  String get offlinePlayersRequired =>
-      'Each client uses a different local name. The server must accept offline players.';
-
-  /// en: 'No account selected. All clients use Player, so a LAN world may accept only one.'
-  String get sharedPlayerWarning =>
-      'No account selected. All clients use Player, so a LAN world may accept only one.';
-
-  /// en: '${total: int} MB total'
-  String totalMemory({required int total}) => '${total} MB total';
 }
 
 // Path: diagnostics
@@ -637,6 +626,12 @@ class Translations$home$en {
 
   /// en: 'Edit Instance'
   String get editInstance => 'Edit Instance';
+
+  /// en: 'Continue ${name: String}'
+  String continueWorld({required String name}) => 'Continue ${name}';
+
+  /// en: 'Join ${name: String}'
+  String joinServer({required String name}) => 'Join ${name}';
 
   /// en: 'Next Instances'
   String get nextInstances => 'Next Instances';
@@ -789,6 +784,38 @@ class Translations$library$en {
 
   // Translations
 
+  /// en: 'This instance is in use'
+  String get recoveryBusy => 'This instance is in use';
+
+  /// en: 'Couldn’t load recovery details'
+  String get recoveryFailed => 'Couldn’t load recovery details';
+
+  /// en: 'Try again after the game closes or the current operation finishes.'
+  String get recoveryRetryHint =>
+      'Try again after the game closes or the current operation finishes.';
+
+  /// en: 'Add Group'
+  String get addGroup => 'Add Group';
+
+  /// en: 'Launch options'
+  String get launchOptions => 'Launch options';
+
+  /// en: 'Rename Group'
+  String get renameGroup => 'Rename Group';
+
+  /// en: 'Delete Group'
+  String get deleteGroup => 'Delete Group';
+
+  /// en: 'Group name'
+  String get groupName => 'Group name';
+
+  /// en: 'This group name is already in use.'
+  String get groupExists => 'This group name is already in use.';
+
+  /// en: 'Delete “${name: String}”? Its instances will move to Ungrouped.'
+  String deleteGroupPrompt({required String name}) =>
+      'Delete “${name}”? Its instances will move to Ungrouped.';
+
   /// en: 'Archive'
   String get archive => 'Archive';
 
@@ -797,6 +824,10 @@ class Translations$library$en {
 
   /// en: 'Archived'
   String get archived => 'Archived';
+
+  /// en: '${fileCount: int} files · ${size: String}'
+  String backupSummary({required int fileCount, required String size}) =>
+      '${fileCount} files · ${size}';
 
   /// en: 'Choose Image…'
   String get chooseImage => 'Choose Image…';
@@ -819,8 +850,17 @@ class Translations$library$en {
   /// en: 'Copy'
   String get copySuffix => 'Copy';
 
+  /// en: 'Config conflicts'
+  String get configConflicts => 'Config conflicts';
+
+  /// en: 'Confirmation'
+  String get confirmation => 'Confirmation';
+
   /// en: 'Cover'
   String get cover => 'Cover';
+
+  /// en: 'Current file'
+  String get currentFile => 'Current file';
 
   /// en: 'Cover image'
   String get coverImage => 'Cover image';
@@ -831,6 +871,16 @@ class Translations$library$en {
   /// en: 'Duplicate Instance'
   String get duplicateInstance => 'Duplicate Instance';
 
+  /// en: 'Environment backups'
+  String get environmentBackups => 'Environment backups';
+
+  /// en: 'Recovery'
+  String get environmentRecovery => 'Recovery';
+
+  /// en: 'Review config conflicts, environment backups, and retained files.'
+  String get environmentRecoveryDescription =>
+      'Review config conflicts, environment backups, and retained files.';
+
   /// en: '(one) {1 file} (other) {$count files}'
   String fileCount({required num count}) =>
       (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('en'))(
@@ -839,8 +889,14 @@ class Translations$library$en {
         other: '${count} files',
       );
 
+  /// en: 'Game result'
+  String get gameFile => 'Game result';
+
   /// en: 'Game files'
   String get gameFiles => 'Game files';
+
+  /// en: 'Grid view'
+  String get gridView => 'Grid view';
 
   /// en: 'Group…'
   String get groupSelection => 'Group…';
@@ -873,14 +929,26 @@ class Translations$library$en {
   /// en: 'Join Server'
   String get joinServer => 'Join Server';
 
+  /// en: 'Keep Current'
+  String get keepCurrent => 'Keep Current';
+
   /// en: 'Leave empty to ungroup'
   String get leaveEmptyToUngroup => 'Leave empty to ungroup';
+
+  /// en: 'List view'
+  String get listView => 'List view';
+
+  /// en: 'Loading recovery details'
+  String get loadingRecovery => 'Loading recovery details';
 
   /// en: 'Logs'
   String get logs => 'Logs';
 
   /// en: 'Maximum memory'
   String get maximumMemory => 'Maximum memory';
+
+  /// en: 'Missing'
+  String get missingFile => 'Missing';
 
   /// en: 'Mods'
   String get mods => 'Mods';
@@ -893,6 +961,9 @@ class Translations$library$en {
 
   /// en: 'No matches'
   String get noMatchingInstances => 'No matches';
+
+  /// en: 'Nothing needs review.'
+  String get noRecoveryData => 'Nothing needs review.';
 
   /// en: 'Packs'
   String get packs => 'Packs';
@@ -911,6 +982,23 @@ class Translations$library$en {
 
   /// en: 'Play Offline'
   String get playOffline => 'Play Offline';
+
+  /// en: 'Type “${confirmation: String}” to confirm.'
+  String restoreConfirmation({required String confirmation}) =>
+      'Type “${confirmation}” to confirm.';
+
+  /// en: 'Restore to New Instance'
+  String get restoreEnvironmentCopy => 'Restore to New Instance';
+
+  /// en: 'This creates a new instance from the environment backup. Worlds are not restored or changed.'
+  String get restoreEnvironmentWarning =>
+      'This creates a new instance from the environment backup. Worlds are not restored or changed.';
+
+  /// en: 'Retained files'
+  String get retainedFiles => 'Retained files';
+
+  /// en: 'Review'
+  String get reviewRecovery => 'Review';
 
   /// en: 'Reuse shared launcher resources'
   String get reuseSharedResources => 'Reuse shared launcher resources';
@@ -934,8 +1022,11 @@ class Translations$library$en {
   /// en: 'Show on Home'
   String get showOnHome => 'Show on Home';
 
-  /// en: 'Start Developer Session…'
-  String get startDeveloperSession => 'Start Developer Session…';
+  /// en: 'Ungrouped'
+  String get ungrouped => 'Ungrouped';
+
+  /// en: 'Use Game Result'
+  String get useGameFile => 'Use Game Result';
 
   /// en: 'Working…'
   String get working => 'Working…';
@@ -1230,17 +1321,47 @@ class Translations$mods$en {
 
   // Translations
 
+  /// en: 'Changes to mods will apply next launch.'
+  String get appliesNextLaunch => 'Changes to mods will apply next launch.';
+
+  /// en: 'Checking mod changes'
+  String get checkingChanges => 'Checking mod changes';
+
   /// en: 'Checking files'
   String get checkingFiles => 'Checking files';
 
+  /// en: 'Discard these planned changes?'
+  String get confirmDiscardChanges => 'Discard these planned changes?';
+
+  /// en: 'The external files become the new mod state. Your planned changes will be removed.'
+  String get confirmDiscardChangesDescription =>
+      'The external files become the new mod state. Your planned changes will be removed.';
+
   /// en: 'Install ${project: String}?'
   String confirmInstall({required String project}) => 'Install ${project}?';
+
+  /// en: 'Keep these planned changes?'
+  String get confirmKeepChanges => 'Keep these planned changes?';
+
+  /// en: 'Dimensions will preserve the plan and merge only non-conflicting external changes. Conflicts will not be overwritten.'
+  String get confirmKeepChangesDescription =>
+      'Dimensions will preserve the plan and merge only non-conflicting external changes. Conflicts will not be overwritten.';
 
   /// en: 'Replace ${project: String}?'
   String confirmReplace({required String project}) => 'Replace ${project}?';
 
   /// en: 'Undo the last replacement?'
   String get confirmUndoReplacement => 'Undo the last replacement?';
+
+  /// en: 'Only non-conflicting external changes can be merged. Conflicts will not be overwritten.'
+  String get conflictsNotOverwritten =>
+      'Only non-conflicting external changes can be merged. Conflicts will not be overwritten.';
+
+  /// en: 'Discarding planned changes'
+  String get discardingPlannedChanges => 'Discarding planned changes';
+
+  /// en: 'Discard planned changes'
+  String get discardPlannedChanges => 'Discard planned changes';
 
   /// en: 'Dismiss'
   String get dismiss => 'Dismiss';
@@ -1250,6 +1371,9 @@ class Translations$mods$en {
 
   /// en: 'Enabling ${mod: String}'
   String enablingMod({required String mod}) => 'Enabling ${mod}';
+
+  /// en: 'Changed outside Dimensions'
+  String get externalConflicts => 'Changed outside Dimensions';
 
   /// en: 'Filter mods'
   String get filterMods => 'Filter mods';
@@ -1275,6 +1399,12 @@ class Translations$mods$en {
   /// en: 'Invalid or incompatible JAR'
   String get invalidOrIncompatibleJar => 'Invalid or incompatible JAR';
 
+  /// en: 'Keeping planned changes'
+  String get keepingPlannedChanges => 'Keeping planned changes';
+
+  /// en: 'Keep planned changes'
+  String get keepPlannedChanges => 'Keep planned changes';
+
   /// en: 'Loading mods'
   String get loadingMods => 'Loading mods';
 
@@ -1290,6 +1420,9 @@ class Translations$mods$en {
 
   /// en: 'Could not complete the mod operation.'
   String get operationFailed => 'Could not complete the mod operation.';
+
+  /// en: 'Planned changes'
+  String get plannedChanges => 'Planned changes';
 
   /// en: 'Replace'
   String get replace => 'Replace';
@@ -1351,6 +1484,36 @@ class Translations$preferences$en {
   final Translations _root; // ignore: unused_field
 
   // Translations
+
+  /// en: 'Theme color'
+  String get accent => 'Theme color';
+
+  /// en: 'Dimensions Purple'
+  String get accentPurple => 'Dimensions Purple';
+
+  /// en: 'Cobalt'
+  String get accentBlue => 'Cobalt';
+
+  /// en: 'Teal'
+  String get accentTeal => 'Teal';
+
+  /// en: 'Jade'
+  String get accentGreen => 'Jade';
+
+  /// en: 'Amber'
+  String get accentAmber => 'Amber';
+
+  /// en: 'Vermilion'
+  String get accentCoral => 'Vermilion';
+
+  /// en: 'Rose'
+  String get accentPink => 'Rose';
+
+  /// en: 'Custom'
+  String get accentCustom => 'Custom';
+
+  /// en: 'Hue'
+  String get hue => 'Hue';
 
   /// en: 'Add Java…'
   String get addJava => 'Add Java…';
@@ -1896,6 +2059,15 @@ class Translations$transfers$en {
   /// en: 'Queued'
   String get queued => 'Queued';
 
+  /// en: 'Connection unconfirmed'
+  String get unconfirmed => 'Connection unconfirmed';
+
+  /// en: 'Check again'
+  String get recheck => 'Check again';
+
+  /// en: 'Saving session results'
+  String get settlementPending => 'Saving session results';
+
   /// en: 'Installed'
   String get completed => 'Installed';
 
@@ -1942,9 +2114,6 @@ class Translations$transfers$en {
 
   /// en: 'Show Game'
   String get showGame => 'Show Game';
-
-  /// en: 'Verified'
-  String get verified => 'Verified';
 
   /// en: '${speed: String}/s verified'
   String verifiedSpeed({required String speed}) => '${speed}/s verified';

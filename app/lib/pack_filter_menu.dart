@@ -4,7 +4,9 @@ import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import 'menu_surface.dart';
 import 'motion.dart';
+import 'selection.dart';
 import 'src/rust/api.dart';
 import 'strings.dart';
 
@@ -67,95 +69,85 @@ class _PackFilterMenuState extends State<PackFilterMenu> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.colorScheme;
-    return DecoratedBox(
-      decoration: ShapeDecoration(
-        shape: AppShape.xl,
-        shadows: menuShadows(colors),
-      ),
-      child: Surface(
-        shape: AppShape.xl,
-        color: SurfaceLevel.floatingOf(colors).colorOf(colors),
-        clipBehavior: Clip.antiAlias,
-        child: Container(
-          width: 272,
-          constraints: const BoxConstraints(maxHeight: 416),
-          padding: const EdgeInsets.all(8),
-          child: FutureBuilder(
-            future: _options,
-            builder: (context, snapshot) {
-              if (snapshot.connectionState != ConnectionState.done) {
-                return SizedBox(
-                  height: 64,
-                  child: Center(
-                    child: ActivityIndicator(
-                      semanticLabel: t.modpacks.loadingFilters,
-                    ),
+    return MenuSurface(
+      child: Container(
+        width: 272,
+        constraints: const BoxConstraints(maxHeight: 416),
+        padding: const EdgeInsets.all(8),
+        child: FutureBuilder(
+          future: _options,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState != ConnectionState.done) {
+              return SizedBox(
+                height: 64,
+                child: Center(
+                  child: ActivityIndicator(
+                    semanticLabel: t.modpacks.loadingFilters,
                   ),
-                );
-              }
-              final options = snapshot.data;
-              if (options == null) return _retry();
-              final group = _group;
-              final page = group == null
-                  ? _root(options)
-                  : _choices(group, options);
-              final reduced = Motion.fadesOnly(context);
-              return CallbackShortcuts(
-                bindings: {
-                  if (group != null) ...{
-                    const SingleActivator(LogicalKeyboardKey.arrowLeft): _back,
-                    const SingleActivator(LogicalKeyboardKey.escape): _back,
-                  },
+                ),
+              );
+            }
+            final options = snapshot.data;
+            if (options == null) return _retry();
+            final group = _group;
+            final page = group == null
+                ? _root(options)
+                : _choices(group, options);
+            final reduced = Motion.fadesOnly(context);
+            return CallbackShortcuts(
+              bindings: {
+                if (group != null) ...{
+                  const SingleActivator(LogicalKeyboardKey.arrowLeft): _back,
+                  const SingleActivator(LogicalKeyboardKey.escape): _back,
                 },
-                child: FocusScope(
-                  autofocus: true,
-                  child: context.disableAnimations
-                      ? page
-                      : LayoutBuilder(
-                          builder: (context, constraints) => MotionSize(
+              },
+              child: FocusScope(
+                autofocus: true,
+                child: context.disableAnimations
+                    ? page
+                    : LayoutBuilder(
+                        builder: (context, constraints) => MotionSize(
+                          duration: _duration,
+                          child: AnimatedSwitcher(
                             duration: _duration,
-                            child: AnimatedSwitcher(
-                              duration: _duration,
-                              switchInCurve: Curves.easeOutCubic,
-                              switchOutCurve: Curves.easeInCubic,
-                              transitionBuilder: reduced
-                                  ? AnimatedSwitcher.defaultTransitionBuilder
-                                  : _slide,
-                              layoutBuilder: (current, previous) => Stack(
-                                alignment: Alignment.topCenter,
-                                clipBehavior: Clip.none,
-                                children: [
-                                  for (final child in previous)
-                                    Positioned(
-                                      top: 0,
-                                      left: 0,
-                                      right: 0,
-                                      child: ConstrainedBox(
-                                        constraints: BoxConstraints(
-                                          maxHeight: constraints.maxHeight,
-                                        ),
-                                        child: ExcludeFocus(
-                                          child: ExcludeSemantics(
-                                            child: IgnorePointer(child: child),
-                                          ),
+                            switchInCurve: Curves.easeOutCubic,
+                            switchOutCurve: Curves.easeInCubic,
+                            transitionBuilder: reduced
+                                ? AnimatedSwitcher.defaultTransitionBuilder
+                                : _slide,
+                            layoutBuilder: (current, previous) => Stack(
+                              alignment: Alignment.topCenter,
+                              clipBehavior: Clip.none,
+                              children: [
+                                for (final child in previous)
+                                  Positioned(
+                                    top: 0,
+                                    left: 0,
+                                    right: 0,
+                                    child: ConstrainedBox(
+                                      constraints: BoxConstraints(
+                                        maxHeight: constraints.maxHeight,
+                                      ),
+                                      child: ExcludeFocus(
+                                        child: ExcludeSemantics(
+                                          child: IgnorePointer(child: child),
                                         ),
                                       ),
                                     ),
-                                  ?current,
-                                ],
-                              ),
-                              child: KeyedSubtree(
-                                key: ValueKey(group == null),
-                                child: page,
-                              ),
+                                  ),
+                                ?current,
+                              ],
+                            ),
+                            child: KeyedSubtree(
+                              key: ValueKey(group == null),
+                              child: page,
                             ),
                           ),
                         ),
-                ),
-              );
-            },
-          ),
+                      ),
+              ),
+            );
+          },
         ),
       ),
     );
@@ -357,7 +349,7 @@ class _PackFilterMenuState extends State<PackFilterMenu> {
     bool submenu = false,
     Widget? leading,
     List<Widget> trailing = const [],
-  }) => PressSurface(
+  }) => ChoiceSurface(
     fill: const Color(0x00000000),
     shape: AppShape.md,
     padding: const EdgeInsets.symmetric(horizontal: 12),

@@ -177,22 +177,22 @@ class _CreationSheetState extends State<CreationSheet> {
                                 duration: duration,
                                 switchInCurve: Curves.easeInOutCubic,
                                 switchOutCurve: Curves.easeInOutCubic,
+                                // Only the destination participates in layout.
+                                // The outgoing page is an overlay, so AnimatedSize
+                                // follows the same motion clock as the slide
+                                // instead of starting after the slide finishes.
                                 layoutBuilder: (current, previous) => Stack(
+                                  alignment: Alignment.topCenter,
                                   clipBehavior: Clip.none,
                                   children: [
-                                    for (final page in [...previous, ?current])
+                                    ?current,
+                                    for (final page in previous)
                                       Positioned(
                                         key: page.key,
-                                        left: page == current ? null : 0,
-                                        right: page == current ? null : 0,
-                                        top: page == current ? null : 0,
-                                        bottom: page == current ? null : 0,
+                                        top: 0,
                                         child: ExcludeFocus(
-                                          excluding: page != current,
                                           child: IgnorePointer(
-                                            ignoring: page != current,
                                             child: ExcludeSemantics(
-                                              excluding: page != current,
                                               child: OverflowBox(
                                                 fit:
                                                     OverflowBoxFit.deferToChild,
@@ -286,51 +286,6 @@ class _CreationSheetState extends State<CreationSheet> {
   }
 }
 
-// A stronger state layer than Prism's default 4% desktop hover, confined to
-// selectable sheet content so the surrounding surface never lights up.
-class ChoiceSurface extends StatefulWidget {
-  const ChoiceSurface({
-    super.key,
-    required this.shape,
-    required this.fill,
-    required this.onPressed,
-    required this.child,
-    this.selected = false,
-    this.padding = EdgeInsets.zero,
-  });
-  final OutlinedBorder shape;
-  final Color fill;
-  final VoidCallback? onPressed;
-  final Widget child;
-  final bool selected;
-  final EdgeInsets padding;
-  @override
-  State<ChoiceSurface> createState() => _ChoiceSurfaceState();
-}
-
-class _ChoiceSurfaceState extends State<ChoiceSurface> {
-  bool hovered = false;
-  @override
-  Widget build(BuildContext context) => MouseRegion(
-    onEnter: (_) => setState(() => hovered = true),
-    onExit: (_) => setState(() => hovered = false),
-    child: PressSurface(
-      shape: widget.shape,
-      showsHover: false,
-      selected: widget.selected,
-      fill: hovered && widget.onPressed != null
-          ? Color.alphaBlend(
-              context.colorScheme.onSurface.withValues(alpha: .10),
-              widget.fill,
-            )
-          : widget.fill,
-      padding: widget.padding,
-      onPressed: widget.onPressed,
-      child: widget.child,
-    ),
-  );
-}
-
 class SelectionSurface extends StatelessWidget {
   const SelectionSurface({
     super.key,
@@ -396,7 +351,7 @@ class InstanceIdentity extends StatefulWidget {
 }
 
 class _InstanceIdentityState extends State<InstanceIdentity> {
-  late final layouts = instanceLayouts(preview: widget.preview);
+  late final groups = instanceGroups(preview: widget.preview);
   @override
   Widget build(BuildContext context) {
     final draft = widget.draft;
@@ -426,11 +381,11 @@ class _InstanceIdentityState extends State<InstanceIdentity> {
               ),
             ],
           ),
-          FutureBuilder<List<InstanceLayout>>(
-            future: layouts,
+          FutureBuilder<List<String>>(
+            future: groups,
             builder: (context, snapshot) => GroupCombo(
               controller: draft.group,
-              groups: snapshot.data?.map((row) => row.group) ?? const [],
+              groups: snapshot.data ?? const [],
               onSubmit: widget.onSubmit,
               hint: t.instances.optionalGroup,
             ),

@@ -54,11 +54,11 @@ class TranslationsZh
   @override
   late final _Translations$app$zh app = _Translations$app$zh._(_root);
   @override
-  late final _Translations$common$zh common = _Translations$common$zh._(_root);
-  @override
-  late final _Translations$compare$zh compare = _Translations$compare$zh._(
+  late final _Translations$branches$zh branches = _Translations$branches$zh._(
     _root,
   );
+  @override
+  late final _Translations$common$zh common = _Translations$common$zh._(_root);
   @override
   late final _Translations$creation$zh creation = _Translations$creation$zh._(
     _root,
@@ -66,9 +66,6 @@ class TranslationsZh
   @override
   late final _Translations$dependencies$zh dependencies =
       _Translations$dependencies$zh._(_root);
-  @override
-  late final _Translations$developer$zh developer =
-      _Translations$developer$zh._(_root);
   @override
   late final _Translations$diagnostics$zh diagnostics =
       _Translations$diagnostics$zh._(_root);
@@ -164,8 +161,6 @@ class _Translations$app$zh implements Translations$app$en {
   String closeActiveSession({required String instance}) =>
       '请先关闭「${instance}」的当前会话。';
   @override
-  String get compareLogs => '对照日志';
-  @override
   String get confirmQuit => '退出 Dimensions？';
   @override
   String get dimensionsPreview => 'Dimensions 预览版';
@@ -200,6 +195,65 @@ class _Translations$app$zh implements Translations$app$en {
   @override
   String get waitForTheCurrentOperationToFinishBeforeQuitting =>
       '请等当前操作完成后再退出。';
+}
+
+// Path: branches
+class _Translations$branches$zh implements Translations$branches$en {
+  _Translations$branches$zh._(this._root);
+
+  final TranslationsZh _root; // ignore: unused_field
+
+  // Translations
+  @override
+  String get create => '创建分支…';
+  @override
+  String get title => '创建分支';
+  @override
+  String get family => '查看分支…';
+  @override
+  String get source => '来源';
+  @override
+  String get siblings => '同源分支';
+  @override
+  String get children => '从此实例创建的分支';
+  @override
+  String get compare => '创建以来的变化';
+  @override
+  String get comparing => '正在比较文件…';
+  @override
+  String get unverified => '无法核实分支差异。';
+  @override
+  String get unchanged => '创建后没有变化。';
+  @override
+  String get pending => '待应用的 Mod 暂不计入差异。';
+  @override
+  String get configs => '配置文件';
+  @override
+  String get added => '新增';
+  @override
+  String get removed => '移除';
+  @override
+  String get changed => '修改';
+  @override
+  String get enabled => '启用';
+  @override
+  String get disabled => '禁用';
+  @override
+  String get goBack => '返回来源';
+  @override
+  String get unavailable => '来源不可用';
+  @override
+  String name({required String source}) => '${source} 的分支';
+  @override
+  String get copy => '将所选存档复制为独立副本';
+  @override
+  String get trial => '试验副本';
+  @override
+  String size({required String size}) => '预计占用：${size}';
+  @override
+  String get loading => '正在检查来源…';
+  @override
+  String get missing => '分支创建结束，但未收到结果。';
 }
 
 // Path: common
@@ -316,37 +370,9 @@ class _Translations$common$zh implements Translations$common$en {
   @override
   String get submit => '提交';
   @override
-  String get switchClient => '切换客户端';
-  @override
   String get vanilla => '原版';
   @override
   String get world => '世界';
-}
-
-// Path: compare
-class _Translations$compare$zh implements Translations$compare$en {
-  _Translations$compare$zh._(this._root);
-
-  final TranslationsZh _root; // ignore: unused_field
-
-  // Translations
-  @override
-  String clientMessage({required String client, required String message}) =>
-      '${client}：${message}';
-  @override
-  String get closeComparison => '关闭对比';
-  @override
-  String get jumpToError => '跳至错误';
-  @override
-  String get latest => '最新';
-  @override
-  String lineNumber({required int line}) => '第 ${line} 行';
-  @override
-  String get loadingLogProgress => '正在读取日志…';
-  @override
-  String get noSessionLog => '没有运行日志';
-  @override
-  String get retryLog => '重试读取';
 }
 
 // Path: creation
@@ -402,44 +428,6 @@ class _Translations$dependencies$zh implements Translations$dependencies$en {
   String requiredByFile({required String file}) => '依赖方：${file}';
   @override
   String requiresFile({required String file}) => '依赖：${file}';
-}
-
-// Path: developer
-class _Translations$developer$zh implements Translations$developer$en {
-  _Translations$developer$zh._(this._root);
-
-  final TranslationsZh _root; // ignore: unused_field
-
-  // Translations
-  @override
-  String get checkingServer => '正在检查服务器';
-  @override
-  String clientCount({required int count}) => '${count} 个客户端';
-  @override
-  String get developerSession => '开发会话';
-  @override
-  String get invalidMemory => '请输入 1024–8192 MB。';
-  @override
-  String get launchDemo => '启动试玩';
-  @override
-  String get launchOffline => '离线启动';
-  @override
-  String get localServer => '本地服务器';
-  @override
-  String get localServerPort => '本地服务器端口';
-  @override
-  String get localServerUnavailable => '本地服务器不可用。';
-  @override
-  String memoryExceeded({required int total, required int physical}) =>
-      '共 ${total} MB，超过了本机的 ${physical} MB 物理内存。';
-  @override
-  String get memoryPerClient => '每个客户端内存';
-  @override
-  String get offlinePlayersRequired => '每个客户端使用独立的本地玩家名。服务器需允许离线玩家加入。';
-  @override
-  String get sharedPlayerWarning => '未选择账户。客户端共用名称 Player，同一局域网世界可能只允许一个加入。';
-  @override
-  String totalMemory({required int total}) => '共 ${total} MB';
 }
 
 // Path: diagnostics
@@ -505,6 +493,10 @@ class _Translations$home$zh implements Translations$home$en {
   // Translations
   @override
   String get editInstance => '编辑实例';
+  @override
+  String continueWorld({required String name}) => '继续游玩「${name}」';
+  @override
+  String joinServer({required String name}) => '加入「${name}」';
   @override
   String get nextInstances => '下一组实例';
   @override
@@ -648,11 +640,35 @@ class _Translations$library$zh implements Translations$library$en {
 
   // Translations
   @override
+  String get recoveryBusy => '实例正在使用中';
+  @override
+  String get recoveryFailed => '无法读取恢复信息';
+  @override
+  String get recoveryRetryHint => '请等待游戏退出或安装、修复完成后重试。';
+  @override
+  String get addGroup => '添加分组';
+  @override
+  String get launchOptions => '启动方式';
+  @override
+  String get renameGroup => '重命名分组';
+  @override
+  String get deleteGroup => '删除分组';
+  @override
+  String get groupName => '分组名称';
+  @override
+  String get groupExists => '该分组名称已被使用。';
+  @override
+  String deleteGroupPrompt({required String name}) =>
+      '删除分组“${name}”？组内实例将移至“未分组”。';
+  @override
   String get archive => '归档';
   @override
   String get archiveInstance => '归档实例';
   @override
   String get archived => '已归档';
+  @override
+  String backupSummary({required int fileCount, required String size}) =>
+      '${fileCount} 个文件 · ${size}';
   @override
   String get chooseImage => '选取图片…';
   @override
@@ -668,7 +684,13 @@ class _Translations$library$zh implements Translations$library$en {
   @override
   String get copySuffix => '副本';
   @override
+  String get configConflicts => '配置冲突';
+  @override
+  String get confirmation => '确认文本';
+  @override
   String get cover => '封面';
+  @override
+  String get currentFile => '当前文件';
   @override
   String get coverImage => '封面图片';
   @override
@@ -676,9 +698,23 @@ class _Translations$library$zh implements Translations$library$en {
   @override
   String get duplicateInstance => '完整复制实例';
   @override
+  String get environmentBackups => '环境备份';
+  @override
+  String get environmentRecovery => '恢复与保留';
+  @override
+  String get environmentRecoveryDescription => '查看配置冲突、环境备份和保留文件。';
+  @override
   String fileCount({required num count}) => '${count} 个文件';
   @override
+  String get gameFile => '游戏写入';
+  @override
   String get gameFiles => '游戏文件';
+  @override
+  String get gridView => '网格视图';
+  @override
+  String get listView => '列表视图';
+  @override
+  String get ungrouped => '未分组';
   @override
   String get groupSelection => '分组…';
   @override
@@ -700,11 +736,17 @@ class _Translations$library$zh implements Translations$library$en {
   @override
   String get joinServer => '加入服务器';
   @override
+  String get keepCurrent => '保留当前';
+  @override
   String get leaveEmptyToUngroup => '留空取消分组';
+  @override
+  String get loadingRecovery => '正在载入恢复详情';
   @override
   String get logs => '日志';
   @override
   String get maximumMemory => '最大内存';
+  @override
+  String get missingFile => '不存在';
   @override
   String get mods => '模组';
   @override
@@ -713,6 +755,8 @@ class _Translations$library$zh implements Translations$library$en {
   String get noArchivedInstances => '没有已归档的实例';
   @override
   String get noMatchingInstances => '没有匹配的实例';
+  @override
+  String get noRecoveryData => '没有需要处理的内容。';
   @override
   String get packs => '资源';
   @override
@@ -725,6 +769,17 @@ class _Translations$library$zh implements Translations$library$en {
   String get playDemo => '试玩';
   @override
   String get playOffline => '离线启动';
+  @override
+  String restoreConfirmation({required String confirmation}) =>
+      '输入“${confirmation}”以确认。';
+  @override
+  String get restoreEnvironmentCopy => '恢复为新实例';
+  @override
+  String get restoreEnvironmentWarning => '将环境备份恢复为新的实例，不会恢复或改动存档。';
+  @override
+  String get retainedFiles => '保留文件';
+  @override
+  String get reviewRecovery => '查看';
   @override
   String get reuseSharedResources => '复用启动器的共享资源';
   @override
@@ -740,7 +795,7 @@ class _Translations$library$zh implements Translations$library$en {
   @override
   String get showOnHome => '在首页显示';
   @override
-  String get startDeveloperSession => '启动开发会话…';
+  String get useGameFile => '采用游戏写入';
   @override
   String get working => '正在处理…';
   @override
@@ -943,19 +998,40 @@ class _Translations$mods$zh implements Translations$mods$en {
 
   // Translations
   @override
+  String get appliesNextLaunch => '模组更改将在下次启动时生效。';
+  @override
+  String get checkingChanges => '正在检查模组更改';
+  @override
   String get checkingFiles => '正在检查文件';
   @override
+  String get confirmDiscardChanges => '丢弃这些计划中的更改？';
+  @override
+  String get confirmDiscardChangesDescription => '外部文件将成为新的模组状态，计划中的更改会被移除。';
+  @override
   String confirmInstall({required String project}) => '要安装 ${project} 吗？';
+  @override
+  String get confirmKeepChanges => '保留这些计划中的更改？';
+  @override
+  String get confirmKeepChangesDescription =>
+      'Dimensions 会保留计划，并且只自动合并不冲突的外部更改，不会覆盖冲突。';
   @override
   String confirmReplace({required String project}) => '替换 ${project}？';
   @override
   String get confirmUndoReplacement => '撤销上次替换？';
+  @override
+  String get conflictsNotOverwritten => '只能自动合并不冲突的外部更改，不会覆盖冲突。';
+  @override
+  String get discardingPlannedChanges => '正在丢弃计划中的更改';
+  @override
+  String get discardPlannedChanges => '丢弃计划中的更改';
   @override
   String get dismiss => '关闭';
   @override
   String get enable => '启用';
   @override
   String enablingMod({required String mod}) => '正在启用 ${mod}';
+  @override
+  String get externalConflicts => 'Dimensions 外部的更改';
   @override
   String get filterMods => '筛选模组';
   @override
@@ -974,6 +1050,10 @@ class _Translations$mods$zh implements Translations$mods$en {
   @override
   String get invalidOrIncompatibleJar => '模组文件无效或不兼容';
   @override
+  String get keepingPlannedChanges => '正在保留计划中的更改';
+  @override
+  String get keepPlannedChanges => '保留计划中的更改';
+  @override
   String get loadingMods => '正在加载模组';
   @override
   String missingRequirement({required String requirement}) =>
@@ -984,6 +1064,8 @@ class _Translations$mods$zh implements Translations$mods$en {
   String get noModsInstalled => '尚未安装模组';
   @override
   String get operationFailed => '无法完成模组操作。';
+  @override
+  String get plannedChanges => '计划中的更改';
   @override
   String get replace => '替换';
   @override
@@ -1030,6 +1112,26 @@ class _Translations$preferences$zh implements Translations$preferences$en {
   final TranslationsZh _root; // ignore: unused_field
 
   // Translations
+  @override
+  String get accent => '主题色';
+  @override
+  String get accentPurple => 'Dimensions 紫';
+  @override
+  String get accentBlue => '钴蓝';
+  @override
+  String get accentTeal => '孔雀青';
+  @override
+  String get accentGreen => '翡翠绿';
+  @override
+  String get accentAmber => '琥珀金';
+  @override
+  String get accentCoral => '朱红';
+  @override
+  String get accentPink => '玫瑰粉';
+  @override
+  String get accentCustom => '自定义';
+  @override
+  String get hue => '色相';
   @override
   String get addJava => '添加 Java…';
   @override
@@ -1407,6 +1509,12 @@ class _Translations$transfers$zh implements Translations$transfers$en {
   @override
   String get queued => '排队中';
   @override
+  String get unconfirmed => '连接待确认';
+  @override
+  String get recheck => '重新检查';
+  @override
+  String get settlementPending => '正在保存会话结果';
+  @override
   String get completed => '已安装';
   @override
   String get cancelled => '已取消';
@@ -1436,8 +1544,6 @@ class _Translations$transfers$zh implements Translations$transfers$en {
   String get saveWorldBeforeQuit => '请先在游戏内保存世界。Dimensions 将请求游戏正常退出。';
   @override
   String get showGame => '显示游戏';
-  @override
-  String get verified => '已验证';
   @override
   String verifiedSpeed({required String speed}) => '已校验 ${speed}/秒';
 }

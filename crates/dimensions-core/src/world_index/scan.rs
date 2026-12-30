@@ -72,7 +72,7 @@ fn identity(_: &Path, _: &Metadata) -> io::Result<(u64, u64)> {
 
 // Java replaces level.dat during normal saves. Only the directory identifies
 // the world; creation time also distinguishes recycled file numbers where available.
-pub(super) fn world_id(path: &Path) -> io::Result<String> {
+pub(crate) fn world_id(path: &Path) -> io::Result<String> {
     let meta = worlds::metadata(path)?;
     if !meta.is_dir() {
         return Err(io::Error::other("Not a world directory"));
@@ -217,11 +217,13 @@ pub(super) fn discover(
     let mut records = Vec::new();
     let mut complete = HashSet::new();
     for row in rows {
-        if row.archived || row.development || !valid_instance(&row.id) {
+        if row.archived || row.legacy_player || !valid_instance(&row.id) {
             continue;
         }
         let game = games.join(&row.id);
-        if !worlds::metadata(&game).is_ok_and(|meta| meta.is_dir()) {
+        if !worlds::metadata(&game).is_ok_and(|meta| meta.is_dir())
+            || crate::runtime::projection::ensure_settled(&game).is_err()
+        {
             continue;
         }
         let saves = game.join("saves");

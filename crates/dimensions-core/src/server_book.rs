@@ -49,8 +49,16 @@ pub struct Target {
     pub address: String,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ResolvedSnapshot {
+    pub name: String,
+    pub target: Target,
+    pub configured_instance_id: Option<String>,
+    pub configured_account_id: Option<String>,
+}
+
 fn ordinary(root: &Path, row: &library::Instance) -> bool {
-    !row.archived && matches!(migration::development(root, row), Ok(None))
+    !row.archived && matches!(migration::legacy_player(root, row), Ok(false))
 }
 
 pub(crate) fn canonical_address(raw: &str) -> Option<String> {
@@ -183,7 +191,7 @@ fn validate(
     if let Some(id) = instance_id
         && !rows.iter().any(|row| row.id == id && ordinary(root, row))
     {
-        return Err("Select an active, non-development instance".into());
+        return Err("Select an active instance".into());
     }
     if let Some(id) = account_id
         && (id.trim().is_empty() || !accounts::list(root)?.profiles.iter().any(|p| p.id == id))
@@ -267,6 +275,58 @@ pub fn remove(root: &Path, id: &str) -> Result<(), String> {
     book.write(root).map_err(|e| e.to_string())
 }
 
+/// Resolves one server against caller-owned instance/account snapshots, reading
+/// the server book (and native source, when needed) exactly once.
+pub(crate) fn resolve_snapshot(
+    root: &Path,
+    id: &str,
+    rows: &[library::Instance],
+    accounts: &accounts::Accounts,
+    instance_id: Option<&str>,
+    account_id: Option<&str>,
+    fallback: Option<(&str, Option<&str>)>,
+) -> Result<ResolvedSnapshot, String> {
+    let entry = Book::read(root)
+        .map_err(|e| e.to_string())?
+        .take(id, |key| Ok(native::scan(root, rows)?.remove(key)))?;
+    let configured_instance_id = entry.instance_id.clone();
+    let configured_account_id = entry.account_id.clone();
+    let instance_id = instance_id
+        .map(str::to_owned)
+        .or(entry.instance_id)
+        .or_else(|| fallback.map(|(instance, _)| instance.to_owned()))
+        .ok_or("Choose a server instance")?;
+    let account_id = account_id
+        .map(str::to_owned)
+        .or(entry.account_id)
+        .or_else(|| fallback.and_then(|(_, account)| account.map(str::to_owned)))
+        .ok_or("Choose a server account")?;
+    if !rows
+        .iter()
+        .any(|row| row.id == instance_id && ordinary(root, row))
+    {
+        return Err("Select an active instance".into());
+    }
+    if account_id.trim().is_empty()
+        || !accounts
+            .profiles
+            .iter()
+            .any(|profile| profile.id == account_id)
+    {
+        return Err("Server account unavailable. Choose an account explicitly.".into());
+    }
+    Ok(ResolvedSnapshot {
+        name: entry.name,
+        target: Target {
+            instance_id,
+            account_id,
+            address: entry.address,
+        },
+        configured_instance_id,
+        configured_account_id,
+    })
+}
+
 /// Overrides are for this attempt only. Pass the previous Target's IDs on retry.
 pub fn resolve(
     root: &Path,
@@ -275,23 +335,9 @@ pub fn resolve(
     account_id: Option<&str>,
 ) -> Result<Target, String> {
     let rows = library::list(&root.join("instances"))?;
-    let entry = Book::read(root)
-        .map_err(|e| e.to_string())?
-        .take(id, |key| Ok(native::scan(root, &rows)?.remove(key)))?;
-    let instance_id = instance_id
-        .map(str::to_owned)
-        .or(entry.instance_id)
-        .ok_or("Choose a server instance")?;
-    let account_id = account_id
-        .map(str::to_owned)
-        .or(entry.account_id)
-        .ok_or("Choose a server account")?;
-    validate(root, &rows, Some(&instance_id), Some(&account_id))?;
-    Ok(Target {
-        instance_id,
-        account_id,
-        address: entry.address,
-    })
+    let accounts = accounts::list(root)?;
+    resolve_snapshot(root, id, &rows, &accounts, instance_id, account_id, None)
+        .map(|resolved| resolved.target)
 }
 
 #[cfg(test)]

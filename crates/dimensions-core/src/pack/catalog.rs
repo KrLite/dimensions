@@ -3,10 +3,11 @@ use std::{
     io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
+    time::Duration,
 };
 
 use serde::{Deserialize, de::DeserializeOwned};
-use sha2::{Digest, Sha512};
+use sha2::{Digest, Sha256, Sha512};
 use tempfile::NamedTempFile;
 use url::Url;
 
@@ -14,9 +15,11 @@ use super::{MAX_ARCHIVE, MIB, Request, allowed, client, directory, hex, transfer
 
 mod content;
 use content::Content;
-pub use content::{content_releases, fetch_content, search_content};
+pub use content::{content_releases, fetch_content, search_content, search_content_page};
 
 const INVALID: &str = "Modrinth returned invalid pack information";
+const OFFLINE: &str = "Modrinth catalog is unavailable offline";
+const FRESH: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PackProject {
@@ -28,6 +31,12 @@ pub struct PackProject {
     pub description: String,
     pub author: String,
     pub downloads: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PackPage {
+    pub projects: Vec<PackProject>,
+    pub next_offset: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -93,7 +102,11 @@ pub fn modpack_details(project: &str) -> Result<Details, String> {
     if !valid_id(project) {
         return Err(INVALID.into());
     }
-    let p: serde_json::Value = api(&client("Modrinth"), &format!("project/{project}"), &[])?;
+    let p: serde_json::Value = api(
+        &|url| client("Modrinth")(url),
+        &format!("project/{project}"),
+        &[],
+    )?;
     if p["id"] != project || p["project_type"] != "modpack" {
         return Err(INVALID.into());
     }
@@ -119,7 +132,7 @@ pub fn modpack_details(project: &str) -> Result<Details, String> {
 }
 
 pub fn modpack_filters() -> Result<PackOptions, String> {
-    let request = client("Modrinth");
+    let request = |url: &str| client("Modrinth")(url);
     #[derive(Deserialize)]
     struct Loader {
         name: String,
@@ -135,9 +148,21 @@ pub fn modpack_filters() -> Result<PackOptions, String> {
         project_type: String,
         name: String,
     }
+    let operation = crate::operation::capture();
+    let network = crate::network::capture();
     let (all, games, tags) = std::thread::scope(|scope| {
-        let games = scope.spawn(|| api::<Vec<Game>>(&request, "tag/game_version", &[]));
-        let tags = scope.spawn(|| api::<Vec<Tag>>(&request, "tag/category", &[]));
+        let operation_games = operation.clone();
+        let network_games = network.clone();
+        let games = scope.spawn(move || {
+            network_games
+                .run(|| operation_games.run(|| api::<Vec<Game>>(&request, "tag/game_version", &[])))
+        });
+        let operation_tags = operation.clone();
+        let network_tags = network.clone();
+        let tags = scope.spawn(move || {
+            network_tags
+                .run(|| operation_tags.run(|| api::<Vec<Tag>>(&request, "tag/category", &[])))
+        });
         let loaders = api::<Vec<Loader>>(&request, "tag/loader", &[]);
         (loaders, games.join().unwrap(), tags.join().unwrap())
     });
@@ -177,25 +202,101 @@ pub fn modpack_filters() -> Result<PackOptions, String> {
     })
 }
 
+pub fn search_modpacks_page(
+    query: &str,
+    offset: u32,
+    sort: &str,
+    filters: Filters<'_>,
+) -> Result<PackPage, String> {
+    filtered_page(
+        &|url| client("Modrinth")(url),
+        None,
+        query,
+        offset,
+        sort,
+        filters,
+    )
+}
+
 pub fn search_modpacks(
     query: &str,
     offset: u32,
     sort: &str,
     filters: Filters<'_>,
 ) -> Result<Vec<PackProject>, String> {
-    filtered(&client("Modrinth"), None, query, offset, sort, filters)
+    search_modpacks_page(query, offset, sort, filters).map(|page| page.projects)
 }
 
 pub fn releases(project: &str) -> Result<Vec<PackRelease>, String> {
-    releases_with(&client("Modrinth"), None, project)
+    releases_with(&|url| client("Modrinth")(url), None, project)
 }
 
 pub fn fetch(cache: &Path, project: &str, version: &str) -> Result<PathBuf, String> {
-    fetch_with(&client("Modrinth"), None, cache, project, version)
+    fetch_with(
+        &|url| client("Modrinth")(url),
+        None,
+        cache,
+        project,
+        version,
+    )
 }
 
 fn valid_id(id: &str) -> bool {
     (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+fn cache_path(url: &str) -> Option<PathBuf> {
+    let root = crate::network::data_root()?;
+    let name = format!("{:x}.json", Sha256::digest(url.as_bytes()));
+    Some(
+        root.join("runtime")
+            .join("catalog")
+            .join("modrinth")
+            .join(name),
+    )
+}
+
+fn read_cached<T: DeserializeOwned>(path: &Path, offline: bool) -> Option<T> {
+    let metadata = path.symlink_metadata().ok()?;
+    if !metadata.is_file() || metadata.len() == 0 || metadata.len() > 8 * MIB {
+        return None;
+    }
+    if !offline
+        && !metadata
+            .modified()
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age <= FRESH)
+    {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    File::open(path)
+        .ok()?
+        .take(8 * MIB + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > 8 * MIB {
+        return None;
+    }
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn write_cached(path: &Path, bytes: &[u8]) {
+    let Some(parent) = path.parent() else { return };
+    if directory(parent).is_err()
+        || path
+            .symlink_metadata()
+            .is_ok_and(|metadata| !metadata.is_file())
+    {
+        return;
+    }
+    let Ok(mut staged) = NamedTempFile::new_in(parent) else {
+        return;
+    };
+    if staged.write_all(bytes).is_ok() && staged.as_file().sync_all().is_ok() {
+        let _ = staged.persist(path);
+    }
 }
 
 fn api<T: DeserializeOwned>(
@@ -203,6 +304,17 @@ fn api<T: DeserializeOwned>(
     path: &str,
     params: &[(&str, &str)],
 ) -> Result<T, String> {
+    api_with_cache(request, path, params, true)
+}
+
+fn api_with_cache<T: DeserializeOwned>(
+    request: &Request<'_>,
+    path: &str,
+    params: &[(&str, &str)],
+    browse: bool,
+) -> Result<T, String> {
+    crate::operation::checkpoint()?;
+    crate::network::refresh()?;
     let mut url = Url::parse("https://api.modrinth.com/v2/").unwrap();
     url.path_segments_mut()
         .unwrap()
@@ -211,16 +323,38 @@ fn api<T: DeserializeOwned>(
     if !params.is_empty() {
         url.query_pairs_mut().extend_pairs(params);
     }
-    crate::network::catalog_response("Modrinth", INVALID, 8 * MIB, || request(url.as_str()))
+    let cache = browse.then(|| cache_path(url.as_str())).flatten();
+    let offline = crate::download::offline();
+    if let Some(value) = cache.as_deref().and_then(|path| read_cached(path, offline)) {
+        return Ok(value);
+    }
+    if offline {
+        return Err(OFFLINE.into());
+    }
+    crate::operation::checkpoint()?;
+    crate::network::refresh()?;
+    if crate::download::offline() {
+        return Err(OFFLINE.into());
+    }
+    let bytes = request(url.as_str())?
+        .with_config()
+        .limit(8 * MIB)
+        .read_to_vec()
+        .map_err(|e| format!("Modrinth response read failed: {e}"))?;
+    let value = serde_json::from_slice(&bytes).map_err(|_| INVALID.to_owned())?;
+    if let Some(path) = cache {
+        write_cached(&path, &bytes);
+    }
+    Ok(value)
 }
 
-fn search_with(
+fn search_page_with(
     request: &Request<'_>,
     content: Option<Content<'_>>,
     query: &str,
     offset: u32,
-) -> Result<Vec<PackProject>, String> {
-    filtered(
+) -> Result<PackPage, String> {
+    filtered_page(
         request,
         content,
         query,
@@ -230,6 +364,17 @@ fn search_with(
     )
 }
 
+#[cfg(test)]
+fn search_with(
+    request: &Request<'_>,
+    content: Option<Content<'_>>,
+    query: &str,
+    offset: u32,
+) -> Result<Vec<PackProject>, String> {
+    search_page_with(request, content, query, offset).map(|page| page.projects)
+}
+
+#[cfg(test)]
 fn filtered(
     request: &Request<'_>,
     content: Option<Content<'_>>,
@@ -238,6 +383,17 @@ fn filtered(
     sort: &str,
     filters: Filters<'_>,
 ) -> Result<Vec<PackProject>, String> {
+    filtered_page(request, content, query, offset, sort, filters).map(|page| page.projects)
+}
+
+fn filtered_page(
+    request: &Request<'_>,
+    content: Option<Content<'_>>,
+    query: &str,
+    offset: u32,
+    sort: &str,
+    filters: Filters<'_>,
+) -> Result<PackPage, String> {
     if !matches!(
         sort,
         "relevance" | "downloads" | "follows" | "newest" | "updated"
@@ -252,6 +408,9 @@ fn filtered(
     #[derive(Deserialize)]
     struct Results {
         hits: Vec<Hit>,
+        offset: Option<u32>,
+        limit: Option<u32>,
+        total_hits: Option<u32>,
     }
     #[derive(Deserialize)]
     struct Hit {
@@ -304,6 +463,18 @@ fn filtered(
             ("limit", "30"),
         ],
     )?;
+    if results.offset.is_some_and(|reported| reported != offset)
+        || results.limit.is_some_and(|reported| reported > 30)
+    {
+        return Err(INVALID.into());
+    }
+    let raw_count = u32::try_from(results.hits.len()).map_err(|_| INVALID)?;
+    let consumed = offset.checked_add(raw_count).ok_or(INVALID)?;
+    let page_size = results.limit.unwrap_or(30);
+    let next_offset = (raw_count != 0
+        && raw_count >= page_size
+        && results.total_hits.is_none_or(|total| consumed < total))
+    .then_some(consumed);
     let mut projects = Vec::new();
     for hit in results.hits {
         let compatible = match content {
@@ -342,7 +513,10 @@ fn filtered(
             }
         }
     }
-    Ok(projects)
+    Ok(PackPage {
+        projects,
+        next_offset,
+    })
 }
 
 #[derive(Deserialize)]
@@ -488,7 +662,9 @@ fn fetch_with(
     if let Some(c) = content {
         c.require_project(request, project)?;
     }
-    let record: Version = api(request, &format!("version/{version}"), &[])?;
+    // A browse cache is not authority to retrieve a file. Re-read exact file
+    // metadata online before trusting its URL, size, and digest.
+    let record: Version = api_with_cache(request, &format!("version/{version}"), &[], false)?;
     if record.id != version {
         return Err(INVALID.into());
     }
@@ -504,6 +680,8 @@ impl Archive {
     fn verify(&self, input: impl Read, mut output: impl Write) -> io::Result<()> {
         let mut hash = Sha512::new();
         transfer(input, self.size, &AtomicBool::new(false), |chunk| {
+            crate::operation::checkpoint()
+                .map_err(|e| io::Error::new(io::ErrorKind::Interrupted, e))?;
             hash.update(chunk);
             output.write_all(chunk)
         })?;
@@ -531,15 +709,24 @@ impl Archive {
                     return Err(io::Error::other("Unsafe cached modpack"));
                 }
                 if meta.len() == self.size && self.verify(File::open(&path)?, io::sink()).is_ok() {
+                    crate::operation::commit()
+                        .map_err(|e| io::Error::new(io::ErrorKind::Interrupted, e))?;
                     return Ok(path);
                 }
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => (),
             Err(e) => return Err(e),
         }
+        crate::operation::checkpoint()
+            .map_err(|e| io::Error::new(io::ErrorKind::Interrupted, e))?;
+        crate::network::refresh().map_err(io::Error::other)?;
+        if crate::download::offline() {
+            return Err(io::Error::other(OFFLINE));
+        }
         let body = request(&self.url).map_err(io::Error::other)?;
         let mut staged = NamedTempFile::new_in(packs)?;
         self.verify(body.into_reader(), &mut staged)?;
+        crate::operation::commit().map_err(|e| io::Error::new(io::ErrorKind::Interrupted, e))?;
         staged.persist(&path).map_err(|e| e.error)?;
         Ok(path)
     }
@@ -609,6 +796,240 @@ mod tests {
                 downloads: 5_000_000_000,
             }]
         );
+    }
+
+    #[test]
+    fn page_cursor_counts_raw_rows_before_filtering() {
+        let hits = (0..30)
+            .map(|n| {
+                json!({
+                    "project_type": "mod",
+                    "project_id": format!("M{n}"),
+                    "title": "Wrong kind",
+                    "description": "",
+                    "author": "A",
+                    "downloads": 1
+                })
+            })
+            .collect::<Vec<_>>();
+        let page = search_page_with(
+            &|_| {
+                Ok(body(&json!({
+                    "hits": hits,
+                    "offset": 0,
+                    "limit": 30,
+                    "total_hits": 31
+                })))
+            },
+            None,
+            "",
+            0,
+        )
+        .unwrap();
+        assert!(page.projects.is_empty());
+        assert_eq!(page.next_offset, Some(30));
+
+        let page = search_page_with(
+            &|_| {
+                Ok(body(&json!({
+                    "hits": [
+                        {"project_type":"modpack","project_id":"P1","title":"One","description":"","author":"A","downloads":1},
+                        {"project_type":"modpack","project_id":"P2","title":"Two","description":"","author":"A","downloads":1}
+                    ],
+                    "offset": 30,
+                    "limit": 30,
+                    "total_hits": 32
+                })))
+            },
+            None,
+            "",
+            30,
+        )
+        .unwrap();
+        assert_eq!(page.projects.len(), 2);
+        assert_eq!(page.next_offset, None);
+    }
+
+    #[test]
+    fn offline_catalog_cache_is_root_scoped_and_never_requests() {
+        let first = tempfile::tempdir().unwrap();
+        let second = tempfile::tempdir().unwrap();
+        let requests = Cell::new(0);
+        let request = |_: &str| {
+            requests.set(requests.get() + 1);
+            Ok(body(
+                &json!({"id":"P1","project_type":"modpack","body":"cached public body","donation_urls":[]}),
+            ))
+        };
+        crate::network::with_settings(first.path(), || {
+            let row: Value = api(&request, "project/P1", &[])?;
+            assert_eq!(row["body"], "cached public body");
+            let _: Value = api(&request, "project/P1", &[])?;
+            let releases_request = |_: &str| {
+                requests.set(requests.get() + 1);
+                Ok(body(&json!([record()])))
+            };
+            assert_eq!(releases_with(&releases_request, None, "P1")?.len(), 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(requests.get(), 2);
+
+        crate::download::cache_only(true, || {
+            crate::network::with_settings(first.path(), || {
+                let row: Value = api(
+                    &|_| panic!("offline cache hit requested network"),
+                    "project/P1",
+                    &[],
+                )?;
+                assert_eq!(row["body"], "cached public body");
+                assert_eq!(modpack_details("P1")?.body, "cached public body");
+                assert_eq!(releases("P1")?.len(), 1);
+                assert!(
+                    api::<Value>(
+                        &|_| panic!("offline cache miss requested network"),
+                        "project/P2",
+                        &[]
+                    )
+                    .is_err()
+                );
+                Ok(())
+            })
+            .unwrap();
+            crate::network::with_settings(second.path(), || {
+                assert!(
+                    api::<Value>(
+                        &|_| panic!("other root requested network"),
+                        "project/P1",
+                        &[]
+                    )
+                    .is_err()
+                );
+                Ok(())
+            })
+            .unwrap();
+        });
+        assert_eq!(requests.get(), 2);
+    }
+
+    #[test]
+    fn truncated_cache_refreshes_but_malformed_http_is_never_cached() {
+        let root = tempfile::tempdir().unwrap();
+        let url = "https://api.modrinth.com/v2/project/P1";
+        crate::network::with_settings(root.path(), || {
+            let row: Value = api(
+                &|_| Ok(body(&json!({"id":"P1","body":"first"}))),
+                "project/P1",
+                &[],
+            )?;
+            assert_eq!(row["body"], "first");
+            fs::write(cache_path(url).unwrap(), b"{").unwrap();
+            let row: Value = api(
+                &|_| Ok(body(&json!({"id":"P1","body":"refreshed"}))),
+                "project/P1",
+                &[],
+            )?;
+            assert_eq!(row["body"], "refreshed");
+            assert!(api::<Value>(&|_| Ok(Body::builder().data(b"{")), "project/P2", &[],).is_err());
+            assert!(
+                !cache_path("https://api.modrinth.com/v2/project/P2")
+                    .unwrap()
+                    .exists()
+            );
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn cache_write_failure_does_not_hide_online_response() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("runtime")).unwrap();
+        fs::write(root.path().join("runtime/catalog"), b"not a directory").unwrap();
+        crate::network::with_settings(root.path(), || {
+            let row: Value = api(
+                &|_| Ok(body(&json!({"id":"P1","body":"online"}))),
+                "project/P1",
+                &[],
+            )?;
+            assert_eq!(row["body"], "online");
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn cancellation_during_archive_stream_never_publishes() {
+        use std::io::Cursor;
+
+        struct CancelReader {
+            root: PathBuf,
+            id: String,
+            bytes: Cursor<&'static [u8]>,
+        }
+        impl Read for CancelReader {
+            fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
+                let count = self.bytes.read(output)?;
+                if count != 0 {
+                    crate::operation::cancel(&self.root, &self.id);
+                }
+                Ok(count)
+            }
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let cache = root.path().join("cache");
+        let operation = crate::operation::Operation::begin(root.path(), "archive");
+        let id = operation.id().to_owned();
+        let downloads = Cell::new(0);
+        let result = operation.run(|| {
+            fetch_with(
+                &|url| match url {
+                    API => Ok(body(&record())),
+                    CDN => {
+                        downloads.set(downloads.get() + 1);
+                        Ok(Body::builder().reader(CancelReader {
+                            root: root.path().to_owned(),
+                            id: id.clone(),
+                            bytes: Cursor::new(b"abc"),
+                        }))
+                    }
+                    _ => panic!("unexpected URL: {url}"),
+                },
+                None,
+                &cache,
+                "P1",
+                "V1",
+            )
+        });
+        assert!(result.unwrap_err().contains(crate::operation::CANCELLED));
+        assert_eq!(downloads.get(), 1);
+        assert!(fs::read_dir(cache.join("packs")).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn published_archive_rejects_late_cancellation() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = root.path().join("cache");
+        let operation = crate::operation::Operation::begin(root.path(), "archive");
+        let id = operation.id().to_owned();
+        let path = operation
+            .run(|| {
+                fetch_with(
+                    &|url| match url {
+                        API => Ok(body(&record())),
+                        CDN => Ok(Body::builder().data(b"abc")),
+                        _ => panic!("unexpected URL: {url}"),
+                    },
+                    None,
+                    &cache,
+                    "P1",
+                    "V1",
+                )
+            })
+            .unwrap();
+        assert_eq!(fs::read(path).unwrap(), b"abc");
+        assert!(!crate::operation::cancel(root.path(), &id));
     }
 
     #[test]

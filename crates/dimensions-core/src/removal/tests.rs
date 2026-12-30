@@ -150,20 +150,48 @@ fn mixed_ownership_collision_and_restore_preserve_the_entire_original_and_later_
 }
 
 #[test]
-fn active_development_archived_target_and_busy_games_are_rejected() {
+fn preview_and_removal_do_not_recover_or_quarantine_a_partial_mod_set() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let id = create(root, Loader::Fabric("0.20.1".into()));
+    let dir = runtime::game_dir(root, &id).unwrap();
+    archive(root, &id, true);
+    let plan = preview(root, &id, None).unwrap();
+    let journal = dir.join(".dimensions-mod-intent.json");
+    fs::write(&journal, b"{pending").unwrap();
+    assert!(preview(root, &id, None).is_err());
+    assert!(apply(root, &plan, &[]).is_err());
+    assert_eq!(fs::read(journal).unwrap(), b"{pending");
+    assert!(!dir.join(".mods.lock").exists());
+    assert!(record(root, &id).is_file());
+}
+
+#[test]
+fn active_legacy_archived_target_and_busy_games_are_rejected() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let id = create(root, Loader::Vanilla);
     let target = create(root, Loader::Vanilla);
-    let dev = migration::develop(root, &id, 2, 2048, None)
-        .unwrap()
-        .remove(0);
+    let dev = create(root, Loader::Vanilla);
+    let markers = root.join("development");
+    fs::create_dir(&markers).unwrap();
+    fs::write(
+        markers.join(format!("{dev}.json")),
+        b"corrupt legacy marker",
+    )
+    .unwrap();
     let world = save(root, &id, "Play");
     assert!(preview(root, &id, None).is_err());
     archive(root, &id, true);
-    assert!(preview(root, &id, Some(&dev.id)).is_err());
-    archive(root, &dev.id, true);
-    assert!(preview(root, &dev.id, None).is_err());
+    assert!(preview(root, &id, Some(&dev)).is_err());
+    assert!(
+        library::batch_archive(&root.join("instances"), std::slice::from_ref(&dev), true).is_err()
+    );
+    assert!(preview(root, &dev, None).is_err());
+    assert_eq!(
+        fs::read(markers.join(format!("{dev}.json"))).unwrap(),
+        b"corrupt legacy marker"
+    );
     assert!(preview(root, &id, Some(&id)).is_err());
     archive(root, &target, true);
     assert!(preview(root, &id, Some(&target)).is_err());

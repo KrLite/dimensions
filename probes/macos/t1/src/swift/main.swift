@@ -138,14 +138,14 @@ final class ProbeDelegate: NSObject, NSApplicationDelegate {
         contentLabel.font = .systemFont(ofSize: 15)
         contentLabel.translatesAutoresizingMaskIntoConstraints = false
         content.contentView?.addSubview(contentLabel)
+        root.addArrangedSubview(content)
         NSLayoutConstraint.activate([
             content.heightAnchor.constraint(greaterThanOrEqualToConstant: 190),
-            content.widthAnchor.constraint(equalTo: root.widthAnchor),
+            content.widthAnchor.constraint(equalTo: root.widthAnchor, constant: -(root.edgeInsets.left + root.edgeInsets.right)),
             contentLabel.leadingAnchor.constraint(equalTo: content.contentView!.leadingAnchor, constant: 20),
             contentLabel.trailingAnchor.constraint(equalTo: content.contentView!.trailingAnchor, constant: -20),
             contentLabel.centerYAnchor.constraint(equalTo: content.contentView!.centerYAnchor)
         ])
-        root.addArrangedSubview(content)
 
         statusLabel = NSTextField(labelWithString: "Starting session…")
         statusLabel.textColor = .secondaryLabelColor

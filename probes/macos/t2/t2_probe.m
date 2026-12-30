@@ -572,7 +572,7 @@ static id<MTLTexture> SurfaceTexture(id<MTLDevice> device, IOSurfaceRef surface)
 }
 
 @implementation ProbeView
-+ (Class)layerClass { return CAMetalLayer.class; }
+- (CALayer *)makeBackingLayer { return [CAMetalLayer layer]; }
 - (instancetype)initWithFrame:(NSRect)frame {
   if ((self = [super initWithFrame:frame])) {
     self.wantsLayer = YES;

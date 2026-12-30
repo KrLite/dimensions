@@ -729,7 +729,7 @@ class _LibraryState extends State<_Library> {
             onPointerCancel: (_) => pointerOrigin = null,
             onPointerUp: (_) => scheduleMicrotask(() => pointerOrigin = null),
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
               child: LayoutBuilder(builder: layout),
             ),
           ),

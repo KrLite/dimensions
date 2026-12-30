@@ -239,6 +239,16 @@ void main() {
           .first;
       final state = tester.state(picker);
       final origin = tester.getCenter(find.text('Forest')).dx;
+      Rect viewport(String text) => tester.getRect(
+        find
+            .ancestor(
+              of: find.text(text),
+              matching: find.byType(CustomScrollView),
+            )
+            .first,
+      );
+      final original = viewport('Forest');
+      expect(original.bottom, tester.view.physicalSize.height);
       Future<void> midway(String label) async {
         await tester.tap(find.text(label));
         await tester.pump();
@@ -247,6 +257,12 @@ void main() {
       }
 
       await midway(t.resources.worlds);
+      final entering = viewport('Valley 0');
+      final leaving = viewport(t.library.ungrouped);
+      expect(
+        entering.left - leaving.left,
+        closeTo(tester.view.physicalSize.width, .01),
+      );
       expect(tester.getCenter(find.text('Forest').first).dx, lessThan(origin));
       expect(tester.getCenter(find.text('Valley 0')).dx, greaterThan(500));
       await plyCheckpoint('instances to worlds');
@@ -301,6 +317,7 @@ void main() {
           final row = find.text(worlds ? 'Valley 0' : 'Orchard');
           double next() => tester.getCenter(find.text('Desert')).dy;
           final expanded = next();
+          final gap = expanded - tester.getCenter(row).dy;
           await tap(tester, heading);
           final collapsed = next();
           expect(collapsed, lessThan(expanded));
@@ -310,6 +327,7 @@ void main() {
           expect(row, findsOneWidget);
           if (mode == 'full') {
             expect(next(), inExclusiveRange(collapsed, expanded));
+            expect(next() - tester.getCenter(row).dy, closeTo(gap, .01));
             await plyCheckpoint(
               worlds ? 'world unfolding' : 'server unfolding',
             );

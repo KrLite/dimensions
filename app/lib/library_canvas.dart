@@ -176,9 +176,13 @@ class _LibrarySwapState extends State<_LibrarySwap>
         : widget.backward
         ? -24.0
         : 24.0;
+    final sliding = push != 0 && !Motion.fadesOnly(context);
+    final travel = sliding
+        ? MediaQuery.sizeOf(context).width *
+              (Directionality.of(context) == TextDirection.rtl ? -push : push)
+        : 0.0;
     Widget page(Widget child, bool leaving) {
       final amount = leaving ? ReverseAnimation(progress) : progress;
-      final sliding = push != 0 && !Motion.fadesOnly(context);
       return ExcludeSemantics(
         key: child.key,
         excluding: leaving,
@@ -198,27 +202,15 @@ class _LibrarySwapState extends State<_LibrarySwap>
                 animation: amount,
                 child: child,
                 builder: (context, body) {
-                  final direction =
-                      Directionality.of(context) == TextDirection.rtl
-                      ? -push
-                      : push;
-                  final travel = sliding
-                      ? Curves.easeInOutCubic.transform(progress.value)
-                      : 0.0;
-                  return FractionalTranslation(
-                    translation: sliding
-                        ? Offset(direction * ((leaving ? 0 : 1) - travel), 0)
-                        : Offset.zero,
-                    child: Transform.translate(
-                      offset: sliding
-                          ? Offset.zero
-                          : Offset(
-                              (leaving ? -distance : distance) *
-                                  (1 - Curves.easeOut.transform(amount.value)),
-                              0,
-                            ),
-                      child: body,
-                    ),
+                  final dx = sliding
+                      ? travel *
+                            ((leaving ? 0 : 1) -
+                                Curves.easeInOutCubic.transform(progress.value))
+                      : (leaving ? -distance : distance) *
+                            (1 - Curves.easeOut.transform(amount.value));
+                  return Transform.translate(
+                    offset: Offset(dx, 0),
+                    child: body,
                   );
                 },
               ),
@@ -228,7 +220,10 @@ class _LibrarySwapState extends State<_LibrarySwap>
       );
     }
 
+    // Horizontal page travel includes the side gutters. Only the window clips
+    // that motion; the inspector and archive swaps still clip locally.
     return ClipRect(
+      clipBehavior: sliding ? Clip.none : Clip.hardEdge,
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -510,7 +505,7 @@ class _LibraryCanvasState extends State<_LibraryCanvas>
         ),
         if (actions case final group?)
           Positioned(
-            bottom: 0,
+            bottom: 16,
             left: 0,
             right: 0,
             child: Align(
@@ -541,7 +536,7 @@ class _LibraryCanvasState extends State<_LibraryCanvas>
     return LayoutBuilder(
       builder: (context, bounds) {
         final width = bounds.maxWidth;
-        final height = bounds.maxHeight;
+        final height = bounds.maxHeight - 16;
         final narrow = width < 576;
         final panel = narrow ? width : (width - 258).clamp(330.0, 440.0);
         final inspector = content == null

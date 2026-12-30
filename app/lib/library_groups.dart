@@ -465,7 +465,7 @@ class _GroupGrid extends SliverGridDelegate implements SliverGridLayout {
     required double width,
     required this.stride,
     required this.visibility,
-    required this.grid,
+    required bool grid,
     required this.rtl,
   }) {
     if (!grid) {
@@ -488,7 +488,7 @@ class _GroupGrid extends SliverGridDelegate implements SliverGridLayout {
 
   final double stride;
   final Animation<double> visibility;
-  final bool grid, rtl;
+  final bool rtl;
   late final int wide, narrow;
   late final double t, start, end, pitch, shift;
 
@@ -884,15 +884,6 @@ class _LibrarySectionState extends State<_LibrarySection>
                 padding: EdgeInsets.only(bottom: total + 12),
               );
             }
-            // A sparse final grid row must not appear before the first row.
-            // Lists slide as a block, limited to the visible viewport.
-            final travel = layout.grid
-                ? math.min(remaining, AppCorner.xl)
-                : math.max(
-                    0.0,
-                    math.min(remaining, constraints.viewportMainAxisExtent) -
-                        layout.stride * .5,
-                  );
             final offset = constraints.scrollOffset;
             final floating = math.max(1 - t, (offset / 16).clamp(0.0, 1.0));
             final lift = (math.min(offset, shown - offset) / 16).clamp(
@@ -922,7 +913,8 @@ class _LibrarySectionState extends State<_LibrarySection>
                         if (!_unfold.isDismissed)
                           _SectionRows(
                             extent: shown,
-                            hidden: skipped + travel * (1 - t),
+                            // Anchor every row to the moving bottom edge.
+                            hidden: height - shown,
                             sliver: SliverIgnorePointer(
                               ignoring: _unfold.isAnimating,
                               sliver: grid,

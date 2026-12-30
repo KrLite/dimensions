@@ -732,14 +732,16 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 45));
       expect(y('Dawn'), inExclusiveRange(folded, next));
-      final firstRow = tester.element(find.text('Map 0'));
-      expect(y('Map 0'), inExclusiveRange(top, y('Dawn')));
+      final lastRow = tester.element(find.text('Map 8'));
+      final bottomGap = y('Dawn') - y('Map 8');
+      expect(y('Map 8'), inExclusiveRange(top, y('Dawn')));
       await plyCheckpoint('grid opening');
       await tester.pump(const Duration(milliseconds: 290));
       expect(y('Dawn'), closeTo(next, 1));
       await tester.pumpAndSettle();
       expect(y('Dawn'), closeTo(next, .01));
-      expect(tester.element(find.text('Map 0')), same(firstRow));
+      expect(tester.element(find.text('Map 8')), same(lastRow));
+      expect(y('Dawn') - y('Map 8'), closeTo(bottomGap, .01));
       for (final grid in [true, false]) {
         if (!grid) await tap(tester, find.byTooltip(t.library.listView));
         final scroll = Scrollable.of(tester.element(heading)).position;
@@ -767,10 +769,13 @@ void main() {
       single.jumpTo(180);
       await tester.pumpAndSettle();
       final visible = y('Map 4');
+      final gap = y('Dawn') - y('Map 7');
       await tester.tap(heading);
       await tester.pump();
       expect(y('Map 4'), closeTo(visible, .01));
       await tester.pump(const Duration(milliseconds: 70));
+      expect(y('Dawn') - y('Map 7'), closeTo(gap, .01));
+      await plyCheckpoint('list closing');
       await tester.tap(heading);
       await tester.pumpAndSettle();
       expect(y('Map 0'), greaterThan(y('Birch')));

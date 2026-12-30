@@ -1,4 +1,3 @@
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart'
@@ -11,6 +10,7 @@ import 'motion.dart';
 import 'dependency_graph.dart';
 import 'download_manager.dart';
 import 'empty_state.dart';
+import 'file_dialogs.dart';
 import 'pending_writes.dart';
 import 'src/rust/api.dart';
 import 'strings.dart';

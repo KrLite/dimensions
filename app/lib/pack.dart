@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart'
@@ -14,6 +13,7 @@ import 'motion.dart';
 import 'app_theme.dart';
 import 'download_manager.dart';
 import 'empty_state.dart';
+import 'file_dialogs.dart';
 import 'game_tags.dart';
 import 'pack_catalog.dart';
 import 'filtered_list.dart';

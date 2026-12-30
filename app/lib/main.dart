@@ -4,7 +4,6 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'dart:ui' show AppExitResponse, ImageFilter;
 
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart'
     show SliverConstraints, SliverGridLayout, SliverGridGeometry;
@@ -29,6 +28,7 @@ import 'download_flight.dart';
 import 'download_manager.dart';
 import 'continue_target.dart';
 import 'pack_catalog.dart';
+import 'file_dialogs.dart';
 import 'filtered_list.dart';
 import 'group_combo.dart';
 import 'home.dart';

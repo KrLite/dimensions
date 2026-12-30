@@ -829,6 +829,64 @@ class Translations$library$en {
   String backupSummary({required int fileCount, required String size}) =>
       '${fileCount} files · ${size}';
 
+  /// en: 'Backups'
+  String get backups => 'Backups';
+
+  /// en: 'Back to Library'
+  String get backToLibrary => 'Back to Library';
+
+  /// en: 'View Full Log'
+  String get openLogs => 'View Full Log';
+
+  /// en: 'Manage Mods'
+  String get openMods => 'Manage Mods';
+
+  /// en: 'Recent lines'
+  String get logLines => 'Recent lines';
+
+  /// en: 'Warnings'
+  String get logWarnings => 'Warnings';
+
+  /// en: 'Errors'
+  String get logErrors => 'Errors';
+
+  /// en: 'Unpin from Home'
+  String get unpinFromHome => 'Unpin from Home';
+
+  /// en: 'Instance Trash'
+  String get trash => 'Instance Trash';
+
+  /// en: 'No deleted instances'
+  String get emptyTrash => 'No deleted instances';
+
+  /// en: 'Move to Trash'
+  String get moveToTrash => 'Move to Trash';
+
+  /// en: 'Move “${name: String}” to the trash?'
+  String trashReview({required String name}) => 'Move “${name}” to the trash?';
+
+  /// en: 'The instance and its files stay on disk. You can restore them to the archive.'
+  String get trashNotice =>
+      'The instance and its files stay on disk. You can restore them to the archive.';
+
+  /// en: 'Confirm each world that will move with the instance.'
+  String get privateWorlds =>
+      'Confirm each world that will move with the instance.';
+
+  /// en: 'Independent worlds will be copied to “${name: String}”. Restoring this instance keeps those copies.'
+  String independentCopies({required String name}) =>
+      'Independent worlds will be copied to “${name}”. Restoring this instance keeps those copies.';
+
+  /// en: 'Copy independent worlds to'
+  String get copyIndependent => 'Copy independent worlds to';
+
+  /// en: 'Create or restore another instance for the independent worlds first.'
+  String get needDestination =>
+      'Create or restore another instance for the independent worlds first.';
+
+  /// en: 'Restore to Archive'
+  String get restoreArchive => 'Restore to Archive';
+
   /// en: 'Choose Image…'
   String get chooseImage => 'Choose Image…';
 
@@ -962,8 +1020,20 @@ class Translations$library$en {
   /// en: 'No matches'
   String get noMatchingInstances => 'No matches';
 
+  /// en: 'No resource packs or shaders'
+  String get noPacksOrShaders => 'No resource packs or shaders';
+
   /// en: 'Nothing needs review.'
   String get noRecoveryData => 'Nothing needs review.';
+
+  /// en: 'Open Packs'
+  String get openPacks => 'Open Packs';
+
+  /// en: 'Open Screenshots'
+  String get openScreenshots => 'Open Screenshots';
+
+  /// en: 'Open Worlds'
+  String get openWorlds => 'Open Worlds';
 
   /// en: 'Packs'
   String get packs => 'Packs';
@@ -1046,6 +1116,15 @@ class Translations$logs$en {
   /// en: 'Advice: ${advice: String}'
   String advice({required String advice}) => 'Advice: ${advice}';
 
+  /// en: 'Log copied'
+  String get copied => 'Log copied';
+
+  /// en: 'Could not copy the log.'
+  String get copyFailed => 'Could not copy the log.';
+
+  /// en: 'Copy log'
+  String get copyLog => 'Copy log';
+
   /// en: 'Enabled: ${version: String}'
   String enabledVersion({required String version}) => 'Enabled: ${version}';
 
@@ -1062,11 +1141,17 @@ class Translations$logs$en {
   /// en: 'Export…'
   String get exportLog => 'Export…';
 
+  /// en: 'Find in log'
+  String get find => 'Find in log';
+
   /// en: 'Find on Modrinth'
   String get findOnModrinth => 'Find on Modrinth';
 
   /// en: 'Find Update'
   String get findUpdate => 'Find Update';
+
+  /// en: 'Jump to latest line'
+  String get latest => 'Jump to latest line';
 
   /// en: 'Loading log'
   String get loadingLog => 'Loading log';
@@ -1081,8 +1166,20 @@ class Translations$logs$en {
   String nextIssue({required int index, required int count}) =>
       'Next ${index}/${count}';
 
+  /// en: 'Next match'
+  String get nextMatch => 'Next match';
+
+  /// en: 'Pause following'
+  String get pauseFollowing => 'Pause following';
+
+  /// en: 'Previous match'
+  String get previousMatch => 'Previous match';
+
   /// en: 'Reported: ${version: String}'
   String reportedVersion({required String version}) => 'Reported: ${version}';
+
+  /// en: 'Resume at latest line'
+  String get resumeLatest => 'Resume at latest line';
 
   /// en: 'Text'
   String get text => 'Text';

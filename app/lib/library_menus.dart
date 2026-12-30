@@ -60,22 +60,36 @@ extension _LibraryMenus on _LibraryState {
       Glyph icon,
       VoidCallback action, {
       bool separate = false,
-    }) => _ContextAction(label, icon, () {
-      if (_menusEnabled &&
-          archived == row.archived &&
-          widget.rows.contains(row)) {
-        action();
-      }
-    }, separate: separate);
+      bool danger = false,
+    }) => _ContextAction(
+      label,
+      icon,
+      () {
+        if (_menusEnabled &&
+            archived == row.archived &&
+            widget.rows.contains(row)) {
+          action();
+        }
+      },
+      separate: separate,
+      danger: danger,
+    );
 
     _menuAt(globalPosition, [
-      if (row.archived)
+      if (row.archived) ...[
         item(
           t.common.restore,
           Tabler.restore,
           () => setArchived([row.id], false),
-        )
-      else ...[
+        ),
+        item(
+          t.library.moveToTrash,
+          Tabler.trash,
+          () => trashInstance(row),
+          separate: true,
+          danger: true,
+        ),
+      ] else ...[
         item(
           t.common.instanceDetails,
           Tabler.adjustments,
@@ -85,6 +99,18 @@ extension _LibraryMenus on _LibraryState {
           item(t.library.play, Tabler.playerPlay, () {
             if (widget.signedIn) widget.onPlay(row);
           }),
+        item(
+          row.pinned ? t.library.unpinFromHome : t.library.pinToHome,
+          row.pinned ? Tabler.pinnedFilled : Tabler.pinned,
+          () => update(row, pin: !row.pinned),
+        ),
+        item(
+          t.common.openFolder,
+          Tabler.folder,
+          () => run(
+            () => openFolder(preview: _preview, id: row.id, screenshots: false),
+          ),
+        ),
         item(
           t.library.groupSelection,
           Tabler.folder,
@@ -101,6 +127,7 @@ extension _LibraryMenus on _LibraryState {
           Tabler.archive,
           () => setArchived([row.id], true),
           separate: true,
+          danger: true,
         ),
       ],
     ]);

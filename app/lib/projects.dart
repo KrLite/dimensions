@@ -15,9 +15,15 @@ class GradleRun {
     live: true,
   );
 
+  // Polling must continue to collect the job result while a reader selects
+  // or scrolls through an older excerpt.
+  LogTail? _review;
+  LogTail get _display => _review ?? log;
+  Key _consoleKey = UniqueKey();
+
   // Gradle terminates each output line, including the last one, with a newline.
   int get lineCount =>
-      log.lines.length - (log.report.text.endsWith('\n') ? 1 : 0);
+      _display.lines.length - (_display.report.text.endsWith('\n') ? 1 : 0);
 
   String label(int count) {
     if (task.isEmpty) {
@@ -478,77 +484,23 @@ class _ProjectsState extends State<_Projects> {
     );
   }
 
-  Widget console(GradleRun job) {
-    final log = job.log;
-    final colors = context.colorScheme;
-    final pivot = log.origin ?? 0;
-    const center = ValueKey('gradle-origin');
-    Widget row(int index) {
-      final error = index == log.culprit;
-      return Container(
-        color: error ? colors.errorContainer : null,
-        padding: const EdgeInsets.only(left: 8, right: 14),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: 10,
-          children: [
-            SelectionContainer.disabled(
-              child: Text(
-                log.number(index),
-                style: TextStyle(
-                  color: error
-                      ? colors.onErrorContainer
-                      : colors.onSurfaceVariant,
-                ),
-              ),
-            ),
-            Expanded(
-              child: Text(
-                log.lines[index],
-                style: error ? TextStyle(color: colors.onErrorContainer) : null,
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    // Re-anchor at the actual line, not an estimated offset for wrapped text.
-    return Card(
-      inert: true,
-      radius: 12,
-      padding: const EdgeInsets.symmetric(vertical: 10),
-      child: SelectionArea(
-        key: ValueKey((job, log.origin)),
-        child: DefaultTextStyle(
-          style: _consoleStyle.copyWith(color: colors.onSurface),
-          child: CustomScrollView(
-            controller: scroll,
-            physics: FollowEndScrollPhysics(
-              isFollowing: () => log.origin == null,
-            ),
-            center: center,
-            anchor: pivot == 0 ? 0 : clampDouble(pivot / job.lineCount, 0, .4),
-            slivers: [
-              if (pivot > 0)
-                SliverList.builder(
-                  itemCount: pivot,
-                  itemBuilder: (_, i) => row(pivot - i - 1),
-                ),
-              SliverList.builder(
-                key: center,
-                itemCount: job.lineCount - pivot,
-                itemBuilder: (_, i) => row(pivot + i),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  Widget console(GradleRun job) => Card(
+    inert: true,
+    radius: 12,
+    padding: const EdgeInsets.symmetric(vertical: 10),
+    child: LogConsole(
+      key: job._consoleKey,
+      tail: job._display,
+      lineCount: job.lineCount,
+      scroll: scroll,
+      onPause: job.finished || job._review != null
+          ? null
+          : () => setState(() => job._review = job.log),
+    ),
+  );
 
   Widget output(GradleSession target, GradleRun job) {
-    final log = job.log;
+    final log = job._display;
     final message = job.error ?? log.advice;
     final failed = job.finished && !job.success && !job.cancelled;
     final label = job.label(target.tasks.length);
@@ -595,16 +547,34 @@ class _ProjectsState extends State<_Projects> {
                 ),
               ),
             ),
+            if (job._review != null)
+              IconButton.filled(
+                tooltip: job.finished ? t.logs.latest : t.logs.resumeLatest,
+                onPressed: () => setState(() {
+                  job._review = null;
+                  job.log.origin = null;
+                  job._consoleKey = UniqueKey();
+                }),
+                icon: const RotatedBox(
+                  quarterTurns: 1,
+                  child: GlyphIcon(Tabler.arrowBarToRight, size: 18),
+                ),
+              ),
             if (log.culprit case final line?)
-              TextButton(
+              IconButton(
+                tooltip: t.common.goToLine(line: line + 1),
                 onPressed: () {
-                  if (log.origin == line) {
-                    scroll.jumpTo(0);
-                  } else {
-                    setState(() => log.origin = line);
-                  }
+                  if (log.origin == line) scroll.jumpTo(0);
+                  setState(() {
+                    if (!job.finished) job._review = log;
+                    log.origin = line;
+                  });
                 },
-                child: Text(t.common.goToLine(line: line + 1)),
+                icon: GlyphIcon(
+                  Tabler.alertCircle,
+                  color: context.colorScheme.error,
+                  size: 18,
+                ),
               ),
             if (busy)
               TextButton(

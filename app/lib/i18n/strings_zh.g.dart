@@ -670,6 +670,43 @@ class _Translations$library$zh implements Translations$library$en {
   String backupSummary({required int fileCount, required String size}) =>
       '${fileCount} 个文件 · ${size}';
   @override
+  String get backups => '备份';
+  @override
+  String get backToLibrary => '返回资源库';
+  @override
+  String get openLogs => '查看完整日志';
+  @override
+  String get openMods => '管理模组';
+  @override
+  String get logLines => '近期行数';
+  @override
+  String get logWarnings => '警告';
+  @override
+  String get logErrors => '错误';
+  @override
+  String get unpinFromHome => '取消固定到首页';
+  @override
+  String get trash => '实例回收站';
+  @override
+  String get emptyTrash => '回收站为空';
+  @override
+  String get moveToTrash => '移到回收站';
+  @override
+  String trashReview({required String name}) => '将“${name}”移到回收站？';
+  @override
+  String get trashNotice => '实例及其文件仍占用磁盘空间，可从回收站恢复到已归档列表。';
+  @override
+  String get privateWorlds => '请逐一确认随实例移入回收站的存档。';
+  @override
+  String independentCopies({required String name}) =>
+      '独立世界会复制到“${name}”。恢复此实例时会保留这些副本。';
+  @override
+  String get copyIndependent => '将独立世界复制到';
+  @override
+  String get needDestination => '请先创建或恢复一个实例，用来存放独立世界。';
+  @override
+  String get restoreArchive => '恢复到已归档';
+  @override
   String get chooseImage => '选取图片…';
   @override
   String get chooseInstanceFolder => '选择实例或 Minecraft 文件夹';
@@ -756,7 +793,15 @@ class _Translations$library$zh implements Translations$library$en {
   @override
   String get noMatchingInstances => '没有匹配的实例';
   @override
+  String get noPacksOrShaders => '暂无资源包或光影';
+  @override
   String get noRecoveryData => '没有需要处理的内容。';
+  @override
+  String get openPacks => '打开资源';
+  @override
+  String get openScreenshots => '打开截图';
+  @override
+  String get openWorlds => '打开存档';
   @override
   String get packs => '资源';
   @override
@@ -812,6 +857,12 @@ class _Translations$logs$zh implements Translations$logs$en {
   @override
   String advice({required String advice}) => '建议：${advice}';
   @override
+  String get copied => '已复制日志';
+  @override
+  String get copyFailed => '无法复制日志。';
+  @override
+  String get copyLog => '复制日志';
+  @override
   String enabledVersion({required String version}) => '已启用：${version}';
   @override
   String errorOnLine({required int line}) => '第 ${line} 行出错';
@@ -822,9 +873,13 @@ class _Translations$logs$zh implements Translations$logs$en {
   @override
   String get exportLog => '导出…';
   @override
+  String get find => '在日志中查找';
+  @override
   String get findOnModrinth => '查找依赖';
   @override
   String get findUpdate => '查找替代版本';
+  @override
+  String get latest => '跳至最新一行';
   @override
   String get loadingLog => '正在读取日志';
   @override
@@ -835,7 +890,15 @@ class _Translations$logs$zh implements Translations$logs$en {
   String nextIssue({required int index, required int count}) =>
       '下一项 ${index}/${count}';
   @override
+  String get nextMatch => '下一个匹配项';
+  @override
+  String get pauseFollowing => '暂停跟随';
+  @override
+  String get previousMatch => '上一个匹配项';
+  @override
   String reportedVersion({required String version}) => '日志版本：${version}';
+  @override
+  String get resumeLatest => '继续跟随最新日志';
   @override
   String get text => '文本';
 }

@@ -178,7 +178,7 @@ class _Library extends StatefulWidget {
   State<_Library> createState() => _LibraryState();
 }
 
-enum _Tab { settings, mods, logs, worlds, packs }
+enum _Tab { settings, mods, logs, worlds, packs, photos }
 
 class _LibraryState extends State<_Library> {
   TextEditingController get search => widget.search.controller;
@@ -240,6 +240,11 @@ class _LibraryState extends State<_Library> {
   void updateCatalog(VoidCallback change) => setState(change);
 
   void find() {
+    if (workspace == _Tab.logs && logViewer.currentState?.log != null) {
+      logViewer.currentState!.find();
+      return;
+    }
+    if (workspace != null) showWorkspace(null);
     if (!instances) setState(() => compactResource = false);
     widget.search.open();
   }
@@ -249,6 +254,8 @@ class _LibraryState extends State<_Library> {
       widget.search.close();
     } else if (selection != null) {
       setState(() => selection = null);
+    } else if (workspace != null) {
+      showWorkspace(null);
     } else if (instances && inspectorOpen) {
       setState(() => inspectorOpen = false);
     } else if (compactResource) {
@@ -326,7 +333,26 @@ class _LibraryState extends State<_Library> {
 
   bool archived = false;
   _Tab tab = _Tab.settings;
-  bool inspectorOpen = false;
+  bool _inspectorOpen = false;
+  bool get inspectorOpen => _inspectorOpen;
+  set inspectorOpen(bool value) {
+    _inspectorOpen = value;
+    if (!value) workspace = null;
+  }
+
+  _Tab? workspace;
+  int summaryRevision = 0;
+  final logViewer = GlobalKey<_LogsState>();
+
+  void showWorkspace(_Tab? page) {
+    if (page == workspace) return;
+    searchFocus.unfocus();
+    setState(() {
+      if (workspace != null) summaryRevision++;
+      workspace = page;
+    });
+  }
+
   bool busy = false;
 
   @override
@@ -384,6 +410,7 @@ class _LibraryState extends State<_Library> {
       loadCatalog();
     }
     if (oldWidget.current?.id != widget.current?.id) {
+      workspace = null;
       if (widget.current == null) inspectorOpen = false;
       tab = _Tab.settings;
       archived = false;
@@ -521,6 +548,7 @@ class _LibraryState extends State<_Library> {
         ),
         FilledButton(
           key: ValueKey(disabled),
+          style: archived ? null : _destructiveStyle(context),
           onPressed: disabled
               ? null
               : () => setArchived(selected.toList(), !archived),
@@ -650,6 +678,9 @@ class _LibraryState extends State<_Library> {
     return _LibraryCanvas(
       section: section,
       archived: archived,
+      workspace: open && workspace != null
+          ? workspacePage(row, workspace!)
+          : null,
       inspector: open
           ? KeyedSubtree(
               key: ValueKey(row.id),
@@ -661,6 +692,7 @@ class _LibraryState extends State<_Library> {
           : null,
       controls: _LibraryToolbar.instances(
         sections: sectionPicker(),
+        trash: archived ? showTrash : null,
         grid: grid,
         toggleGrid: () => setState(() => grid = !grid),
         archived: archived,
@@ -1016,17 +1048,9 @@ class _EditorState extends State<_Editor> {
             ],
           );
     if (!clear && file == null) return;
-    await applyCover(row, file?.path);
-  });
-  Future<void> applyCover(Instance row, String? path) async {
-    await pendingWrites.run(
-      () => setCover(preview: _preview, id: row.id, path: path),
-    );
-    if (row.coverPath != null) {
-      await FileImage(File(row.coverPath!)).evict();
-    }
+    await _applyCover(row, file?.path);
     if (mounted) await widget.refresh();
-  }
+  });
 
   void reviewEnvironment() => widget.guard(() async {
     await showAppDialog<void>(
@@ -1254,6 +1278,7 @@ class _EditorState extends State<_Editor> {
                         section: const PopupMenuSection(),
                         glyph: Tabler.archive,
                         label: t.library.archiveInstance,
+                        danger: true,
                         onPressed: widget.onArchive,
                       ),
                     ],

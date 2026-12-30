@@ -31,6 +31,8 @@ Future<void> _loadFonts(String path) async {
       systemFontOf(platform, display: true).family,
     },
     'monospace',
+    'SF Mono',
+    'Consolas',
   };
   for (final family in families) {
     await (FontLoader(family)..addFont(font)).load();

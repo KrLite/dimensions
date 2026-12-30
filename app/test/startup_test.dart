@@ -94,12 +94,144 @@ class _Bridge extends Fake implements RustLibApi {
     return (launchEvents ??= StreamController<Progress>()).stream;
   }
 
+  static const emptyLog = SessionReport(
+    text: '',
+    culprit: -1,
+    issues: [],
+    advice: '',
+  );
+  SessionReport history = emptyLog;
   @override
   Future<SessionReport> crateApiSessionLog({
     required bool preview,
     required String id,
-  }) async =>
-      const SessionReport(text: '', culprit: -1, issues: [], advice: '');
+  }) async => history;
+  @override
+  Future<SessionReport> crateApiCompleteSessionLog({
+    required bool preview,
+    required String id,
+  }) async => history;
+  @override
+  Future<List<World>> crateApiListWorlds({
+    required bool preview,
+    required String id,
+  }) async => const [
+    World(
+      folder: 'Valley',
+      name: 'Valley',
+      modified: 1740000000,
+      backup: false,
+    ),
+    World(folder: 'Backup', name: 'Backup', modified: 1740000000, backup: true),
+  ];
+  @override
+  Future<List<GameMod>> crateApiListMods({
+    required bool preview,
+    required String id,
+  }) async => const [];
+  String? openedFolder;
+  @override
+  Future<void> crateApiOpenFolder({
+    required bool preview,
+    required String id,
+    required bool screenshots,
+  }) async {
+    openedFolder = id;
+  }
+
+  @override
+  Future<Instance> crateApiUpdateInstance({
+    required String id,
+    required String name,
+    required int memoryMb,
+    required bool archived,
+    required bool pinned,
+    required bool preview,
+  }) async {
+    final updated = Instance(
+      id: id,
+      name: name,
+      version: '26.3',
+      loader: 'Vanilla',
+      memoryMb: memoryMb,
+      archived: archived,
+      pinned: pinned,
+      lastPlayed: 0,
+    );
+    instances = [
+      for (final i in instances)
+        if (i.id == id) updated else i,
+    ];
+    return updated;
+  }
+
+  RemovalReceipt? removed;
+  Instance? trashRow;
+  @override
+  Future<RemovalPreview> crateApiPreviewInstanceRemoval({
+    required bool preview,
+    required String id,
+    String? target,
+  }) async => RemovalPreview(
+    instanceId: id,
+    name: 'Old Map',
+    target: target,
+    fingerprint: target == null ? 'initial' : 'reviewed',
+    worlds: const [
+      RemovalWorld(
+        id: 'a',
+        name: 'Private',
+        folder: 'Private',
+        independent: false,
+      ),
+      RemovalWorld(
+        id: 'b',
+        name: 'Island',
+        folder: 'Island',
+        independent: true,
+      ),
+    ],
+  );
+  @override
+  Future<RemovalReceipt> crateApiConfirmInstanceRemoval({
+    required bool preview,
+    required String id,
+    String? target,
+    required String fingerprint,
+    required List<String> confirmedPrivate,
+  }) async {
+    expect(target, 'other');
+    expect(fingerprint, 'reviewed');
+    expect(confirmedPrivate, ['a']);
+    trashRow = instances.singleWhere((i) => i.id == id);
+    instances = instances.where((i) => i.id != id).toList();
+    return removed = RemovalReceipt(
+      removalId: 'receipt',
+      preview: await crateApiPreviewInstanceRemoval(
+        preview: preview,
+        id: id,
+        target: target,
+      ),
+      copies: const [],
+    );
+  }
+
+  @override
+  Future<List<RemovalReceipt>> crateApiRemovedInstances({
+    required bool preview,
+  }) async => [?removed];
+  @override
+  Future<RemovalReceipt> crateApiRestoreRemovedInstance({
+    required bool preview,
+    required String removalId,
+  }) async {
+    expect(removalId, 'receipt');
+    final receipt = removed!;
+    removed = null;
+    instances = [...instances, trashRow!];
+    return receipt;
+  }
+
   List<Instance> instances = [];
 
   @override
@@ -982,7 +1114,8 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       await tap(tester, find.bySemanticsLabel(t.library.packs));
-      expect(find.text(t.resourcePacks.noResourcePacks), findsOneWidget);
+      expect(find.text(t.library.noPacksOrShaders), findsOneWidget);
+      await tap(tester, find.text(t.library.openPacks));
       await plyCheckpoint('inspector resources');
       final segments = find.byType(SegmentedControl<bool>);
       final track = tester.getRect(segments);
@@ -1048,6 +1181,8 @@ void main() {
         ),
       );
       expect(find.text(t.common.more).hitTestable(), findsOneWidget);
+      expect(find.text(t.resourcePacks.noResourcePacks), findsOneWidget);
+      await tap(tester, find.byTooltip(t.library.backToLibrary));
       final close = find.byTooltip(t.common.close);
       final panelX = tester.getCenter(close).dx;
       await tester.tap(find.text('Bee Garden'));
@@ -1106,12 +1241,145 @@ void main() {
       expect(find.text('Vanilla Plus').hitTestable(), findsOneWidget);
       await plyCheckpoint('narrow inspector');
       await tap(tester, find.bySemanticsLabel(t.library.packs));
-      expect(find.text(t.resourcePacks.noResourcePacks), findsOneWidget);
+      expect(find.text(t.library.noPacksOrShaders), findsOneWidget);
       await tap(tester, find.bySemanticsLabel(t.common.screenshots));
       expect(find.text(t.gallery.noScreenshotsYet), findsOneWidget);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(find.byTooltip(t.library.launchOptions), findsNothing);
+    },
+  );
+
+  const testInstance = Instance(
+    id: 'other',
+    name: 'Workshop',
+    version: '26.3',
+    loader: 'Vanilla',
+    memoryMb: 2048,
+    archived: false,
+    pinned: false,
+    lastPlayed: 0,
+  );
+  for (final mode in ['full', 'reduced', 'off']) {
+    testWidgets(
+      'log workspace survives tab changes and follows inspector dismissal ($mode)',
+      (tester) async {
+        bridge.recovery = const [];
+        bridge.instances = const [testInstance];
+        bridge.history = SessionReport(
+          text: [
+            for (var i = 0; i < 45; i++)
+              '[14:06:42] [main/INFO]: Loaded region $i',
+            '[14:06:43] [main/WARN]: World unavailable',
+            '[14:06:44] [main/ERROR]: Cannot open world',
+            'Caused by: java.io.IOException: Data not found',
+            '    at loader.Main.open(Main.java:110)',
+            '[14:06:45] [main/INFO]: Stopping server',
+          ].join('\n'),
+          culprit: 46,
+          issues: const [],
+          advice: '',
+        );
+        addTearDown(() {
+          bridge.instances = [];
+          bridge.recovery = null;
+          bridge.history = _Bridge.emptyLog;
+        });
+        await open(tester, motion: mode);
+        await tap(tester, find.text('Library'));
+        await tap(tester, find.text('Workshop').hitTestable().first);
+        await tap(tester, find.bySemanticsLabel(t.library.logs));
+        expect(find.text(t.library.logErrors), findsOneWidget);
+        await tap(tester, find.text(t.library.openLogs));
+        final field = find.descendant(
+          of: find.byType(SearchField),
+          matching: find.byType(EditableText),
+        );
+        await tester.enterText(field, 'world');
+        await tester.pumpAndSettle();
+        expect(find.text('1/2'), findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(find.text('2/2'), findsOneWidget);
+        if (mode == 'full') await plyCheckpoint('log workspace');
+        await tap(tester, find.bySemanticsLabel(t.library.worlds));
+        expect(find.text('Valley'), findsOneWidget);
+        expect(find.text('2/2'), findsOneWidget);
+        await tap(tester, find.text(t.library.openWorlds));
+        expect(find.text(t.worlds.backUp), findsOneWidget);
+        if (mode == 'full') await plyCheckpoint('world workspace');
+        await tap(tester, find.byTooltip(t.library.backToLibrary));
+        expect(find.text(t.library.openWorlds), findsOneWidget);
+        expect(find.byTooltip(t.library.listView), findsOneWidget);
+        await tap(tester, find.bySemanticsLabel(t.common.screenshots));
+        await tap(tester, find.text(t.library.openScreenshots));
+        expect(find.text(t.common.openFolder), findsOneWidget);
+        await tap(tester, find.byTooltip(t.common.close));
+        expect(find.byTooltip(t.library.backToLibrary), findsNothing);
+        expect(find.byTooltip(t.library.listView), findsOneWidget);
+      },
+    );
+  }
+
+  testWidgets(
+    'instance context actions and recoverable deletion with world review',
+    (tester) async {
+      bridge.recovery = const [];
+      bridge.instances = const [
+        testInstance,
+        Instance(
+          id: 'old',
+          name: 'Old Map',
+          version: '26.3',
+          loader: 'Vanilla',
+          memoryMb: 2048,
+          archived: true,
+          pinned: false,
+          lastPlayed: 0,
+        ),
+      ];
+      addTearDown(() {
+        bridge.instances = [];
+        bridge.recovery = null;
+        bridge.removed = null;
+        bridge.openedFolder = null;
+        bridge.trashRow = null;
+      });
+      await open(tester);
+      await tap(tester, find.text('Library'));
+      Future<void> menu(String label) async {
+        await tester.tap(
+          find.text(label).hitTestable().first,
+          buttons: kSecondaryMouseButton,
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await menu('Workshop');
+      await plyCheckpoint('instance quick actions');
+      await tap(tester, find.text(t.library.pinToHome));
+      expect(bridge.instances.first.pinned, isTrue);
+      await menu('Workshop');
+      expect(find.text(t.library.unpinFromHome), findsOneWidget);
+      await tap(tester, find.text(t.common.openFolder));
+      expect(bridge.openedFolder, 'other');
+      await tap(tester, find.byTooltip(t.library.archived));
+      await menu('Old Map');
+      await tap(tester, find.text(t.library.moveToTrash));
+      await tap(tester, find.text(t.library.reviewRecovery));
+      expect(find.text('Island'), findsOneWidget);
+      await plyCheckpoint('private worlds');
+      await tap(tester, find.text(t.common.cancel));
+      expect(bridge.removed, isNull);
+      await menu('Old Map');
+      await tap(tester, find.text(t.library.moveToTrash));
+      await tap(tester, find.text(t.library.reviewRecovery));
+      await tap(tester, find.text('Private'));
+      await tap(tester, find.text(t.library.moveToTrash));
+      expect(find.text('Old Map'), findsNothing);
+      await tap(tester, find.byTooltip(t.library.trash));
+      await tap(tester, find.text(t.library.restoreArchive));
+      expect(find.text('Old Map'), findsOneWidget);
     },
   );
 

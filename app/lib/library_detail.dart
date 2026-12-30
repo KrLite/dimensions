@@ -28,8 +28,10 @@ extension _InspectorContent on _LibraryState {
       Expanded(
         child: _InspectorPages(
           row: row,
-          library: widget,
           tab: tab,
+          revision: summaryRevision + widget.modRevision,
+          workspace: workspace,
+          expand: showWorkspace,
           onChanged: (value) => updateCatalog(() => tab = value),
           editor: (key) => _Editor(
             key: key,
@@ -280,14 +282,18 @@ Widget _launchControl({
 class _InspectorPages extends StatefulWidget {
   const _InspectorPages({
     required this.row,
-    required this.library,
+    required this.revision,
+    required this.workspace,
+    required this.expand,
     required this.tab,
     required this.onChanged,
     required this.editor,
   });
 
   final Instance row;
-  final _Library library;
+  final int revision;
+  final _Tab? workspace;
+  final ValueChanged<_Tab?> expand;
   final _Tab tab;
   final ValueChanged<_Tab> onChanged;
   final _Editor Function(Key) editor;
@@ -299,33 +305,19 @@ class _InspectorPages extends StatefulWidget {
 class _InspectorPagesState extends State<_InspectorPages> {
   final editorKey = GlobalKey<_EditorState>();
 
-  // The embedded gallery leaves the library's last content tab intact.
-  bool screenshots = false;
-
-  void select(_Tab? value) {
-    final gallery = value == null;
-    if (screenshots != gallery) setState(() => screenshots = gallery);
-    if (value != null && value != widget.tab) widget.onChanged(value);
-  }
-
   @override
   Widget build(BuildContext context) {
     final row = widget.row;
-    final library = widget.library;
     final editor = widget.editor(editorKey);
     final mods = row.supportsMods;
     final resources = mods && widget.tab != _Tab.packs ? _Tab.mods : _Tab.packs;
-    final active = screenshots
-        ? null
-        : widget.tab == _Tab.mods
-        ? resources
-        : widget.tab;
+    final active = widget.tab == _Tab.mods ? resources : widget.tab;
     final tabs = [
       (_Tab.settings, t.common.settings, Tabler.settings),
       (resources, t.library.packs, Tabler.stack2),
       (_Tab.worlds, t.library.worlds, Tabler.deviceFloppy),
       (_Tab.logs, t.library.logs, Tabler.terminal),
-      (null, t.common.screenshots, Tabler.photo),
+      (_Tab.photos, t.common.screenshots, Tabler.photo),
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -341,7 +333,7 @@ class _InspectorPagesState extends State<_InspectorPages> {
                   child: ConnectedButton(
                     selected: active == value,
                     first: value == _Tab.settings,
-                    last: value == null,
+                    last: value == _Tab.photos,
                     outer: 19,
                     inner: 6,
                     background: context.colorScheme.choiceFill(
@@ -349,7 +341,7 @@ class _InspectorPagesState extends State<_InspectorPages> {
                       solid: true,
                     ),
                     semanticLabel: label,
-                    onTap: () => select(value),
+                    onTap: () => widget.onChanged(value),
                     builder: (color) => SizedBox(
                       height: 38,
                       child: Center(
@@ -368,56 +360,22 @@ class _InspectorPagesState extends State<_InspectorPages> {
               (_Tab.packs, t.library.packs),
             ],
             value: resources,
-            onChanged: select,
+            onChanged: widget.onChanged,
           ),
         Expanded(
           child: IndexedStack(
-            index: active?.index ?? _Tab.values.length,
+            index: active == _Tab.settings ? 0 : 1,
             children: [
               editor,
-              if (mods)
-                ModsPanel(
-                  key: ValueKey(('mods', row.id, library.modRevision)),
-                  submit: library.submit,
-                  visible: library.visible && active == _Tab.mods,
-                  instance: row,
-                  preview: _preview,
-                  locked: library.locked,
-                )
-              else
-                const SizedBox.shrink(),
-              if (active == _Tab.logs)
-                _Logs(
-                  key: ValueKey((row.id, library.modRevision)),
+              if (active != _Tab.settings)
+                _InspectorSummary(
                   row: row,
-                  locked: library.locked,
-                  submit: library.submit,
-                )
-              else
-                const SizedBox.shrink(),
-              if (active == _Tab.worlds)
-                _Worlds(
-                  key: ValueKey(('worlds', row.id)),
-                  row: row,
-                  rows: library.rows,
-                  locked: library.locked,
-                )
-              else
-                const SizedBox.shrink(),
-              if (active == _Tab.packs)
-                _Packs(key: ValueKey(row.id), row: row, locked: library.locked)
-              else
-                const SizedBox.shrink(),
-              if (screenshots)
-                _Gallery(
-                  row: row,
-                  onCover: (path) async {
-                    await editorKey.currentState!.applyCover(row, path);
-                    if (mounted) editor.onCover();
-                  },
-                )
-              else
-                const SizedBox.shrink(),
+                  tab: active,
+                  revision: widget.revision,
+                  expanded: widget.workspace == active,
+                  expand: () =>
+                      widget.expand(widget.workspace == active ? null : active),
+                ),
             ],
           ),
         ),

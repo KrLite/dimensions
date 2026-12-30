@@ -9,11 +9,18 @@ class _LibraryToolbar extends StatelessWidget {
     required VoidCallback toggleArchive,
     required bool selecting,
     required VoidCallback? toggleSelect,
+    required VoidCallback? trash,
   }) => _LibraryToolbar(
     sections: sections,
     grid: grid,
     toggleGrid: toggleGrid,
     buttons: [
+      if (trash != null)
+        IconButton(
+          tooltip: t.library.trash,
+          icon: const GlyphIcon(Tabler.trash, size: 20),
+          onPressed: trash,
+        ),
       IconButton(
         tooltip: archived ? t.common.allInstances : t.library.archived,
         icon: GlyphIcon(archived ? Tabler.arrowLeft : Tabler.archive, size: 20),
@@ -380,13 +387,14 @@ class _LibraryCanvas extends StatefulWidget {
     required this.section,
     required this.archived,
     required this.inspector,
+    this.workspace,
     required this.controls,
     required this.actions,
     required this.child,
   });
 
   final bool archived;
-  final Widget? inspector, actions;
+  final Widget? inspector, actions, workspace;
   final Widget controls, child;
   final ResourceKind section;
 
@@ -527,7 +535,7 @@ class _LibraryCanvasState extends State<_LibraryCanvas>
         final width = bounds.maxWidth;
         final height = bounds.maxHeight - 16;
         final narrow = width < 576;
-        final panel = narrow ? width : (width - 258).clamp(330.0, 440.0);
+        final panel = narrow ? width : (width - 380).clamp(330.0, 440.0);
         final inspector = content == null
             ? null
             : ExcludeFocus(
@@ -554,7 +562,7 @@ class _LibraryCanvasState extends State<_LibraryCanvas>
               );
         return AnimatedBuilder(
           animation: split,
-          child: body,
+          child: _InspectorDeck(library: body, page: widget.workspace),
           builder: (context, child) {
             final inset = reduced
                 ? (widget.inspector == null ? 0.0 : 1.0)
@@ -590,7 +598,10 @@ class _LibraryCanvasState extends State<_LibraryCanvas>
                   Positioned(
                     left: reduced ? 0 : (inset - 1) * (panel + 16),
                     top: 0,
-                    child: inspector,
+                    child: Offstage(
+                      offstage: narrow && widget.workspace != null,
+                      child: inspector,
+                    ),
                   ),
               ],
             );

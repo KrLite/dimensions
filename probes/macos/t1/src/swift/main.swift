@@ -55,7 +55,7 @@ final class ProbeDelegate: NSObject, NSApplicationDelegate {
     private var tabs: NSSegmentedControl!
     private var statusLabel: NSTextField!
     private var generationLabel: NSTextField!
-    #if T1_MINECRAFT
+    #if T1_MINECRAFT && !T1_LOCAL
     private lazy var signIn = NSButton(title: "使用 Microsoft 登录并启动", target: self, action: #selector(authorizeGame))
 
     @objc private func authorizeGame() {
@@ -106,7 +106,7 @@ final class ProbeDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async { self?.activateExplicitSelection(request, click: click) }
         }
         server.start()
-        #if T1_MINECRAFT
+        #if T1_MINECRAFT && !T1_LOCAL
         statusLabel.stringValue = "Minecraft 1.21.11 (Fabric)"
         #else
         startGame(input: nil)
@@ -118,7 +118,9 @@ final class ProbeDelegate: NSObject, NSApplicationDelegate {
     private func startGame(input: FileHandle?) {
         do {
             #if T1_MINECRAFT
+            #if !T1_LOCAL
             guard let input else { return }
+            #endif
             gameProcess = try Minecraft().process(input: input, port: server.port, attempt: attempt, nonce: nonce)
             try gameProcess.run()
             #else
@@ -154,7 +156,11 @@ final class ProbeDelegate: NSObject, NSApplicationDelegate {
             backing: .buffered,
             defer: false
         )
+        #if T1_LOCAL
+        window.title = "Dimensions T1 — 本地离线账户"
+        #else
         window.title = "Dimensions T1 Native Host"
+        #endif
         window.center()
         window.minSize = NSSize(width: 640, height: 360)
 
@@ -186,8 +192,10 @@ final class ProbeDelegate: NSObject, NSApplicationDelegate {
         content.translatesAutoresizingMaskIntoConstraints = false
         #if T1_MINECRAFT
         let contentLabel = NSTextField(wrappingLabelWithString: "在游戏标题或暂停菜单中选择“返回启动器”。")
+        #if !T1_LOCAL
         signIn.translatesAutoresizingMaskIntoConstraints = false
         content.contentView?.addSubview(signIn)
+        #endif
         #else
         let contentLabel = NSTextField(wrappingLabelWithString: configuration.glfw
             ? "Use Return to Launcher or F6 in the game window."
@@ -205,7 +213,7 @@ final class ProbeDelegate: NSObject, NSApplicationDelegate {
             contentLabel.centerYAnchor.constraint(equalTo: content.contentView!.centerYAnchor)
         ])
 
-        #if T1_MINECRAFT
+        #if T1_MINECRAFT && !T1_LOCAL
         NSLayoutConstraint.activate([
             signIn.leadingAnchor.constraint(equalTo: contentLabel.leadingAnchor),
             signIn.topAnchor.constraint(equalTo: contentLabel.bottomAnchor, constant: 12)

@@ -14,22 +14,50 @@ BUILD="$ROOT/build"
 mkdir -p "$BUILD"
 WORK=$(mktemp -d "$BUILD/entry.XXXXXXXX")
 trap 'rm -rf "$WORK"' EXIT
-APP="$WORK/Dimensions T1 Minecraft.app"
+NAME='Dimensions T1 Minecraft'
+ID=kr.dimensions.t1.minecraft
+FLAGS=(-D T1_MINECRAFT)
+case "${2:-}" in
+    --local) NAME="$NAME Local"; ID="$ID.local"; FLAGS+=(-D T1_LOCAL) ;;
+    '') ;;
+    *) echo 'Expected --local or no second argument' >&2; exit 2 ;;
+esac
+APP="$WORK/$NAME.app"
 BIN="$APP/Contents/MacOS"
 RES="$APP/Contents/Resources"
 mkdir -p "$BIN" "$RES"/{classes,mods,assets/indexes} "$WORK/auth/microsoft"
 
-# Compile exactly the existing OAuth and ownership checks, without the account store.
-cp "$SRC/Cargo.toml.in" "$WORK/auth/Cargo.toml"
-cp "$REPO/Cargo.lock" "$SRC/sign_in.rs" "$CORE/src/microsoft.rs" "$WORK/auth/"
-cp "$CORE/src/microsoft/"{diagnostics,http_tests}.rs "$WORK/auth/microsoft/"
-export CARGO_TARGET_DIR="$BUILD/auth-target"
-(cd "$WORK/auth" && cargo test --offline --quiet && cargo build --locked --offline --quiet)
+if [[ ${2:-} == --local ]]; then
+    cp "$REPO/Cargo.lock" "$SRC/local.rs" "$WORK/auth/"
+    cat > "$WORK/auth/Cargo.toml" <<TOML
+[package]
+name = "t1-local"
+version = "0.1.0"
+edition = "2024"
+[workspace]
+[lib]
+crate-type = ["staticlib"]
+path = "local.rs"
+[dependencies]
+dimensions-core = { path = "$CORE" }
+TOML
+    export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$BUILD/auth-target}
+    (cd "$WORK/auth" && cargo test --offline --quiet && cargo build --locked --offline --quiet)
+    AUTH="$CARGO_TARGET_DIR/debug/libt1_local.a"
+else
+    # Compile exactly the existing OAuth and ownership checks, without the account store.
+    cp "$SRC/Cargo.toml.in" "$WORK/auth/Cargo.toml"
+    cp "$REPO/Cargo.lock" "$SRC/sign_in.rs" "$CORE/src/microsoft.rs" "$WORK/auth/"
+    cp "$CORE/src/microsoft/"{diagnostics,http_tests}.rs "$WORK/auth/microsoft/"
+    export CARGO_TARGET_DIR="$BUILD/auth-target"
+    (cd "$WORK/auth" && cargo test --offline --quiet && cargo build --locked --offline --quiet)
+    AUTH="$CARGO_TARGET_DIR/debug/libt1_sign_in.a"
+fi
 "$ROOT/compile.sh"
 cp "$BUILD/libT1Activation.dylib" "$RES/"
-xcrun swiftc -O -D T1_MINECRAFT -import-objc-header "$SRC/SignIn.h" -framework AppKit -framework Security \
+xcrun swiftc -O "${FLAGS[@]}" -import-objc-header "$SRC/SignIn.h" -framework AppKit -framework Security \
     -framework SystemConfiguration "$ROOT/src/swift/ProtocolHost.swift" "$SRC/Minecraft.swift" \
-    "$ROOT/src/swift/main.swift" "$CARGO_TARGET_DIR/debug/libt1_sign_in.a" -o "$BIN/T1Host"
+    "$ROOT/src/swift/main.swift" "$AUTH" -o "$BIN/T1Host"
 javac --release 21 -d "$RES/classes" "$CORE/java/AuthenticatedLaunch.java" "$SRC/MinecraftBootstrap.java"
 
 # Pin the complete ordered 1.21.11 macOS arm64 / Loader 0.20.1 classpath, not arbitrary cache contents.
@@ -56,15 +84,16 @@ api() {
 api fabric-api-base 1.0.5+4ebb5c083e 555b845e5ea7141b01bef15460980659d94f16f7
 api fabric-lifecycle-events-v1 2.6.15+4ebb5c083e 40e1f2b9098d25b11eeca625289119f8864ed2b3
 api fabric-screen-api-v1 3.1.7+4ebb5c083e 955e25069d767cc5e3030dd564001cd50ef6c37c
+api fabric-resource-loader-v1 1.0.11+41ac47f03e b06e544d44b73fb3797fe315f8cf4e54e1abff99
 cp "$ROOT/fabric/build/libs/dimensions-t1-navigation-1.0.0.jar" mods/
 jlink --add-modules java.se,jdk.unsupported,jdk.crypto.ec,jdk.management,jdk.naming.dns,jdk.zipfs,jdk.net,jdk.jfr,jdk.security.auth \
     --strip-debug --no-header-files --no-man-pages --output "$RES/runtime"
-cat > "$APP/Contents/Info.plist" <<'PLIST'
+cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>T1Host</string>
-<key>CFBundleIdentifier</key><string>kr.dimensions.t1.minecraft</string>
-<key>CFBundleName</key><string>Dimensions T1 Minecraft</string>
+<key>CFBundleIdentifier</key><string>$ID</string>
+<key>CFBundleName</key><string>$NAME</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
@@ -74,4 +103,4 @@ PLIST
 cd "$BUILD"
 if [[ -d "${APP##*/}" ]]; then mv "${APP##*/}" "$WORK/previous.app"; fi
 mv "$APP" .
-printf 'Local sign-in entry: %s/%s\n' "$BUILD" "${APP##*/}"
+printf 'Local app: %s/%s\n' "$BUILD" "${APP##*/}"

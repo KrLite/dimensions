@@ -27,7 +27,24 @@ struct Minecraft {
         try fm.createDirectory(at: temp, withIntermediateDirectories: false)
         try fm.copyItem(at: resources.appendingPathComponent("mods"), to: mods)
         let process = Process()
+        #if T1_LOCAL
+        // sandbox-exec replaces itself, so Java still has the Swift host as its direct parent.
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
+        var policy = """
+        (version 1)
+        (allow default)
+        (deny network-outbound (remote ip "*:*"))
+        """
+        var input: FileHandle?
+        if port != 0 {
+            policy += "\n(allow network-outbound (remote ip \"localhost:\(port)\"))"
+            let fd = t1_local_account(game.appendingPathComponent("account").path)
+            guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
+            input = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        }
+        #else
         process.executableURL = java
+        #endif
         process.currentDirectoryURL = game
         process.environment = ["HOME": game.path, "TMPDIR": temp.path, "PATH": "/usr/bin:/bin"]
         process.standardInput = input ?? FileHandle.nullDevice
@@ -42,6 +59,9 @@ struct Minecraft {
             process.standardOutput = FileHandle.nullDevice
             process.standardError = FileHandle.nullDevice
         }
+        #if T1_LOCAL
+        args.append("-Dt1.local=true")
+        #endif
         args += ["-cp", classpath, "MinecraftBootstrap"]
         if input == nil {
             args.append("--preflight")
@@ -50,7 +70,19 @@ struct Minecraft {
                      "--assetsDir", resources.appendingPathComponent("assets").path,
                      "--assetIndex", "29", "--width", "980", "--height", "600"]
         }
+        #if T1_LOCAL
+        if input != nil {
+            args += ["--disableMultiplayer", "--disableChat"]
+            let output = game.appendingPathComponent("local.log")
+            guard fm.createFile(atPath: output.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
+            let log = try FileHandle(forWritingTo: output)
+            process.standardOutput = log
+            process.standardError = log
+        }
+        process.arguments = ["-p", policy, java.path] + args
+        #else
         process.arguments = args
+        #endif
         return process
     }
 

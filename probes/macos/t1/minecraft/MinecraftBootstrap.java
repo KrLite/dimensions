@@ -28,8 +28,11 @@ public final class MinecraftBootstrap {
             System.out.println("Java 21, Fabric Knot, Minecraft client, GLFW, Mixin and launch wrapper ready");
             return;
         }
-        var game = new ArrayList<>(List.of(MAIN, "--username", field(16), "--uuid", field(32),
-                "--clientId", field(36), "--userType", "msa"));
+        var game = new ArrayList<>(List.of(MAIN, "--username", field(16), "--uuid", field(32)));
+        if (!Boolean.getBoolean("t1.local")) {
+            game.addAll(List.of("--clientId", field(36)));
+        }
+        game.addAll(List.of("--userType", "msa"));
         game.addAll(List.of(args));
         AuthenticatedLaunch.main(game.toArray(String[]::new));
     }

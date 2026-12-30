@@ -15,6 +15,7 @@ dependencies {
     modImplementation 'net.fabricmc:fabric-loader:0.20.1'
     modImplementation 'net.fabricmc.fabric-api:fabric-screen-api-v1:3.1.7+4ebb5c083e'
     modImplementation 'net.fabricmc.fabric-api:fabric-lifecycle-events-v1:2.6.15+4ebb5c083e'
+    modRuntimeOnly 'net.fabricmc.fabric-api:fabric-resource-loader-v1:1.0.11+41ac47f03e'
     testImplementation 'org.junit.jupiter:junit-jupiter:5.12.2'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.12.2'
 }

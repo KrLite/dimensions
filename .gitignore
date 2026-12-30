@@ -1,2 +1,3 @@
 /target/
+/probes/macos/*/build/
 .DS_Store

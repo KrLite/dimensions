@@ -33,7 +33,8 @@ public final class NavigationClient implements ClientModInitializer {
 
         boolean available = peer.available();
         if (!available && screen.getFocused() instanceof ReturnButton) screen.setFocused(null);
-        ReturnButton.sync(Screens.getButtons(screen), screen.width, available,
+        ReturnButton.sync(Screens.getButtons(screen), screen.width, screen.height, available,
+                screen instanceof PauseScreen,
                 () -> peer.requestReturn(() -> client.screen == screen && client.isWindowActive()));
     }
 }

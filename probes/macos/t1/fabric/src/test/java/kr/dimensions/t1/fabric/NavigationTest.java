@@ -27,26 +27,62 @@ final class NavigationTest {
         var presses = new AtomicInteger();
         Button other = Button.builder(Component.translatable("dimensions_t1.return"), b -> fail()).build();
         buttons.add(other);
-        ReturnButton.sync(buttons, 400, false, presses::incrementAndGet);
+        ReturnButton.sync(buttons, 400, 240, false, false, presses::incrementAndGet);
         assertEquals(List.of(other), buttons);
-        ReturnButton.sync(buttons, 400, true, presses::incrementAndGet);
+        ReturnButton.sync(buttons, 400, 240, true, false, presses::incrementAndGet);
         ReturnButton button = assertInstanceOf(ReturnButton.class, buttons.getLast());
         int x = button.getX();
-        ReturnButton.sync(buttons, 480, true, presses::incrementAndGet);
+        ReturnButton.sync(buttons, 480, 240, true, false, presses::incrementAndGet);
         assertEquals(List.of(other, button), buttons);
         assertEquals(x + 80, button.getX());
         var enter = new KeyEvent(257, 0, 0);
         button.onPress(enter);
         assertEquals(1, presses.get());
-        ReturnButton.sync(buttons, 480, false, presses::incrementAndGet);
+        ReturnButton.sync(buttons, 480, 240, false, false, presses::incrementAndGet);
         assertEquals(List.of(other), buttons);
         button.onPress(enter);
         assertEquals(1, presses.get());
-        ReturnButton.sync(buttons, 480, true, presses::incrementAndGet);
+        ReturnButton.sync(buttons, 480, 240, true, false, presses::incrementAndGet);
         assertNotSame(button, buttons.getLast());
         buttons.clear();
-        ReturnButton.sync(buttons, 480, true, presses::incrementAndGet);
+        ReturnButton.sync(buttons, 480, 240, true, false, presses::incrementAndGet);
         assertEquals(1, buttons.size());
+    }
+
+    @Test void pauseButtonFollowsMenuAndAvoidsModControls() {
+        var buttons = new ArrayList<AbstractWidget>();
+        Button menuLast = Button.builder(Component.literal("Disconnect"), b -> fail())
+                .bounds(111, 168, 204, 20).build();
+        Button modControl = Button.builder(Component.literal("A very long translated control label"), b -> fail())
+                .bounds(153, 192, 30, 20).build();
+        buttons.add(menuLast);
+        buttons.add(modControl);
+
+        ReturnButton.sync(buttons, 427, 240, true, true, () -> {});
+        ReturnButton button = assertInstanceOf(ReturnButton.class, buttons.getLast());
+        assertAll(
+                () -> assertEquals(153, button.getX()),
+                () -> assertEquals(216, button.getY()),
+                () -> assertEquals(120, button.getWidth()));
+
+        ReturnButton.sync(buttons, 427, 240, true, true, () -> {});
+        assertSame(button, buttons.getLast());
+        assertEquals(3, buttons.size());
+
+        Button blocker = Button.builder(Component.literal("Mod footer"), b -> fail())
+                .bounds(153, 216, 30, 20).build();
+        buttons.add(blocker);
+        ReturnButton.sync(buttons, 427, 240, true, true, () -> {});
+        assertEquals(List.of(menuLast, modControl, blocker), buttons);
+        button.onPress(new KeyEvent(257, 0, 0));
+
+        buttons.remove(modControl);
+        buttons.remove(blocker);
+        menuLast.setX((854 - menuLast.getWidth()) / 2);
+        ReturnButton.sync(buttons, 854, 480, true, true, () -> {});
+        ReturnButton scaled = assertInstanceOf(ReturnButton.class, buttons.getLast());
+        assertEquals((854 - 120) / 2, scaled.getX());
+        assertEquals(192, scaled.getY());
     }
 
     @Test void absentOrInvalidHostDoesNotStartNavigation() {

@@ -168,9 +168,9 @@ class _DrawerEdgeState extends State<_DrawerEdge> {
     return false;
   }
 
-  // Flatten both ends of the ramp. Keep the title legible without a solid
-  // strip, and let the tail disappear well below the toolbar's hit area.
-  static double _opacity(double t) {
+  // Preserve the long soft tail, but keep moving text off the title baseline.
+  static double _opacity(double position) {
+    final t = ((position - .36) / .64).clamp(0.0, 1.0);
     final smooth = t * t * (3 - 2 * t);
     return 1 - smooth * smooth;
   }
@@ -369,6 +369,22 @@ class _WorkspaceDeck extends StatelessWidget {
 }
 
 class _LibrarySearch extends ChangeNotifier {
+  _LibrarySearch(this.request);
+  final VoidCallback request;
+  ResourceKind _section = ResourceKind.instances;
+
+  String get label => switch (_section) {
+    ResourceKind.instances => t.library.searchInstances,
+    ResourceKind.worlds => t.resources.searchWorlds,
+    ResourceKind.servers => t.resources.searchServers,
+  };
+
+  void select(ResourceKind value) {
+    if (_section == value) return;
+    _section = value;
+    notifyListeners();
+  }
+
   final controller = TextEditingController();
   final focus = FocusNode();
   bool _expanded = false;
@@ -647,7 +663,7 @@ class _TitleActions extends StatelessWidget {
             height: height,
             controller: search.controller,
             focusNode: search.focus,
-            hintText: t.library.searchInstances,
+            hintText: search.label,
             autocorrect: false,
           ),
         );
@@ -903,9 +919,9 @@ class _TitleSearchField extends StatelessWidget {
             grouped: true,
             size: TonalButtonSize.section,
             child: IconButton(
-              tooltip: t.library.searchInstances,
+              tooltip: search.label,
               icon: _reveal(frame.glyph, const GlyphIcon(Tabler.search)),
-              onPressed: search.open,
+              onPressed: search.request,
             ),
           ),
         ),

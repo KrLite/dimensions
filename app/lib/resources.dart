@@ -82,9 +82,12 @@ extension _ResourceViews on _LibraryState {
     } catch (e) {
       if (mounted && request == catalogRequest) {
         updateCatalog(() {
-          catalogError = _message(e);
+          if (catalog == null) catalogError = _message(e);
           loadingCatalog = false;
         });
+        if (catalog != null && widget.visible && !instances) {
+          await widget.guard(() => Future.error(e));
+        }
       }
     }
   }
@@ -276,53 +279,35 @@ extension _ResourceViews on _LibraryState {
             ),
       controls: controls,
       actions: actions,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (catalogError != null)
-            Text(
-              catalogError!,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: context.colorScheme.error),
+      child: groups.isEmpty
+          ? EmptyState(
+              rows.isNotEmpty
+                  ? t.resources.noMatches
+                  : worlds
+                  ? t.resources.noWorlds
+                  : t.resources.noServers,
+              icon: rows.isNotEmpty ? Tabler.search : Tabler.world,
+            )
+          : _CatalogGroups<T>(
+              list: list,
+              scroll: scroll,
+              grid: grid,
+              visible: widget.visible,
+              rows: rows,
+              groups: groups.values.toList(growable: false),
+              names: names,
+              id: id,
+              tile: (item) => _CatalogTile(
+                grid: grid,
+                selected: item == chosen,
+                title: title(item),
+                subtitle: subtitle(item),
+                icon: icon(item, grid ? 72 : 42),
+                onChoose: () => choose(item),
+                onMenu: (position) =>
+                    resourceMenu(item, names, position, () => choose(item)),
+              ),
             ),
-          Expanded(
-            child: groups.isEmpty
-                ? EmptyState(
-                    rows.isNotEmpty
-                        ? t.resources.noMatches
-                        : worlds
-                        ? t.resources.noWorlds
-                        : t.resources.noServers,
-                    icon: rows.isNotEmpty ? Tabler.search : Tabler.world,
-                  )
-                : _CatalogGroups<T>(
-                    list: list,
-                    scroll: scroll,
-                    grid: grid,
-                    visible: widget.visible,
-                    rows: rows,
-                    groups: groups.values.toList(growable: false),
-                    names: names,
-                    id: id,
-                    tile: (item) => _CatalogTile(
-                      grid: grid,
-                      selected: item == chosen,
-                      title: title(item),
-                      subtitle: subtitle(item),
-                      icon: icon(item, grid ? 72 : 42),
-                      onChoose: () => choose(item),
-                      onMenu: (position) => resourceMenu(
-                        item,
-                        names,
-                        position,
-                        () => choose(item),
-                      ),
-                    ),
-                  ),
-          ),
-        ],
-      ),
     );
   }
 }

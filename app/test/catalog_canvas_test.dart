@@ -661,6 +661,8 @@ void main() {
     api.error = 'Refresh failed';
     await tap(tester, find.byTooltip(t.common.refresh));
     expect(find.text(api.error!), findsOneWidget);
+    await tap(tester, find.byTooltip(t.common.close));
+    expect(find.text(api.error!), findsNothing);
     expect(find.text(t.resources.restoreBackup).hitTestable(), findsOneWidget);
   });
 }

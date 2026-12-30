@@ -12,7 +12,7 @@
   "archive": "Archive",
   "archiveInstance": "Archive Instance",
   "archived": "Archived",
-  "backupSummary": "${fileCount: int} files · ${size: String}",
+  "backupSummary": "${fileCount: int} files (${size: String})",
   "backups": "Backups",
   "backToLibrary": "Back to Library",
   "openLogs": "View Full Log",

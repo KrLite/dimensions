@@ -668,7 +668,7 @@ class _Translations$library$zh implements Translations$library$en {
   String get archived => '已归档';
   @override
   String backupSummary({required int fileCount, required String size}) =>
-      '${fileCount} 个文件 · ${size}';
+      '${fileCount} 个文件（${size}）';
   @override
   String get backups => '备份';
   @override

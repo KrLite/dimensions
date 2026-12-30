@@ -334,7 +334,7 @@ class _Review extends StatelessWidget {
             _ReviewItem(
               title: backup.loader.isEmpty
                   ? backup.version
-                  : '${backup.version} · ${backup.loader}',
+                  : '${backup.version} (${backup.loader})',
               description: t.library.backupSummary(
                 fileCount: backup.fileCount,
                 size: _fileSize(backup.totalBytes),

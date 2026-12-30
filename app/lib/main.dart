@@ -330,7 +330,9 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
 
   final modRevision = <String, int>{};
   final libraryKey = GlobalKey<_LibraryState>();
-  final librarySearch = _LibrarySearch();
+  late final librarySearch = _LibrarySearch(
+    () => libraryKey.currentState?.find(),
+  );
   final projectsKey = GlobalKey<_ProjectsState>();
   late bool openedGradle = false;
   void repaired(String id) =>

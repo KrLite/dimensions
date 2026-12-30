@@ -39,7 +39,7 @@ class _AddActions extends StatelessWidget {
           )
         : FilledButton(
             onPressed: () => add(_SourceAction.create),
-            child: Text(t.common.newInstance),
+            child: Text(t.common.newInstance, maxLines: 1, softWrap: false),
           );
     Widget menu(BuildContext context) => PopupMenu(
       items: [
@@ -287,6 +287,7 @@ class _LibraryState extends State<_Library> {
     searchFocus.unfocus();
     setState(() {
       section = next;
+      widget.search.select(next);
       widget.resources.show(next);
       compactResource = false;
       inspectorOpen = false;
@@ -370,9 +371,12 @@ class _LibraryState extends State<_Library> {
     super.didUpdateWidget(oldWidget);
     if (widget.visible && !oldWidget.visible) {
       section = widget.resources.section ?? section;
-      if (search.text != listState.query) {
+      if (search.text != listState.query || widget.search._section != section) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && widget.visible) search.text = listState.query;
+          if (mounted && widget.visible) {
+            widget.search.select(section);
+            search.text = listState.query;
+          }
         });
       }
       if (instances && listState.selection.isNotEmpty) {

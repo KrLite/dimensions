@@ -12,7 +12,7 @@
   "archive": "归档",
   "archiveInstance": "归档实例",
   "archived": "已归档",
-  "backupSummary": "${fileCount: int} 个文件 · ${size: String}",
+  "backupSummary": "${fileCount: int} 个文件（${size: String}）",
   "backups": "备份",
   "backToLibrary": "返回资源库",
   "openLogs": "查看完整日志",

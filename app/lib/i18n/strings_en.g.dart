@@ -825,9 +825,9 @@ class Translations$library$en {
   /// en: 'Archived'
   String get archived => 'Archived';
 
-  /// en: '${fileCount: int} files · ${size: String}'
+  /// en: '${fileCount: int} files (${size: String})'
   String backupSummary({required int fileCount, required String size}) =>
-      '${fileCount} files · ${size}';
+      '${fileCount} files (${size})';
 
   /// en: 'Backups'
   String get backups => 'Backups';

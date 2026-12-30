@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:dimensions/accent.dart';
+import 'package:dimensions/app_icon.dart';
 import 'package:dimensions/app_theme.dart';
 import 'package:dimensions/main.dart' show DimensionsApp, Workspace;
 import 'package:dimensions/pending_writes.dart';
@@ -9,6 +11,7 @@ import 'package:dimensions/strings.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import 'ply_checkpoint.dart';
@@ -212,8 +215,35 @@ void main() {
       await tester.pumpAndSettle();
       expect(bridge.patches.last.customHue, 180);
       expect(primary(), preview);
+      Color customFill() => tester
+          .widgetList<DecoratedBox>(
+            find.descendant(
+              of: find.byTooltip(t.preferences.accentCustom),
+              matching: find.byType(DecoratedBox),
+            ),
+          )
+          .map((box) => box.decoration)
+          .whereType<BoxDecoration>()
+          .lastWhere((d) => d.shape == BoxShape.circle)
+          .color!;
+      expect(customFill(), accentAt(180));
+      expect(
+        tester
+            .widgetList<AppIconPreview>(find.byType(AppIconPreview))
+            .map((item) => item.seed),
+        everyElement(accentAt(180)),
+      );
+      expect(
+        find.descendant(
+          of: find.byTooltip(t.preferences.accentCustom),
+          matching: find.byType(GlyphIcon),
+        ),
+        findsOneWidget,
+      );
       await plyCheckpoint('custom hue');
       await choose(t.preferences.accentPurple);
+      expect(customFill(), isNot(accentAt(180)));
+      await plyCheckpoint('default purple');
       expect(bridge.patches.last.customHue, isNull);
       expect(primary(), purple);
       await choose(t.preferences.accentCustom);

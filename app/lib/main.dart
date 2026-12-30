@@ -19,6 +19,7 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import 'accent.dart';
+import 'app_icon.dart';
 import 'app_theme.dart';
 import 'edge_fade.dart';
 import 'empty_state.dart';
@@ -253,7 +254,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   bool checkingSessions = false;
   static const _titlebar = MethodChannel('dev.krlite.dimensions/titlebar');
 
-  String? _appliedIcon = Platform.isLinux ? null : 'obsidian';
+  final _icon = AppIconController();
 
   @override
   void didChangePlatformBrightness() => _syncAppIcon();
@@ -265,18 +266,15 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   void _syncAppIcon() {
     final config = _preferences.value;
     if (config == null) return;
-    final icon = _activeAppIcon(
-      config,
-      WidgetsBinding.instance.platformDispatcher.platformBrightness,
-    );
-    if (icon == _appliedIcon) return;
-    _appliedIcon = icon;
     unawaited(
-      _applyAppIcon(icon).catchError((Object e) {
-        if (!mounted || _appliedIcon != icon) return;
-        _appliedIcon = null;
-        setState(() => error = _message(e));
-      }),
+      _icon
+          .update(
+            config,
+            WidgetsBinding.instance.platformDispatcher.platformBrightness,
+          )
+          .catchError((Object e) {
+            if (mounted) setState(() => error = _message(e));
+          }),
     );
   }
 
@@ -379,6 +377,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   @override
   void dispose() {
     _preferences.removeListener(_syncAppIcon);
+    _icon.dispose();
     WidgetsBinding.instance.removeObserver(this);
     if (Platform.isMacOS) _titlebar.setMethodCallHandler(null);
     gameWatch?.cancel();

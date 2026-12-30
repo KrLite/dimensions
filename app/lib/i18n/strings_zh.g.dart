@@ -1115,7 +1115,7 @@ class _Translations$preferences$zh implements Translations$preferences$en {
   @override
   String get accent => '主题色';
   @override
-  String get accentPurple => 'Dimensions 紫';
+  String get accentPurple => '维度紫';
   @override
   String get accentBlue => '钴蓝';
   @override

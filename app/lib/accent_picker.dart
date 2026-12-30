@@ -72,12 +72,12 @@ class _AccentPicker extends StatelessWidget {
                           child: DecoratedBox(
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              color: option.hue == null
+                              color: option == Accent.custom && !custom
                                   ? colors.onSurface.withValues(alpha: .12)
-                                  : accentAt(option.hue!),
+                                  : accentAt(option.hue ?? hue),
                             ),
                             child: Center(
-                              child: option == Accent.custom
+                              child: option == Accent.custom && !custom
                                   ? GlyphIcon(
                                       const Glyph([
                                         GlyphPath(

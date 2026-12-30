@@ -850,24 +850,6 @@ class _NetworkOptionsState extends State<_NetworkOptions> {
   );
 }
 
-String _activeAppIcon(AppSettings config, Brightness system) =>
-    config.appearance == 'system' &&
-        config.useDarkAppIcon &&
-        system == Brightness.dark
-    ? config.darkAppIcon
-    : config.appIcon;
-
-final _iconFolder = File(Platform.resolvedExecutable).parent.uri
-    .resolve(Platform.isMacOS ? '../Resources/icons/' : 'data/icons/');
-
-Future<void> _applyAppIcon(String id) async {
-  const channel = MethodChannel('dev.krlite.dimensions/icon');
-  final path = _iconFolder.resolve('$id.${Platform.isWindows ? 'ico' : 'png'}');
-  if (await channel.invokeMethod<bool>('set', path.toFilePath()) != true) {
-    throw t.preferences.iconChangeFailed;
-  }
-}
-
 class _AppIconPicker extends StatelessWidget {
   const _AppIconPicker({
     required this.title,
@@ -961,12 +943,9 @@ class _AppIconPicker extends StatelessWidget {
                                   : null,
                               child: AspectRatio(
                                 aspectRatio: 1,
-                                child: Image.file(
-                                  File.fromUri(
-                                    _iconFolder.resolve('${entry.key}.png'),
-                                  ),
-                                  cacheWidth: 128,
-                                  excludeFromSemantics: true,
+                                child: AppIconPreview(
+                                  block: entry.key,
+                                  seed: _currentSeed(_preferences.value),
                                 ),
                               ),
                             ),

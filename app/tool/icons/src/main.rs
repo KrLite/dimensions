@@ -19,7 +19,7 @@ const BLOCKS: [(&str, u8); 8] = [
 
 type Result<T, E = Box<dyn Error>> = std::result::Result<T, E>;
 
-fn square(block: &str, base: u8, logo: &usvg::Tree) -> Result<RgbaImage> {
+fn background(block: &str, base: u8) -> Result<RgbaImage> {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("blocks/{block}.png"));
     let mut texture = image::open(source)?.into_rgba8();
     for pixel in texture.pixels_mut() {
@@ -27,15 +27,17 @@ fn square(block: &str, base: u8, logo: &usvg::Tree) -> Result<RgbaImage> {
             *channel = channel.midpoint(base);
         }
     }
-    let mut icon = imageops::resize(&texture, SIZE, SIZE, imageops::Nearest);
+    Ok(imageops::resize(&texture, SIZE, SIZE, imageops::Nearest))
+}
+
+fn draw_mark(icon: &mut RgbaImage, logo: &usvg::Tree) {
     // The exported viewBox is already at the intended scale on a 1024 pt canvas.
     let offset = tiny_skia::Transform::from_translate(
         (SIZE as f32 - logo.size().width()) / 2.,
         (SIZE as f32 - logo.size().height()) / 2.,
     );
-    let mut canvas = tiny_skia::PixmapMut::from_bytes(&mut icon, SIZE, SIZE).unwrap();
+    let mut canvas = tiny_skia::PixmapMut::from_bytes(icon, SIZE, SIZE).unwrap();
     resvg::render(logo, offset, &mut canvas);
-    Ok(icon)
 }
 
 // Resize opaque artwork first, then antialias the platform mask at its final
@@ -53,7 +55,8 @@ fn frame(square: &RgbaImage, size: u32, inset: u32, radius: u32) -> RgbaImage {
             let alpha = (255. * (radius as f32 + 0.5 - dx.hypot(dy))) as u8;
             for i in [x, side - 1 - x] {
                 for j in [y, side - 1 - y] {
-                    tile.get_pixel_mut(i, j)[3] = alpha;
+                    let pixel = tile.get_pixel_mut(i, j);
+                    pixel[3] = pixel[3].min(alpha);
                 }
             }
         }
@@ -80,8 +83,18 @@ fn main() -> Result<()> {
         &usvg::Options::default(),
         &usvg::Resolvers::default(),
     )?;
+    // Runtime tinting uses only the mark's alpha, never the block texture.
+    let mut mark = RgbaImage::new(SIZE, SIZE);
+    draw_mark(&mut mark, &logo);
+    for pixel in mark.pixels_mut() {
+        pixel.0[..3].fill(255);
+    }
+    let runtime = preview.max(256);
+    frame(&mark, runtime, inset, radius).save(icons.join("mark.png"))?;
     for (block, base) in BLOCKS {
-        let square = square(block, base, &logo)?;
+        let mut square = background(block, base)?;
+        frame(&square, runtime, inset, radius).save(icons.join(format!("{block}-base.png")))?;
+        draw_mark(&mut square, &logo);
         let render = |size| frame(&square, size, inset, radius);
         let png = icons.join(format!("{block}.png"));
         let preview_image = render(preview);

@@ -35,6 +35,18 @@ class _InstanceGroups extends StatefulWidget {
   State<_InstanceGroups> createState() => _InstanceGroupsState();
 }
 
+// Prism interpolates RGB as well as alpha. Transparent black would darken
+// the middle of every transition between the grid and list.
+Color _tileFill(
+  ColorScheme colors, {
+  required bool selected,
+  required bool grid,
+}) {
+  if (selected) return colors.primaryContainer;
+  final block = SurfaceLevel.block.colorOf(colors);
+  return grid ? block.withValues(alpha: 0) : block;
+}
+
 class _SectionBounds {
   double top = 0, bottom = 0;
 }
@@ -1056,11 +1068,7 @@ class _TileContent extends StatelessWidget {
           : (event) => view.onInstanceMenu(row, event.globalPosition),
       child: ChoiceSurface(
         shape: AppShape.md,
-        fill: selected
-            ? colors.primaryContainer
-            : grid
-            ? const Color(0x00000000)
-            : SurfaceLevel.block.colorOf(colors),
+        fill: _tileFill(colors, selected: selected, grid: grid),
         selected: selected,
         inert: inert,
         onPressed: inert ? null : _choose,

@@ -5,7 +5,26 @@ extension _InspectorContent on _LibraryState {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     spacing: 10,
     children: [
-      _inspectorHeader(row, close),
+      _inspectorHeader(
+        cover: InstanceArt(row: row),
+        icon: Tooltip(
+          message: t.library.showOnHome,
+          child: ChoiceSurface(
+            shape: AppShape.md,
+            fill: Colors.transparent,
+            onPressed: () => widget.onHome(row),
+            child: InstanceIcon(
+              layouts[row.id]?.icon ?? 'grass',
+              size: 54,
+              preview: _preview,
+            ),
+          ),
+        ),
+        name: row.name,
+        subtitle: _description(row),
+        close: close,
+        action: _playControl(row),
+      ),
       Expanded(
         child: _InspectorPages(
           row: row,
@@ -32,11 +51,19 @@ extension _InspectorContent on _LibraryState {
     ],
   );
 
-  Widget _inspectorHeader(Instance row, VoidCallback close) => ClipRRect(
+  Widget _inspectorHeader({
+    required Widget cover,
+    required Widget icon,
+    required String name,
+    required String subtitle,
+    required VoidCallback close,
+    required Widget action,
+    Widget? status,
+  }) => ClipRRect(
     borderRadius: BorderRadius.circular(20),
     child: Stack(
       children: [
-        Positioned.fill(child: InstanceArt(row: row)),
+        Positioned.fill(child: cover),
         const Positioned.fill(
           child: DecoratedBox(
             decoration: BoxDecoration(
@@ -62,29 +89,14 @@ extension _InspectorContent on _LibraryState {
                 spacing: 10,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Tooltip(
-                    message: t.library.showOnHome,
-                    child: ChoiceSurface(
-                      shape: AppShape.md,
-                      fill: Colors.transparent,
-                      onPressed: () => widget.onHome(row),
-                      child: ClipRSuperellipse(
-                        borderRadius: AppRadius.md,
-                        child: InstanceIcon(
-                          layouts[row.id]?.icon ?? 'grass',
-                          size: 54,
-                          preview: _preview,
-                        ),
-                      ),
-                    ),
-                  ),
+                  ClipRSuperellipse(borderRadius: AppRadius.md, child: icon),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       spacing: 2,
                       children: [
                         TooltipLabel(
-                          row.name,
+                          name,
                           maxLines: 1,
                           style: Theme.of(context).displayTextStyle.copyWith(
                             fontWeight: FontWeight.bold,
@@ -92,13 +104,14 @@ extension _InspectorContent on _LibraryState {
                             color: Colors.white,
                           ),
                         ),
-                        TooltipLabel(
-                          _description(row),
-                          maxLines: 1,
-                          style: context.listSubtitleStyle.copyWith(
-                            color: Colors.white,
+                        if (subtitle != name)
+                          TooltipLabel(
+                            subtitle,
+                            maxLines: 1,
+                            style: context.listSubtitleStyle.copyWith(
+                              color: Colors.white,
+                            ),
                           ),
-                        ),
                       ],
                     ),
                   ),
@@ -113,7 +126,21 @@ extension _InspectorContent on _LibraryState {
                   ),
                 ],
               ),
-              _playControl(row),
+              if (status == null)
+                action
+              else
+                Row(
+                  spacing: 8,
+                  children: [
+                    Expanded(child: status),
+                    Flexible(
+                      child: Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: action,
+                      ),
+                    ),
+                  ],
+                ),
             ],
           ),
         ),
@@ -187,38 +214,57 @@ extension _InspectorContent on _LibraryState {
       );
     }
 
-    const outer = Radius.circular(20);
-    const inner = Radius.circular(5);
-    ButtonStyle style({required bool menu}) => ButtonStyle.from(
-      foregroundColor: const Color(0xff12132a),
-      backgroundColor: Colors.white,
-      disabledForegroundColor: const Color(0xcfffffff),
-      disabledBackgroundColor: const Color(0x903e4059),
-      shape: AppShape.of(
-        BorderRadius.horizontal(
-          left: menu ? inner : outer,
-          right: menu ? outer : inner,
+    return _launchControl(
+      label: signedIn ? t.library.play : t.common.signIn,
+      play: locked ? null : play,
+      options: options,
+      showOptions: showOptions,
+    );
+  }
+}
+
+ButtonStyle _inspectorFooterStyle(BuildContext context) => ButtonStyle.from(
+  backgroundColor: context.colorScheme.secondaryContainer,
+  foregroundColor: context.colorScheme.onSecondaryContainer,
+  padding: const EdgeInsets.symmetric(horizontal: 16),
+);
+
+Widget _launchControl({
+  required String label,
+  required VoidCallback? play,
+  required String options,
+  required void Function(BuildContext)? showOptions,
+}) {
+  final locked = play == null;
+  const outer = Radius.circular(20);
+  const inner = Radius.circular(5);
+  ButtonStyle style({required bool menu}) => ButtonStyle.from(
+    foregroundColor: const Color(0xff12132a),
+    backgroundColor: Colors.white,
+    disabledForegroundColor: const Color(0xcfffffff),
+    disabledBackgroundColor: const Color(0x903e4059),
+    shape: AppShape.of(
+      BorderRadius.horizontal(
+        left: menu ? inner : outer,
+        right: menu || showOptions == null ? outer : inner,
+      ),
+    ),
+    padding: menu ? null : const EdgeInsets.symmetric(horizontal: 16),
+  );
+  return Row(
+    key: ValueKey(locked),
+    mainAxisSize: MainAxisSize.min,
+    spacing: 2,
+    children: [
+      Flexible(
+        child: FilledButton.icon(
+          style: style(menu: false),
+          onPressed: play,
+          icon: const GlyphIcon(Tabler.playerPlayFilled, size: 15),
+          label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
         ),
       ),
-      padding: menu ? null : const EdgeInsets.symmetric(horizontal: 16),
-    );
-    return Row(
-      key: ValueKey(locked),
-      mainAxisSize: MainAxisSize.min,
-      spacing: 2,
-      children: [
-        Flexible(
-          child: FilledButton.icon(
-            style: style(menu: false),
-            onPressed: locked ? null : play,
-            icon: const GlyphIcon(Tabler.playerPlayFilled, size: 15),
-            label: Text(
-              signedIn ? t.library.play : t.common.signIn,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ),
+      if (showOptions != null)
         Builder(
           builder: (anchor) => IconButton.filled(
             style: style(menu: true),
@@ -227,9 +273,8 @@ extension _InspectorContent on _LibraryState {
             icon: const GlyphIcon(Tabler.chevronDown, size: 16),
           ),
         ),
-      ],
-    );
-  }
+    ],
+  );
 }
 
 class _InspectorPages extends StatefulWidget {

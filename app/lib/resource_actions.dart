@@ -67,15 +67,11 @@ extension _ResourceActions on _LibraryState {
           separate: true,
         ),
         if (names.length > 1)
-          item(t.resources.openWith, Tabler.folder, () async {
-            final id = await chooseDestination(
-              names,
-              t.resources.openWith,
-              initial: row.defaultInstance ?? row.instanceId,
-              action: t.resources.play,
-            );
-            if (id != null && active()) await openWorld(row, id);
-          }),
+          item(
+            t.resources.openWith,
+            Tabler.folder,
+            () => openWorldWith(row, names),
+          ),
         item(
           t.resources.backUpTo,
           Tabler.archive,
@@ -114,123 +110,173 @@ extension _ResourceActions on _LibraryState {
   Future<bool> confirmResource(String title, String message, String action) =>
       _confirmResource(context, title, message, action);
 
-  Widget heading(String name, String subtitle, Widget action) => Padding(
-    padding: const EdgeInsets.only(bottom: 16),
-    child: Row(
+  Widget _resourceInspector({
+    required String name,
+    required String subtitle,
+    required String? source,
+    required Widget icon,
+    required String primary,
+    required VoidCallback play,
+    required String alternative,
+    required VoidCallback? choose,
+    required List<Widget> settings,
+    required Widget footer,
+    Widget? status,
+  }) {
+    final instance = widget.rows.where((row) => row.id == source).firstOrNull;
+    final data = catalog;
+    final kind = section;
+    void showOptions(BuildContext anchor) {
+      _ContextAction item(String label, Glyph glyph, VoidCallback run) =>
+          _ContextAction(label, glyph, () {
+            if (anchor.mounted &&
+                mounted &&
+                widget.visible &&
+                !busy &&
+                compactResource &&
+                section == kind &&
+                identical(data, catalog)) {
+              run();
+            }
+          });
+      _openMenu(
+        anchor,
+        t.library.launchOptions,
+        (_) => PopupMenu(
+          items: [
+            item(primary, Tabler.playerPlay, play),
+            item(alternative, Tabler.folder, choose!),
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 12,
       children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 4,
-            children: [
-              Text(
-                name,
-                style: AppTextStyle.title2.of(context, emphasized: true),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-              if (name != subtitle) TooltipLabel(subtitle, maxLines: 2),
-            ],
+        _inspectorHeader(
+          cover: instance == null
+              ? ColoredBox(color: context.colorScheme.primary)
+              : InstanceArt(row: instance),
+          icon: icon,
+          name: name,
+          subtitle: subtitle,
+          status: status,
+          close: () => updateCatalog(() => compactResource = false),
+          action: _launchControl(
+            label: primary,
+            play: play,
+            options: t.library.launchOptions,
+            showOptions: choose == null ? null : showOptions,
           ),
         ),
-        action,
-        IconButton(
-          tooltip: t.common.close,
-          icon: const GlyphIcon(Tabler.x, size: 18),
-          onPressed: () => updateCatalog(() => compactResource = false),
+        Expanded(
+          child: FadedScroll(
+            child: ListView(
+              primary: false,
+              padding: EdgeInsets.zero,
+              children: settings,
+            ),
+          ),
         ),
+        footer,
       ],
-    ),
-  );
+    );
+  }
 
   Widget worldDetail(LibraryWorld world, Map<String, String> names) {
     final source = names[world.instanceId] ?? world.instanceId;
     final automatic = names[world.lastInstance] ?? source;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        heading(
-          world.name,
-          world.folder,
-          FilledButton(
-            onPressed: () => openWorld(world),
-            child: Text(t.resources.play),
-          ),
+    return _resourceInspector(
+      name: world.name,
+      subtitle: world.folder,
+      source: world.instanceId,
+      icon: _WorldIcon(world.icon, 54),
+      primary: t.resources.play,
+      play: () => openWorld(world),
+      alternative: t.resources.openWith,
+      choose: names.length > 1 ? () => openWorldWith(world, names) : null,
+      settings: [
+        _SettingsGroup(
+          children: [
+            ListRow(
+              leading: const GlyphIcon(Tabler.folder, size: 20),
+              title: Text(t.resources.storedIn),
+              subtitle: TooltipLabel(source),
+            ),
+          ],
         ),
-        Expanded(
-          child: ListView(
-            primary: false,
+        const SizedBox(height: 10),
+        AnimatedSize(
+          alignment: Alignment.topCenter,
+          duration: context.motionDuration(const Duration(milliseconds: 220)),
+          curve: Curves.easeOutCubic,
+          child: _SettingsGroup(
             children: [
-              _SettingsGroup(
-                title: t.common.world,
-                children: [
-                  ListRow(
-                    leading: const GlyphIcon(Tabler.folder),
-                    title: Text(t.resources.storedIn),
-                    subtitle: Text(source),
+              ListRow(
+                leading: const GlyphIcon(Tabler.gitBranch, size: 20),
+                title: Text(t.resources.independentWorld),
+                trailing: Switch(
+                  value: world.independent,
+                  onChanged: (value) => configure(
+                    world,
+                    value,
+                    value || world.defaultInstance == world.instanceId
+                        ? world.defaultInstance
+                        : null,
                   ),
-                  ListRow(
-                    title: Text(t.resources.independentWorld),
-                    trailing: Switch(
-                      value: world.independent,
-                      onChanged: (value) => configure(
-                        world,
-                        value,
-                        value || world.defaultInstance == world.instanceId
-                            ? world.defaultInstance
-                            : null,
-                      ),
-                    ),
-                  ),
-                  if (world.independent)
-                    _SettingMenu<String?>(
-                      title: t.resources.defaultInstance,
-                      glyph: Tabler.folder,
-                      selected: world.defaultInstance,
-                      choices: {
-                        null: t.resources.automaticInstance(
-                          automatic: automatic,
-                        ),
-                        ...names,
-                      },
-                      onChanged: (id) => configure(world, true, id),
-                    ),
-                ],
+                ),
               ),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: [
-                  if (names.length > 1)
-                    appPopup(
-                      context: context,
-                      label: t.resources.openWith,
-                      targetBuilder: (open) => TextButton(
-                        onPressed: open,
-                        child: Text(t.resources.openWith),
-                      ),
-                      popupBuilder: (_) => PopupMenu(
-                        items: [
-                          for (final instance in names.entries)
-                            PopupMenuItem(
-                              label: instance.value,
-                              onPressed: () => openWorld(world, instance.key),
-                            ),
-                        ],
-                      ),
-                    ),
-                  TextButton(
-                    onPressed: () => backup(world),
-                    child: Text(t.resources.backUpTo),
-                  ),
-                ],
-              ),
+              if (world.independent)
+                _SettingMenu<String?>(
+                  title: t.resources.defaultInstance,
+                  glyph: Tabler.box,
+                  selected: world.defaultInstance,
+                  separateFirst: true,
+                  subtitle:
+                      world.defaultInstance != null &&
+                          !names.containsKey(world.defaultInstance)
+                      ? t.resources.unavailable
+                      : null,
+                  choices: {
+                    null: t.resources.automaticInstance(automatic: automatic),
+                    ...names,
+                  },
+                  onChanged: (id) => configure(world, true, id),
+                ),
             ],
           ),
         ),
       ],
+      footer: FilledButton.icon(
+        style: _inspectorFooterStyle(context),
+        onPressed: () => backup(world),
+        icon: const GlyphIcon(Tabler.archive, size: 18),
+        label: Text(t.resources.backUpTo),
+      ),
     );
+  }
+
+  Future<void> openWorldWith(
+    LibraryWorld world,
+    Map<String, String> names,
+  ) async {
+    final data = catalog;
+    final id = await chooseDestination(
+      names,
+      t.resources.openWith,
+      initial: world.defaultInstance ?? world.instanceId,
+      action: t.resources.play,
+    );
+    if (id != null &&
+        mounted &&
+        widget.visible &&
+        worlds &&
+        !busy &&
+        identical(data, catalog)) {
+      await openWorld(world, id);
+    }
   }
 
   Future<void> configure(LibraryWorld world, bool independent, String? id) =>
@@ -364,79 +410,98 @@ extension _ResourceActions on _LibraryState {
         .where((p) => p.id == server.accountId)
         .firstOrNull;
     final sources = server.sources.map((id) => names[id]).whereType<String>();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        heading(
-          server.name,
-          server.address,
-          FilledButton(
-            onPressed: () => join(server, names),
-            child: Text(t.resources.join),
+    final style = _inspectorFooterStyle(context);
+    final status = switch (server.online) {
+      true => t.resources.online,
+      false => t.common.offline,
+      null => t.resources.statusUnknown,
+    };
+    return _resourceInspector(
+      name: server.name,
+      subtitle: server.address,
+      source: server.instanceId ?? server.sources.singleOrNull,
+      icon: const GlyphIcon(Tabler.world, color: Colors.white, size: 54),
+      status: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: DecoratedBox(
+          decoration: const ShapeDecoration(
+            color: Color(0x99000000),
+            shape: StadiumBorder(),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            child: TooltipLabel(
+              status,
+              maxLines: 1,
+              style: AppTextStyle.footnote
+                  .of(context)
+                  .copyWith(color: Colors.white),
+            ),
           ),
         ),
-        Expanded(
-          child: ListView(
-            primary: false,
-            children: [
-              _SettingsGroup(
-                title: t.resources.connection,
-                children: [
-                  ListRow(
-                    leading: const GlyphIcon(Tabler.world),
-                    title: Text(switch (server.online) {
-                      true => t.resources.online,
-                      false => t.common.offline,
-                      null => t.resources.statusUnknown,
-                    }),
-                  ),
-                  ListRow(
-                    leading: const GlyphIcon(Tabler.folder),
-                    title: Text(t.resources.defaultInstance),
-                    subtitle: Text(
-                      server.instanceId == null
-                          ? t.resources.chooseOnJoin
-                          : names[server.instanceId] ?? unavailable,
-                    ),
-                  ),
-                  ListRow(
-                    leading: const GlyphIcon(Tabler.user),
-                    title: Text(t.resources.account),
-                    subtitle: Text(
-                      server.accountId == null
-                          ? t.resources.currentAccount
-                          : account?.name ?? unavailable,
-                    ),
-                  ),
-                  if (sources.isNotEmpty)
-                    ListRow(
-                      title: Text(t.resources.foundIn),
-                      subtitle: Text(sources.join(t.resources.sourceSeparator)),
-                    ),
-                ],
+      ),
+      primary: t.resources.join,
+      play: () => join(server, names),
+      alternative: t.resources.joinWith,
+      choose: names.isEmpty ? null : () => join(server, names, once: true),
+      settings: [
+        _SettingsGroup(
+          children: [
+            ListRow(
+              leading: const GlyphIcon(Tabler.box, size: 20),
+              title: Text(t.resources.defaultInstance),
+              subtitle: TooltipLabel(
+                server.instanceId == null
+                    ? t.resources.chooseOnJoin
+                    : names[server.instanceId] ?? unavailable,
               ),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: [
-                  TextButton(
-                    onPressed: () => join(server, names, once: true),
-                    child: Text(t.resources.joinWith),
-                  ),
-                  TextButton(
-                    onPressed: () => editServer(names, server),
-                    child: Text(t.resources.edit),
-                  ),
-                  TextButton(
-                    onPressed: () => removeServer(server),
-                    child: Text(t.common.remove),
-                  ),
-                ],
+            ),
+            ListRow(
+              leading: const GlyphIcon(Tabler.user, size: 20),
+              title: Text(t.resources.account),
+              subtitle: TooltipLabel(
+                server.accountId == null
+                    ? t.resources.currentAccount
+                    : account?.name ?? unavailable,
+              ),
+            ),
+          ],
+        ),
+        if (sources.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          _SettingsGroup(
+            children: [
+              ListRow(
+                leading: const GlyphIcon(Tabler.folder, size: 20),
+                title: Text(t.resources.foundIn),
+                subtitle: Text(sources.join(t.resources.sourceSeparator)),
               ),
             ],
           ),
-        ),
+        ],
       ],
+      footer: Row(
+        spacing: 8,
+        children: [
+          Expanded(
+            child: FilledButton.icon(
+              style: style,
+              onPressed: () => editServer(names, server),
+              icon: const GlyphIcon(Tabler.pencil, size: 18),
+              label: Text(t.resources.editServer),
+            ),
+          ),
+          IconButton.filled(
+            style: ButtonStyle.from(
+              backgroundColor: context.colorScheme.errorContainer,
+              foregroundColor: context.colorScheme.onErrorContainer,
+            ),
+            tooltip: t.common.remove,
+            onPressed: () => removeServer(server),
+            icon: const GlyphIcon(Tabler.trash, size: 18),
+          ),
+        ],
+      ),
     );
   }
 

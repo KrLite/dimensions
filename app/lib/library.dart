@@ -1103,11 +1103,7 @@ class _EditorState extends State<_Editor> {
             ),
           )
         : const SizedBox.shrink();
-    final footerStyle = ButtonStyle.from(
-      backgroundColor: colors.secondaryContainer,
-      foregroundColor: colors.onSecondaryContainer,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-    );
+    final footerStyle = _inspectorFooterStyle(context);
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(

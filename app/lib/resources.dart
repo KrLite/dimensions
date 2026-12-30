@@ -120,7 +120,13 @@ extension _ResourceViews on _LibraryState {
       return IconButton(
         tooltip: label,
         isSelected: list.filter != null,
-        icon: const GlyphIcon(Tabler.filter, size: 20),
+        icon: TweenAnimationBuilder<double>(
+          tween: Tween(end: list.filter == null ? 0 : 1),
+          duration: context.motionDuration(const Duration(milliseconds: 170)),
+          curve: Curves.easeOutCubic,
+          builder: (_, fill, _) =>
+              GlyphIcon(Tabler.filter, size: 20, fill: fill),
+        ),
         onPressed: () => _openMenu(anchor, label, menu),
       );
     }
@@ -519,11 +525,7 @@ class _CatalogTile extends StatelessWidget {
       child: ChoiceSurface(
         shape: AppShape.md,
         selected: selected,
-        fill: selected
-            ? colors.primaryContainer
-            : grid
-            ? Colors.transparent
-            : SurfaceLevel.block.colorOf(colors),
+        fill: _tileFill(colors, selected: selected, grid: grid),
         onPressed: onChoose,
         child: grid
             ? Padding(

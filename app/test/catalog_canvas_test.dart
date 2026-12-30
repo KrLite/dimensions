@@ -3,11 +3,13 @@ import 'package:dimensions/motion.dart';
 import 'package:dimensions/src/rust/api.dart';
 import 'package:dimensions/src/rust/frb_generated.dart';
 import 'package:dimensions/strings.dart';
+import 'package:dimensions/tabler.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import 'ply_checkpoint.dart';
@@ -345,6 +347,91 @@ void main() {
       },
     );
   }
+
+  testWidgets('filters reflect the active source separately on each page', (
+    tester,
+  ) async {
+    await open(tester, t.resources.worlds);
+    double? fill() => tester
+        .widget<GlyphIcon>(
+          find.byWidgetPredicate(
+            (w) => w is GlyphIcon && w.glyph == Tabler.filter,
+          ),
+        )
+        .fill;
+    Future<void> select(String current, String target) async {
+      await tap(tester, find.byTooltip(current));
+      await tap(
+        tester,
+        find.descendant(
+          of: find.byType(PopupMenu),
+          matching: find.text(target),
+        ),
+      );
+    }
+
+    for (final section in [t.resources.worlds, t.resources.servers]) {
+      if (section == t.resources.servers) await tap(tester, find.text(section));
+      expect(fill(), 0);
+      await select(t.common.allInstances, 'Desert');
+      expect(fill(), 1);
+      for (final label in [t.library.listView, t.library.gridView]) {
+        await tester.tap(find.byTooltip(label));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 75));
+        await plyCheckpoint('$section $label transition');
+        await tester.pumpAndSettle();
+      }
+      await select('Desert', t.common.allInstances);
+      expect(fill(), 0);
+    }
+  });
+
+  testWidgets('narrow inspectors retain launch choices and pinned actions', (
+    tester,
+  ) async {
+    api.worlds[0] = const LibraryWorld(
+      id: 'world',
+      instanceId: 'Forest',
+      folder: 'Caves',
+      name: 'Valley 0',
+      independent: true,
+      modified: 0,
+      defaultInstance: 'gone',
+    );
+    await open(tester, t.resources.worlds);
+    tester.view.physicalSize = const Size(800, 600);
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Valley 0'));
+    expect(find.text(t.resources.unavailable), findsOneWidget);
+    expect(find.text(t.resources.backUpTo).hitTestable(), findsOneWidget);
+    await plyCheckpoint('independent world');
+    await tap(tester, find.byTooltip(t.library.launchOptions));
+    await tap(tester, find.text(t.resources.openWith));
+    expect(find.text(t.resources.instance), findsOneWidget);
+    await tap(tester, find.text(t.common.cancel));
+    await tap(tester, find.text(t.resources.servers));
+    await tester.drag(find.text('Dunes'), const Offset(0, -240));
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Shared'));
+    await plyCheckpoint('narrow server');
+    await tap(tester, find.byTooltip(t.library.launchOptions));
+    expect(find.text(t.resources.joinWith), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await tap(tester, find.text(t.resources.editServer));
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is EditableText && w.controller.text == 'c.test',
+      ),
+      findsOneWidget,
+    );
+    await tap(tester, find.text(t.common.cancel));
+    await tap(tester, find.byTooltip(t.common.remove));
+    expect(find.text(t.resources.removeServerNotice), findsOneWidget);
+    await tap(tester, find.text(t.common.cancel));
+    expect(find.text('Shared').hitTestable(), findsNWidgets(2));
+  });
 
   testWidgets('worlds keep a live paired list beside the inspector', (
     tester,

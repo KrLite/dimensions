@@ -39,7 +39,8 @@ def button(point, width=400):
     cx, cy = point
     pixels = sp.check_output(['import', '-window', 'root', '-crop',
                               f'12x20+{cx-width//2}+{cy-10}', '-depth', '8', 'gray:-'])
-    return sum(pixels[row] < 24 and pixels[row + 8] > 45 for row in range(0, len(pixels), 12)) >= 18
+    return sum((pixels[row] < 24 or pixels[row] > 230) and pixels[row + 8] > 45
+               for row in range(0, len(pixels), 12)) >= 18
 
 
 def menu(label, point, width=400):
@@ -94,7 +95,7 @@ try:
     menu('before-disconnect', pause, 240)
     host.send_signal(signal.SIGUSR1)
     event('DISCONNECTED')
-    wait('removed', lambda: not button(pause, 240))
+    wait('removed', lambda: not button(pause, 240) and button(save, 408))
     shot('disconnected')
     click(pause)
     if focus() != game or events.read_text().count('SELECT return') != 2:

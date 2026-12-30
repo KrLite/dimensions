@@ -1291,7 +1291,13 @@ void main() {
         await tap(tester, find.text('Workshop').hitTestable().first);
         await tap(tester, find.bySemanticsLabel(t.library.logs));
         expect(find.text(t.library.logErrors), findsOneWidget);
-        await tap(tester, find.text(t.library.openLogs));
+        await tester.tap(find.text(t.library.openLogs));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        if (mode == 'full') {
+          await plyCheckpoint('workspace sliding past inspector');
+        }
+        await tester.pumpAndSettle();
         final field = find.descendant(
           of: find.byType(SearchField),
           matching: find.byType(EditableText),

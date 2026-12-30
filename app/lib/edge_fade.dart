@@ -125,6 +125,55 @@ class _RenderFade extends RenderProxyBox {
   }
 }
 
+/// Fade only the moving library, including the gutter beside the inspector.
+class InspectorEdge extends SingleChildRenderObjectWidget {
+  const InspectorEdge({super.key, required this.travel, required super.child});
+  final double travel;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _InspectorEdge(travel);
+
+  @override
+  void updateRenderObject(BuildContext context, RenderObject renderObject) {
+    (renderObject as _InspectorEdge).travel = travel;
+  }
+}
+
+class _InspectorEdge extends RenderProxyBox {
+  _InspectorEdge(this._travel);
+  double _travel;
+  set travel(double value) {
+    if (_travel == value) return;
+    _travel = value;
+    markNeedsPaint();
+  }
+
+  @override
+  bool get alwaysNeedsCompositing => true;
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (_travel == 0) {
+      layer = null;
+      super.paint(context, offset);
+      return;
+    }
+    const depth = 56.0;
+    final end = math.min(depth, _travel);
+    final mask = (layer ??= ShaderMaskLayer()) as ShaderMaskLayer;
+    mask.shader = ui.Gradient.linear(
+      Offset(end - depth, 0),
+      Offset(end, 0),
+      _RenderSectionEdge._ramp,
+      _RenderSectionEdge._stops,
+    );
+    mask.maskRect = (offset & size).inflate(16);
+    mask.blendMode = BlendMode.dstIn;
+    context.pushLayer(mask, super.paint, offset);
+  }
+}
+
 /// Only a heading being pushed offscreen fades. Rows scroll under a solid card.
 class SectionEdge extends SingleChildRenderObjectWidget {
   const SectionEdge({super.key, required this.header, required Widget sliver})

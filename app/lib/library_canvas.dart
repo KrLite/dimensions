@@ -566,13 +566,20 @@ class _LibraryCanvasState extends State<_LibraryCanvas>
                     child: FloatingPane(
                       radius: AppRadius.xl,
                       child: RepaintBoundary(
-                        child: SizedBox(
+                        child: Container(
                           width: panel,
                           height: height,
-                          child: Padding(
-                            padding: const EdgeInsets.all(14),
-                            child: _LibrarySwap(child: content!),
-                          ),
+                          color: LiquidGlassScope.of(context)
+                              ? const Color(0xFF000000).withValues(
+                                  alpha:
+                                      context.colorScheme.brightness ==
+                                          Brightness.dark
+                                      ? .24
+                                      : .055,
+                                )
+                              : const Color(0x00000000),
+                          padding: const EdgeInsets.all(14),
+                          child: _LibrarySwap(child: content!),
                         ),
                       ),
                     ),

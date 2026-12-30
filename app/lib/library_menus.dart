@@ -23,7 +23,17 @@ class _LibraryMenuRoute extends SelectionMenuRoute<void> {
   }) : super(
          anchorOf: () => anchor,
          barrierLabel: t.common.close,
-         builder: (_) => PopupMenu(items: items),
+         builder: (context) => ScrollConfiguration(
+           behavior: ScrollConfiguration.of(context)
+               .copyWith(scrollbars: false),
+           child: PopupMenu(
+             items: items,
+             // Prism's default row cap doesn't count section dividers.
+             maxVisibleItems:
+                 items.length +
+                 items.where((item) => item.section != null).length,
+           ),
+         ),
        );
 
   @override

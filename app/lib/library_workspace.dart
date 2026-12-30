@@ -181,14 +181,16 @@ class _InspectorDeckState extends State<_InspectorDeck>
           // Travel past the window gutter. The outgoing page keeps its original
           // width even when the inspector and workspace close together.
           final distance = (widget.pageWidth + 16) * (front ? 1 : -1);
+          final dx = fade ? 0.0 : distance * (1 - amount);
+          final slide = Transform.translate(
+            offset: Offset(dx, 0),
+            child: Opacity(opacity: fade ? amount : 1, child: body),
+          );
           return Offstage(
             offstage: amount == 0,
             child: TickerMode(
               enabled: amount > 0,
-              child: Transform.translate(
-                offset: Offset(fade ? 0 : distance * (1 - amount), 0),
-                child: Opacity(opacity: fade ? amount : 1, child: body),
-              ),
+              child: front ? slide : InspectorEdge(travel: -dx, child: slide),
             ),
           );
         },

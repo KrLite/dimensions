@@ -14,6 +14,7 @@ import 'package:prism_ui/prism_ui.dart';
 
 class _SearchBridge extends Fake implements RustLibApi {
   final searches = <Completer<PackPage>>[];
+  final queries = <String>[];
 
   @override
   Future<PackPage> crateApiSearchModpacks({
@@ -29,6 +30,7 @@ class _SearchBridge extends Fake implements RustLibApi {
     required bool openSource,
   }) {
     expect(offset, 0);
+    queries.add(query);
     final result = Completer<PackPage>();
     searches.add(result);
     return result.future;
@@ -42,7 +44,8 @@ class _SearchBridge extends Fake implements RustLibApi {
   }) async => const PackDetails(body: '', links: []);
 }
 
-PackPage _page(String id) => PackPage(
+PackPage _page(String id, {int? nextOffset}) => PackPage(
+  nextOffset: nextOffset,
   projects: [
     PackProject(
       id: id,
@@ -96,23 +99,38 @@ void main() {
     await tester.enterText(search, 'new');
     await tester.pump(const Duration(milliseconds: 301));
     expect(bridge.searches, hasLength(2));
-    bridge.searches[1].complete(_page('New result'));
+    bridge.searches[1].complete(_page('New result', nextOffset: 30));
     await tester.pumpAndSettle();
     bridge.searches[0].completeError('Old failure');
     await tester.pumpAndSettle();
     expect(find.text('New result'), findsWidgets);
     expect(find.textContaining('Old failure'), findsNothing);
 
+    final more = find.text(i18n.t.modpacks.loadMore);
+    expect(more, findsOneWidget);
     await tester.enterText(search, 'retry');
     await tester.pump(const Duration(milliseconds: 301));
     bridge.searches[2].completeError('Temporary failure');
     await tester.pumpAndSettle();
+    expect(more, findsNothing);
+    await tester.tap(find.byTooltip(i18n.t.modpacks.dismissNotice));
+    await tester.pumpAndSettle();
+    expect(find.text('Temporary failure'), findsNothing);
+    expect(find.text('New result'), findsNothing);
+    expect(more, findsNothing);
+    final choose = find.widgetWithText(
+      FilledButton,
+      i18n.t.modpacks.chooseVersion,
+    );
+    expect(tester.widget<FilledButton>(choose).onPressed, isNull);
     await tester.tap(find.text(i18n.t.common.retry));
     await tester.pump();
     expect(bridge.searches, hasLength(4));
+    expect(bridge.queries.last, 'retry');
     bridge.searches[3].complete(_page('Retried result'));
     await tester.pumpAndSettle();
     expect(find.text('Retried result'), findsWidgets);
+    expect(tester.widget<FilledButton>(choose).onPressed, isNotNull);
     expect(find.textContaining('Temporary failure'), findsNothing);
   });
 

@@ -146,7 +146,7 @@ class _NewInstanceState extends State<_NewInstance> {
       loaderVersion = null;
       loadError = error = null;
     });
-    if (type == 'Vanilla' || type == 'LiteLoader') return;
+    if (type == 'Vanilla') return;
     try {
       final versions = await loaderVersions(
         preview: _preview,
@@ -211,6 +211,20 @@ class _NewInstanceState extends State<_NewInstance> {
     builder: (context, box) {
       final cols = box.maxWidth < 350 ? 2 : 3;
       final width = (box.maxWidth - (cols - 1) * 10) / cols;
+      Widget choice(String key, String label, VoidCallback? tap) {
+        final surface = ChoiceSurface(
+          onPressed: tap,
+          shape: AppShape.all(18),
+          fill: SurfaceLevel.card.colorOf(context.colorScheme),
+          child: choiceContent(context, width, key, label),
+        );
+        if (tap != null) return surface;
+        return Tooltip(
+          message: t.creation.noLiteLoaderBuilds(version: game!.id),
+          child: Semantics(button: true, enabled: false, child: surface),
+        );
+      }
+
       return Shortcuts(
         shortcuts: const {
           SingleActivator(LogicalKeyboardKey.enter, includeRepeats: false):
@@ -225,65 +239,57 @@ class _NewInstanceState extends State<_NewInstance> {
             spacing: 10,
             runSpacing: 10,
             children: [
-              for (final (key, label, tap) in tiles)
-                ChoiceSurface(
-                  onPressed: tap,
-                  shape: AppShape.all(18),
-                  fill: SurfaceLevel.card.colorOf(context.colorScheme),
-                  child: SizedBox(
-                    width: width,
-                    height: 126,
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      spacing: 14,
-                      children: [
-                        if (key == 'grass')
-                          const Focus(
-                            autofocus: true,
-                            skipTraversal: true,
-                            child: InstanceIcon('grass', size: 52),
-                          )
-                        else if (const {
-                          'modrinth',
-                          'quilt',
-                          'forge',
-                        }.contains(key))
-                          SvgPicture.asset(
-                            'assets/icons/$key.svg',
-                            width: 50,
-                            height: 50,
-                            excludeFromSemantics: true,
-                            colorFilter: key == 'modrinth'
-                                ? const ColorFilter.mode(
-                                    Color(0xff1bd96a),
-                                    BlendMode.srcIn,
-                                  )
-                                : null,
-                          )
-                        else
-                          Image.asset(
-                            'assets/icons/$key.png',
-                            width: 50,
-                            height: 50,
-                            fit: BoxFit.contain,
-                            filterQuality: key == 'neoforge' || key == 'fabric'
-                                ? FilterQuality.none
-                                : FilterQuality.medium,
-                            excludeFromSemantics: true,
-                            color: key == 'curseforge'
-                                ? const Color(0xfff16436)
-                                : null,
-                          ),
-                        Text(label, style: context.listTitleStyle),
-                      ],
-                    ),
-                  ),
-                ),
+              for (final (key, label, tap) in tiles) choice(key, label, tap),
             ],
           ),
         ),
       );
     },
+  );
+
+  Widget choiceContent(
+    BuildContext context,
+    double width,
+    String key,
+    String label,
+  ) => SizedBox(
+    width: width,
+    height: 126,
+    child: Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      spacing: 14,
+      children: [
+        if (key == 'grass')
+          const Focus(
+            autofocus: true,
+            skipTraversal: true,
+            child: InstanceIcon('grass', size: 52),
+          )
+        else if (const {'modrinth', 'quilt', 'forge'}.contains(key))
+          SvgPicture.asset(
+            'assets/icons/$key.svg',
+            width: 50,
+            height: 50,
+            excludeFromSemantics: true,
+            colorFilter: key == 'modrinth'
+                ? const ColorFilter.mode(Color(0xff1bd96a), BlendMode.srcIn)
+                : null,
+          )
+        else
+          Image.asset(
+            'assets/icons/$key.png',
+            width: 50,
+            height: 50,
+            fit: BoxFit.contain,
+            filterQuality: key == 'neoforge' || key == 'fabric'
+                ? FilterQuality.none
+                : FilterQuality.medium,
+            excludeFromSemantics: true,
+            color: key == 'curseforge' ? const Color(0xfff16436) : null,
+          ),
+        Text(label, style: context.listTitleStyle),
+      ],
+    ),
   );
 
   void packs(bool cf) {
@@ -299,8 +305,9 @@ class _NewInstanceState extends State<_NewInstance> {
 
   Widget loaderGrid() => choices([
     ('grass', t.common.vanilla, () => select(game!, 'Vanilla')),
-    for (final type in ['NeoForge', 'Forge', 'Fabric', 'Quilt', 'LiteLoader'])
+    for (final type in ['NeoForge', 'Forge', 'Fabric', 'Quilt'])
       (type.toLowerCase(), type, () => select(game!, type)),
+    ('liteloader', 'LiteLoader', null),
   ]);
 
   @override
@@ -389,12 +396,7 @@ class _NewInstanceState extends State<_NewInstance> {
               ),
       _CreationStep.loader => loaderGrid(),
       _CreationStep.build =>
-        loader == 'LiteLoader'
-            ? EmptyState(
-                t.creation.noLiteLoaderBuilds(version: game!.id),
-                icon: Tabler.box,
-              )
-            : builds.isEmpty
+        builds.isEmpty
             ? Center(child: status(() => select(game!, loader)))
             : _VersionList<String>(
                 controller: buildQuery,

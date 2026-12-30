@@ -19,6 +19,25 @@ use crate::pack::{self, MAX_ARCHIVE, MIB, PackPage, PackProject, PackRelease, Re
 #[cfg(test)]
 pub(crate) mod tests;
 
+const LOADERS: [(u32, &str); 6] = [
+    (1, "Forge"),
+    (2, "Cauldron"),
+    (3, "LiteLoader"),
+    (4, "Fabric"),
+    (5, "Quilt"),
+    (6, "NeoForge"),
+];
+
+fn is_loader(tag: &str) -> bool {
+    tag == "Rift" || LOADERS.iter().any(|&(_, name)| name == tag)
+}
+
+#[test]
+fn cauldron_is_a_loader_not_a_game_version() {
+    assert!(is_loader("Cauldron"));
+    assert!(!is_loader("1.7.10"));
+}
+
 const KEY: &str = "DIMENSIONS_CURSEFORGE_API_KEY";
 const INVALID: &str = "CurseForge returned invalid Minecraft content information";
 const RESTRICTED: &str =
@@ -269,21 +288,14 @@ fn filters_with(api: &Api<'_>) -> Result<pack::PackOptions, String> {
             name: v.version_string,
         })
         .collect();
-    let loaders = [
-        (1, "Forge"),
-        (2, "Cauldron"),
-        (3, "LiteLoader"),
-        (4, "Fabric"),
-        (5, "Quilt"),
-        (6, "NeoForge"),
-    ]
-    .into_iter()
-    .filter(|(n, _)| rows.iter().any(|l| l.r#type == *n))
-    .map(|(n, name)| pack::PackTag {
-        id: n.to_string(),
-        name: name.into(),
-    })
-    .collect();
+    let loaders = LOADERS
+        .into_iter()
+        .filter(|(n, _)| rows.iter().any(|l| l.r#type == *n))
+        .map(|(n, name)| pack::PackTag {
+            id: n.to_string(),
+            name: name.into(),
+        })
+        .collect();
     Ok(pack::PackOptions {
         loaders,
         versions,
@@ -663,12 +675,7 @@ fn releases_with(api: &Api<'_>, class: u32, project: u32) -> Result<Vec<PackRele
             if !seen.insert(row.id) {
                 continue;
             }
-            let (loaders, games) = row.game_versions.into_iter().partition(|v| {
-                matches!(
-                    v.as_str(),
-                    "Fabric" | "Quilt" | "Forge" | "NeoForge" | "Rift" | "LiteLoader"
-                )
-            });
+            let (loaders, games) = row.game_versions.into_iter().partition(|v| is_loader(v));
             releases.push(PackRelease {
                 release_type: match row.release_type {
                     1 => "release",

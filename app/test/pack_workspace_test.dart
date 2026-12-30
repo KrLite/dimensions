@@ -35,6 +35,8 @@ class _Bridge extends Fake implements RustLibApi {
     required bool preview,
   }) async => null;
 
+  bool failFirstReleaseLoad = false;
+  bool failFirstDownload = false;
   int searches = 0, releases = 0, downloads = 0, inspections = 0, lists = 0;
   final attempts = <StreamController<PackEvent>>[];
   List<Instance> instances = const [];
@@ -136,6 +138,7 @@ class _Bridge extends Fake implements RustLibApi {
   }) async {
     releases++;
     expect(project, 'test-project');
+    if (failFirstReleaseLoad && releases == 1) throw 'Versions unavailable';
     return const [
       PackRelease(
         id: 'test-stable',
@@ -164,6 +167,7 @@ class _Bridge extends Fake implements RustLibApi {
   }) async* {
     downloads++;
     expect((project, version), ('test-project', 'test-beta'));
+    if (failFirstDownload && downloads == 1) throw 'Download interrupted';
     yield PackEvent(
       operationId: 'archive-$downloads',
       published: true,
@@ -209,45 +213,112 @@ class _Bridge extends Fake implements RustLibApi {
   }
 }
 
+Future<void> _openVersions(
+  WidgetTester tester,
+  _Bridge bridge, {
+  bool disabled = false,
+}) async {
+  RustLib.initMock(api: bridge);
+  addTearDown(RustLib.dispose);
+  await tester.binding.setSurfaceSize(const Size(1200, 900));
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+    const MethodChannel('dev.krlite.dimensions/icon'),
+    (_) async => true,
+  );
+  await tester.pumpWidget(
+    PrismApp(
+      localizationsDelegates: const [PrismStrings()],
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(disableAnimations: disabled),
+        child: ViewScope(
+          size: MediaQuery.sizeOf(context),
+          isMobile: false,
+          child: child!,
+        ),
+      ),
+      home: const Workspace(),
+    ),
+  );
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(t.common.newInstance));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Modrinth'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(t.modpacks.chooseVersion));
+  await tester.pumpAndSettle();
+}
+
 void main() {
+  testWidgets(
+    'channel changes preserve version retries but discard excluded downloads',
+    (tester) async {
+      final bridge = _Bridge()
+        ..failFirstReleaseLoad = true
+        ..failFirstDownload = true;
+      await _openVersions(tester, bridge);
+      Future<void> tap(Finder target) async {
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> channel(String current, String next) async {
+        await tap(
+          find.descendant(
+            of: find.byType(CreationActions),
+            matching: find.text(current),
+          ),
+        );
+        await tap(
+          find.descendant(
+            of: find.byType(PopupMenu),
+            matching: find.text(next),
+          ),
+        );
+      }
+
+      final failure = find.text('Versions unavailable');
+      expect(failure, findsOneWidget);
+      await channel(t.modpacks.allChannels, t.modpacks.betaChannel);
+      expect(failure, findsOneWidget);
+      expect(find.text(t.modpacks.noVersionsAvailable), findsNothing);
+      await tap(find.byTooltip(t.modpacks.dismissNotice));
+      expect(failure, findsNothing);
+      await tap(find.text(t.common.retry));
+      expect(bridge.releases, 2);
+      expect(find.text('Sky One'), findsNothing);
+      await tap(find.text('Sky Two'));
+      await tap(find.text(t.modpacks.download));
+      expect(find.text('Download interrupted'), findsOneWidget);
+      await channel(t.modpacks.betaChannel, t.modpacks.allChannels);
+      expect(find.text('Download interrupted'), findsOneWidget);
+      await channel(t.modpacks.allChannels, t.modpacks.stableChannel);
+      expect(find.text('Download interrupted'), findsNothing);
+      expect(find.text(t.common.retry), findsNothing);
+      expect(find.text('Sky Two'), findsNothing);
+      expect(find.text('Sky One'), findsOneWidget);
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.widgetWithText(FilledButton, t.modpacks.download),
+            )
+            .onPressed,
+        isNull,
+      );
+    },
+  );
+
   for (final disabled in [false, true]) {
     testWidgets(
       'Workspace keeps a reviewed Modrinth install through dismissal and retry (motion disabled: $disabled)',
       (tester) async {
         final bridge = _Bridge();
-        RustLib.initMock(api: bridge);
-        addTearDown(RustLib.dispose);
-        await tester.binding.setSurfaceSize(const Size(1200, 900));
-        addTearDown(() => tester.binding.setSurfaceSize(null));
-        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          const MethodChannel('dev.krlite.dimensions/icon'),
-          (_) async => true,
-        );
-        await tester.pumpWidget(
-          PrismApp(
-            localizationsDelegates: const [PrismStrings()],
-            builder: (context, child) => MediaQuery(
-              data: MediaQuery.of(context)
-                  .copyWith(disableAnimations: disabled),
-              child: ViewScope(
-                size: MediaQuery.sizeOf(context),
-                isMobile: false,
-                child: child!,
-              ),
-            ),
-            home: const Workspace(),
-          ),
-        );
-        await tester.pumpAndSettle();
-
+        await _openVersions(tester, bridge, disabled: disabled);
         Future<void> tap(Finder target) async {
           await tester.tap(target);
           await tester.pumpAndSettle();
         }
 
-        await tap(find.text(t.common.newInstance));
-        await tap(find.text('Modrinth'));
-        await tap(find.text(t.modpacks.chooseVersion));
         await tap(find.text('Sky One'));
         await tap(find.text(t.modpacks.allChannels));
         await tap(

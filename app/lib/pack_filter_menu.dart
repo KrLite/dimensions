@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import 'game_tags.dart';
 import 'menu_surface.dart';
 import 'motion.dart';
 import 'selection.dart';
@@ -248,6 +249,7 @@ class _PackFilterMenuState extends State<PackFilterMenu> {
 
   Widget _choices(_Group group, PackFilterOptions options) {
     final draft = widget.selection;
+    final releaseTypes = identical(group.selected, draft.releaseTypes);
     final versions =
         identical(group.selected, draft.versions) &&
         options.majorVersions.isNotEmpty;
@@ -284,7 +286,7 @@ class _PackFilterMenuState extends State<PackFilterMenu> {
             draft.majorOnly,
             (value) => draft.majorOnly = value,
           ),
-        if (identical(group.selected, draft.releaseTypes))
+        if (releaseTypes)
           Text(t.modpacks.versionListHint, style: context.listSubtitleStyle),
         if (widget.curseforge &&
             identical(group.selected, draft.loaders) &&
@@ -307,7 +309,7 @@ class _PackFilterMenuState extends State<PackFilterMenu> {
                 key: ValueKey(tag.id),
                 checked: checked,
                 child: _row(
-                  tag.name,
+                  releaseTypes ? channelLabel(tag.id) : tag.name,
                   !checked &&
                           ((limit != null && group.selected.length >= limit) ||
                               (widget.curseforge &&

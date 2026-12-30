@@ -110,7 +110,6 @@ class _PackBrowserState extends State<PackBrowser> {
   PackRelease? selectedRelease;
   VoidCallback? retry;
   bool downloading = false;
-  bool more = false;
   PackProject? project;
   PackProject? preview;
   List<PackRelease> releases = const [];
@@ -187,6 +186,7 @@ class _PackBrowserState extends State<PackBrowser> {
       request++;
       stale = true;
       activity = error = null;
+      retry = null;
       debounce = Timer(const Duration(milliseconds: 300), search);
     });
   }
@@ -265,8 +265,7 @@ class _PackBrowserState extends State<PackBrowser> {
         preview = unique[preview?.id] ?? projects.firstOrNull;
         nextOffset = page.nextOffset;
         stale = false;
-        more = nextOffset != null;
-        if (projects.isEmpty && more) scheduleMicrotask(loadPage);
+        if (projects.isEmpty && nextOffset != null) scheduleMicrotask(loadPage);
       },
       () => loadPage(reset: reset),
     );
@@ -538,7 +537,7 @@ class _PackBrowserState extends State<PackBrowser> {
 
   Widget results() {
     final selected = preview;
-    if (selected == null) {
+    if (selected == null || (stale && retry != null)) {
       return status(t.modpacks.noMatchingModpacks);
     }
     return Stack(
@@ -554,7 +553,7 @@ class _PackBrowserState extends State<PackBrowser> {
           curseforge: widget.curseforge,
           choose: (item) => setState(() => preview = item),
           open: openLink,
-          footer: more
+          footer: !stale && nextOffset != null
               ? TextButton(
                   key: ValueKey(activity == null),
                   onPressed: activity == null ? loadPage : null,
@@ -579,8 +578,10 @@ class _PackBrowserState extends State<PackBrowser> {
       } else if (!channels.add(type)) {
         channels.remove(type);
       }
-      if (channels.isNotEmpty &&
-          !channels.contains(selectedRelease?.releaseType)) {
+      final selected = selectedRelease;
+      if (selected != null &&
+          channels.isNotEmpty &&
+          !channels.contains(selected.releaseType)) {
         selectedRelease = null;
         error = null;
         retry = null;
@@ -665,6 +666,7 @@ class _PackBrowserState extends State<PackBrowser> {
               if (!downloading) {
                 selectedRelease = release;
                 error = null;
+                retry = null;
               }
             }),
             padding: const EdgeInsets.symmetric(horizontal: 18),

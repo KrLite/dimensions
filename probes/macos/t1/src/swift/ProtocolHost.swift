@@ -2,6 +2,7 @@ import Foundation
 import Darwin
 
 struct SessionSnapshot {
+    let attempt: String
     let selection: String
     let generation: UInt64
     let connected: Bool
@@ -10,8 +11,10 @@ struct SessionSnapshot {
     let status: String
 
     // A delayed acknowledgment cannot bring a background app forward.
-    func canActivate(current: SessionSnapshot, front: Int32, host: Int32, game: Int32) -> Bool {
-        confirmed && current.confirmed && current.connected && generation == current.generation
+    func canActivate(current: SessionSnapshot, front: Int32, host: Int32, game: Int32,
+                     click: UInt64, now: UInt64) -> Bool {
+        click > 0 && click <= now && now - click <= 750_000_000 && attempt == current.attempt
+            && confirmed && current.confirmed && current.connected && generation == current.generation
             && selection == current.selection && incarnation == current.incarnation
             && front == (selection == "game" ? host : game)
     }
@@ -107,11 +110,11 @@ final class HostSession: @unchecked Sendable {
     private var connected = false
     private var acknowledged = false
     private var requests: [String: RequestResult] = [:]
-    private var pendingActivation: (generation: UInt64, target: String)?
+    private var pendingActivation: (generation: UInt64, hostClick: UInt64?)?
     private var counters = SessionMetrics()
 
     var onSnapshot: ((SessionSnapshot) -> Void)?
-    var onExplicitPeerSelection: ((SessionSnapshot) -> Void)?
+    var onExplicitPeerSelection: ((SessionSnapshot, UInt64) -> Void)?
 
     init(attempt: String, launchNonce: String) {
         self.attempt = attempt
@@ -156,6 +159,7 @@ final class HostSession: @unchecked Sendable {
     @discardableResult
     func selectFromHost(_ target: String) -> Bool {
         guard Self.validSelections.contains(target) else { return false }
+        let click = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)
         var outbound: (LineSocket, [String])?
         var activate: SessionSnapshot?
         var accepted = false
@@ -172,12 +176,12 @@ final class HostSession: @unchecked Sendable {
                 acknowledged = false
                 let request = "host-" + UUID().uuidString
                 outbound = (channel, stateFields(incarnation: incarnation, request: request))
-                if target == "game" { pendingActivation = (generation, target) }
+                pendingActivation = target == "game" ? (generation, click) : nil
             }
         }
         if let outbound { _ = outbound.0.send(outbound.1) }
         publish()
-        if let activate { onExplicitPeerSelection?(activate) }
+        if let activate { onExplicitPeerSelection?(activate, click) }
         return accepted
     }
 
@@ -227,8 +231,9 @@ final class HostSession: @unchecked Sendable {
     }
 
     private func handleAcknowledgement(_ fields: [String], peer: LineSocket) {
-        guard fields.count == 4, let incoming = UInt64(fields[3]) else { return }
-        var activate: SessionSnapshot?
+        guard fields.count == 4 || fields.count == 5, let incoming = UInt64(fields[3]) else { return }
+        let yieldedClick = fields.count == 5 ? UInt64(fields[4]) : nil
+        var activate: (SessionSnapshot, UInt64)?
         lock.withLock {
             guard channel === peer, connected, fields[1] == attempt,
                   fields[2] == incarnation, incoming == generation else {
@@ -238,12 +243,14 @@ final class HostSession: @unchecked Sendable {
             acknowledged = true
             counters.acknowledgements += 1
             if let pendingActivation, pendingActivation.generation == incoming {
-                activate = makeSnapshot()
                 self.pendingActivation = nil
+                if let click = pendingActivation.hostClick ?? yieldedClick {
+                    activate = (makeSnapshot(), click)
+                }
             }
         }
         publish()
-        if let activate { onExplicitPeerSelection?(activate) }
+        if let activate { onExplicitPeerSelection?(activate.0, activate.1) }
     }
 
     private func handleSelection(_ fields: [String], peer: LineSocket) {
@@ -281,7 +288,7 @@ final class HostSession: @unchecked Sendable {
             requests[requestKey] = result
             if requests.count > 128 { requests.removeValue(forKey: requests.keys.first!) }
             response = stateFields(incarnation: currentIncarnation, request: fields[3])
-            pendingActivation = (generation, selection)
+            pendingActivation = selection == "game" ? nil : (generation, nil)
         }
         if let response { _ = peer.send(response) }
         publish()
@@ -316,7 +323,7 @@ final class HostSession: @unchecked Sendable {
         } else {
             status = "Connected to game window \(identity)"
         }
-        return SessionSnapshot(selection: selection, generation: generation, connected: connected,
+        return SessionSnapshot(attempt: attempt, selection: selection, generation: generation, connected: connected,
                                confirmed: connected && acknowledged, incarnation: incarnation, status: status)
     }
 

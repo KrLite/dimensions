@@ -8,6 +8,7 @@ RUNTIME="$APP/Contents/Resources/runtime"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/classes"
 cp "$BUILD/t1-host" "$APP/Contents/MacOS/T1Host"
+cp "$BUILD/libT1Activation.dylib" "$APP/Contents/Resources/"
 cp -R "$BUILD/classes/." "$APP/Contents/Resources/classes/"
 JLINK=${JLINK:-jlink}
 "$JLINK" --add-modules java.base,java.desktop --strip-debug --no-header-files --no-man-pages --output "$RUNTIME"

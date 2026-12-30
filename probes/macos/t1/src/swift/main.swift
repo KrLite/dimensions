@@ -67,12 +67,12 @@ final class ProbeDelegate: NSObject, NSApplicationDelegate {
                 self.render(self.session.snapshot())
             }
         }
-        session.onExplicitPeerSelection = { [weak self] request in
-            DispatchQueue.main.async { self?.activateExplicitSelection(request) }
+        session.onExplicitPeerSelection = { [weak self] request, click in
+            DispatchQueue.main.async { self?.activateExplicitSelection(request, click: click) }
         }
         server.start()
         do {
-            gameProcess = try launchGame(regression: false)
+            gameProcess = try launchGame()
             let process = gameProcess!
             session.bindLaunchedProcess(pid: process.processIdentifier) { [weak process] in process?.isRunning == true }
             process.terminationHandler = { [weak self] process in
@@ -183,32 +183,38 @@ final class ProbeDelegate: NSObject, NSApplicationDelegate {
         generationLabel.stringValue = "Session \(attempt.prefix(8)), generation \(snapshot.generation)"
     }
 
-    private func activateExplicitSelection(_ request: SessionSnapshot) {
+    private func activateExplicitSelection(_ request: SessionSnapshot, click: UInt64) {
         guard let gameProcess, gameProcess.isRunning,
+              let game = NSRunningApplication(processIdentifier: gameProcess.processIdentifier),
               let front = NSWorkspace.shared.frontmostApplication?.processIdentifier,
               request.canActivate(current: session.snapshot(), front: front,
-                host: NSRunningApplication.current.processIdentifier, game: gameProcess.processIdentifier)
+                host: NSRunningApplication.current.processIdentifier, game: game.processIdentifier,
+                click: click, now: clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW))
         else { return }
-        let destination = request.selection == "game"
-            ? NSRunningApplication(processIdentifier: gameProcess.processIdentifier)
-            : NSRunningApplication.current
-        if destination?.activate(options: []) != true {
+        let allowed: Bool
+        if request.selection == "game" {
+            allowed = game.activate(options: [])
+        } else if #available(macOS 14.0, *) {
+            allowed = NSRunningApplication.current.activate(from: game, options: [])
+        } else {
+            return
+        }
+        if !allowed {
             statusLabel.stringValue = "Activation declined. The native windows remain available."
         }
     }
 
-    private func launchGame(regression: Bool) throws -> Process {
+    private func launchGame() throws -> Process {
         guard FileManager.default.isExecutableFile(atPath: configuration.java) else {
             throw NSError(domain: "T1Probe", code: 1, userInfo: [NSLocalizedDescriptionKey: "Java executable not found at \(configuration.java)"])
         }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: configuration.java)
-        var arguments = ["-cp", configuration.classes, "T1Game", "--port", String(server.port), "--attempt", attempt, "--nonce", nonce]
-        if regression {
-            arguments.insert("-Djava.awt.headless=true", at: 0)
-            arguments.append("--headless-regression")
-        }
-        process.arguments = arguments
+        let bridge = URL(fileURLWithPath: configuration.classes).deletingLastPathComponent()
+            .appendingPathComponent("libT1Activation.dylib").path
+        process.arguments = ["--enable-native-access=ALL-UNNAMED", "-Dt1.activation=\(bridge)",
+                             "-Dt1.hostPID=\(getpid())", "-cp", configuration.classes, "T1Game",
+                             "--port", String(server.port), "--attempt", attempt, "--nonce", nonce]
         try process.run()
         return process
     }
@@ -232,6 +238,11 @@ func runRegression(configuration: Configuration) -> Int32 {
     } catch {
         fputs("HOST REGRESSION FAIL server: \(error)\n", stderr)
         return 1
+    }
+    let activationLock = NSLock()
+    var activations: [String] = []
+    session.onExplicitPeerSelection = { snapshot, _ in
+        activationLock.withLock { activations.append(snapshot.selection) }
     }
     session.onSnapshot = { [weak session] snapshot in
         if snapshot.confirmed && snapshot.generation == 0 {
@@ -262,20 +273,30 @@ func runRegression(configuration: Configuration) -> Int32 {
 
     let metrics = session.metrics()
     let snapshot = session.snapshot()
-    let foreground = SessionSnapshot(selection: "game", generation: 1, connected: true, confirmed: true,
-                                     incarnation: "first", status: "")
-    let rebuilt = SessionSnapshot(selection: "game", generation: 1, connected: true, confirmed: true,
-                                  incarnation: "next", status: "")
+    let foreground = SessionSnapshot(attempt: attempt, selection: "game", generation: 1, connected: true,
+                                     confirmed: true, incarnation: "first", status: "")
+    func mayReturn(attemptID: String = attempt, window: String = "first", generation: UInt64 = 2,
+                   front: Int32 = 2, click: UInt64 = 100, now: UInt64 = 200) -> Bool {
+        let request = SessionSnapshot(attempt: attempt, selection: "library", generation: 2, connected: true,
+                                      confirmed: true, incarnation: "first", status: "")
+        let current = SessionSnapshot(attempt: attemptID, selection: "library", generation: generation, connected: true,
+                                      confirmed: true, incarnation: window, status: "")
+        return request.canActivate(current: current, front: front, host: 1, game: 2, click: click, now: now)
+    }
     let checks: [(Bool, String)] = [
         (process.terminationStatus == 0, "real JVM completed"),
-        (foreground.canActivate(current: foreground, front: 1, host: 1, game: 2), "current click accepted"),
-        (!foreground.canActivate(current: foreground, front: 3, host: 1, game: 2), "blur cannot steal focus"),
-        (!foreground.canActivate(current: rebuilt, front: 1, host: 1, game: 2), "recreated window invalidates queued activation"),
-        (!foreground.canActivate(current: snapshot, front: 1, host: 1, game: 2), "disconnect invalidates queued activation"),
+        (foreground.canActivate(current: foreground, front: 1, host: 1, game: 2, click: 1, now: 2), "current host click accepted"),
+        (!foreground.canActivate(current: snapshot, front: 1, host: 1, game: 2, click: 1, now: 2), "disconnect invalidates queued activation"),
+        (mayReturn(), "current JVM click accepted"),
+        (!mayReturn(front: 3), "blur cannot steal focus"),
+        (!mayReturn(window: "next"), "recreated window invalidates queued activation"),
+        (!mayReturn(attemptID: "other") && !mayReturn(generation: 3), "other attempt or generation rejected"),
+        (!mayReturn(click: 0) && !mayReturn(click: 201) && !mayReturn(now: 750_000_101), "missing, future and expired yields rejected"),
         (childOutput.contains("JVM REGRESSION PASS"), "JVM assertions completed"),
         (metrics.rejectedIdentities >= 1, "wrong process identity rejected"),
         (metrics.acceptedSelections == 3, "exactly three current requests accepted"),
         (metrics.duplicateRequests >= 1, "retry deduplicated"),
+        (activationLock.withLock { activations == ["game", "library"] }, "one activation per explicit click, none on missing yield or replay"),
         (metrics.staleMessages >= 5, "stale and out-of-order messages ignored"),
         (metrics.incarnationChanges >= 3, "recreation and reconnect rotate incarnation"),
         (metrics.disconnects >= 3, "disconnects observed"),

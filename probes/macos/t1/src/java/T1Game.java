@@ -1,6 +1,7 @@
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import java.awt.*;
+import java.awt.event.InputEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.*;
@@ -23,6 +24,14 @@ public final class T1Game {
     private final AtomicReference<String> selection = new AtomicReference<>("game");
     private final AtomicBoolean confirmed = new AtomicBoolean(false);
     private final AtomicBoolean stopping = new AtomicBoolean(false);
+    private record Click(String request, String window, long generation, long time) {}
+    private final AtomicReference<Click> pendingClick = new AtomicReference<>();
+    private final int hostPID = Integer.getInteger("t1.hostPID", -1);
+    private boolean bridge;
+
+    private static native long activationTime();
+    private static native boolean yieldToParent(int hostPID, long click);
+
     private final Object outputLock = new Object();
     private volatile PrintWriter output;
     private volatile Socket socket;
@@ -53,6 +62,15 @@ public final class T1Game {
     }
 
     private void runGui() throws Exception {
+        String library = System.getProperty("t1.activation");
+        if (library != null && hostPID > 1) {
+            try {
+                System.load(library);
+                bridge = activationTime() != 0;
+            } catch (UnsatisfiedLinkError | SecurityException unavailable) {
+                System.err.println("Cooperative activation unavailable; use the native windows.");
+            }
+        }
         SwingUtilities.invokeAndWait(this::createWindow);
         Thread connector = new Thread(this::connectionLoop, "t1-game-connection");
         connector.setDaemon(true);
@@ -70,6 +88,11 @@ public final class T1Game {
             }
         });
 
+        frame.addWindowFocusListener(new WindowAdapter() {
+            @Override public void windowLostFocus(WindowEvent event) {
+                pendingClick.set(null);
+            }
+        });
         JPanel root = new JPanel(new BorderLayout(0, 12));
         root.setBorder(new EmptyBorder(12, 12, 12, 12));
         JPanel tabs = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
@@ -138,7 +161,11 @@ public final class T1Game {
         if (!confirmed.get()) return;
         long base = generation.get();
         String request = UUID.randomUUID().toString();
-        send("SELECT", attempt, incarnation.get(), request, Long.toString(base), target);
+        String window = incarnation.get();
+        boolean direct = EventQueue.getCurrentEvent() instanceof InputEvent;
+        pendingClick.set(bridge && direct && frame.isFocused() && !target.equals("game")
+                ? new Click(request, window, base + 1, activationTime()) : null);
+        send("SELECT", attempt, window, request, Long.toString(base), target);
         setStatus("Waiting for workspace confirmation…");
     }
 
@@ -161,6 +188,7 @@ public final class T1Game {
                 setStatus("Workspace unavailable; game remains usable. Retrying…");
             } finally {
                 synchronized (outputLock) { output = null; }
+                pendingClick.set(null);
                 socket = null;
                 confirmed.set(false);
                 setControls(false);
@@ -199,7 +227,14 @@ public final class T1Game {
             confirmed.set(true);
             setControls(true);
             setStatus("Connected to workspace, window " + shortId(incarnation.get()));
-            send("ACK", attempt, incarnation.get(), Long.toString(incoming));
+            Click click = pendingClick.getAndSet(null);
+            if (click != null && click.request.equals(fields[5]) && click.window.equals(fields[2])
+                    && incoming == click.generation && incoming > current && !fields[4].equals("game")
+                    && yieldToParent(hostPID, click.time)) {
+                send("ACK", attempt, fields[2], fields[3], Long.toString(click.time));
+            } else {
+                send("ACK", attempt, fields[2], fields[3]);
+            }
         } else if (fields[0].equals("REJECT") && fields.length >= 2) {
             setStatus("Control disabled: " + fields[1] + ". Game remains usable.");
             closeSocket();
@@ -239,6 +274,7 @@ public final class T1Game {
     }
 
     private void rotateIncarnation() {
+        pendingClick.set(null);
         incarnation.set(newIncarnation());
         generation.set(-1);
         confirmed.set(false);
@@ -276,12 +312,13 @@ public final class T1Game {
             state = peer.readState(first);
             generation++;
             require(state.generation == generation && state.selection.equals("library"), "game selection accepted");
-            peer.ack(attempt, first, generation);
+            // Exercise the wire handshake without loading AppKit in the headless JVM.
+            peer.send("ACK", attempt, first, Long.toString(generation), "100");
 
             peer.send("SELECT", attempt, first, "request-1", "0", "library");
             state = peer.readState(first);
             require(state.generation == generation, "retry is idempotent");
-            peer.ack(attempt, first, generation);
+            peer.send("ACK", attempt, first, Long.toString(generation), "100");
 
             peer.send("SELECT", attempt, first, "stale-base", "0", "game");
             state = peer.readState(first);

@@ -55,6 +55,33 @@ final class ProbeDelegate: NSObject, NSApplicationDelegate {
     private var tabs: NSSegmentedControl!
     private var statusLabel: NSTextField!
     private var generationLabel: NSTextField!
+    #if T1_MINECRAFT
+    private lazy var signIn = NSButton(title: "使用 Microsoft 登录并启动", target: self, action: #selector(authorizeGame))
+
+    @objc private func authorizeGame() {
+        guard signIn.isEnabled, gameProcess == nil else { return }
+        signIn.isEnabled = false
+        statusLabel.stringValue = "请在浏览器中完成 Microsoft 登录。"
+        DispatchQueue.global(qos: .userInitiated).async {
+            let fd = t1_sign_in { error in
+                let message = String(cString: error!)
+                DispatchQueue.main.async {
+                    guard let host = NSApp.delegate as? ProbeDelegate else { return }
+                    host.statusLabel.stringValue = message
+                    host.signIn.isEnabled = true
+                }
+            }
+            guard fd >= 0 else { return }
+            let input = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            DispatchQueue.main.async {
+                defer { try? input.close() }
+                guard let host = NSApp.delegate as? ProbeDelegate, host.window.isVisible else { return }
+                host.signIn.isHidden = true
+                host.startGame(input: input)
+            }
+        }
+    }
+    #endif
 
     init(configuration: Configuration) {
         self.configuration = configuration
@@ -79,8 +106,24 @@ final class ProbeDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async { self?.activateExplicitSelection(request, click: click) }
         }
         server.start()
+        #if T1_MINECRAFT
+        statusLabel.stringValue = "Minecraft 1.21.11 (Fabric)"
+        #else
+        startGame(input: nil)
+        #endif
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: false)
+    }
+
+    private func startGame(input: FileHandle?) {
         do {
+            #if T1_MINECRAFT
+            guard let input else { return }
+            gameProcess = try Minecraft().process(input: input, port: server.port, attempt: attempt, nonce: nonce)
+            try gameProcess.run()
+            #else
             gameProcess = try launchGame()
+            #endif
             let process = gameProcess!
             session.bindLaunchedProcess(pid: process.processIdentifier) { [weak process] in process?.isRunning == true }
             process.terminationHandler = { [weak self] process in
@@ -92,10 +135,9 @@ final class ProbeDelegate: NSObject, NSApplicationDelegate {
         } catch {
             statusLabel.stringValue = "JVM launch failed: \(error). Native workspace remains usable."
             tabs.setEnabled(false, forSegment: 2)
+            return
         }
         render(session.snapshot())
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: false)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -142,9 +184,15 @@ final class ProbeDelegate: NSObject, NSApplicationDelegate {
         content.borderColor = NSColor.separatorColor
         content.titlePosition = .noTitle
         content.translatesAutoresizingMaskIntoConstraints = false
+        #if T1_MINECRAFT
+        let contentLabel = NSTextField(wrappingLabelWithString: "在游戏标题或暂停菜单中选择“返回启动器”。")
+        signIn.translatesAutoresizingMaskIntoConstraints = false
+        content.contentView?.addSubview(signIn)
+        #else
         let contentLabel = NSTextField(wrappingLabelWithString: configuration.glfw
             ? "Use Return to Launcher or F6 in the game window."
             : "Select Game to switch to the JVM. Choose Home or Library there to return.")
+        #endif
         contentLabel.font = .systemFont(ofSize: 15)
         contentLabel.translatesAutoresizingMaskIntoConstraints = false
         content.contentView?.addSubview(contentLabel)
@@ -157,6 +205,12 @@ final class ProbeDelegate: NSObject, NSApplicationDelegate {
             contentLabel.centerYAnchor.constraint(equalTo: content.contentView!.centerYAnchor)
         ])
 
+        #if T1_MINECRAFT
+        NSLayoutConstraint.activate([
+            signIn.leadingAnchor.constraint(equalTo: contentLabel.leadingAnchor),
+            signIn.topAnchor.constraint(equalTo: contentLabel.bottomAnchor, constant: 12)
+        ])
+        #endif
         statusLabel = NSTextField(labelWithString: "Starting session…")
         statusLabel.textColor = .secondaryLabelColor
         root.addArrangedSubview(statusLabel)
@@ -372,6 +426,18 @@ private func runFabricRegression(_ config: Configuration, _ session: HostSession
     return 0
 }
 
+#if T1_MINECRAFT
+if CommandLine.arguments.dropFirst().elementsEqual(["--preflight"]) {
+    do {
+        try Minecraft().preflight()
+        exit(0)
+    } catch {
+        fputs("Minecraft preflight failed: \(error)\n", stderr)
+        exit(1)
+    }
+}
+guard CommandLine.arguments.count == 1 else { exit(2) }
+#endif
 let configuration = Configuration.parse()
 if configuration.regression {
     exit(runRegression(configuration: configuration))
@@ -380,5 +446,5 @@ if configuration.regression {
     application.setActivationPolicy(.regular)
     let delegate = ProbeDelegate(configuration: configuration)
     application.delegate = delegate
-    application.run()
+    withExtendedLifetime(delegate) { application.run() }
 }

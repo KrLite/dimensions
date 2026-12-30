@@ -331,10 +331,7 @@ class _ProjectsState extends State<_Projects> {
             crossAxisAlignment: CrossAxisAlignment.start,
             spacing: 10,
             children: [
-              Text(
-                target.root,
-                style: const TextStyle(fontFamily: 'monospace'),
-              ),
+              Text(target.root, style: _consoleStyle),
               Text(t.projects.trustWarning),
             ],
           ),
@@ -524,12 +521,7 @@ class _ProjectsState extends State<_Projects> {
       child: SelectionArea(
         key: ValueKey((job, log.origin)),
         child: DefaultTextStyle(
-          style: TextStyle(
-            color: colors.onSurface,
-            fontFamily: 'monospace',
-            fontSize: 12,
-            height: 1.5,
-          ),
+          style: _consoleStyle.copyWith(color: colors.onSurface),
           child: CustomScrollView(
             controller: scroll,
             physics: FollowEndScrollPhysics(

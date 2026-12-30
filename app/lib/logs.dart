@@ -1,5 +1,21 @@
 part of 'main.dart';
 
+final _consoleStyle = TextStyle(
+  fontFamily: Platform.isMacOS
+      ? 'Menlo'
+      : Platform.isWindows
+      ? 'Consolas'
+      : 'monospace',
+  fontFamilyFallback: const [
+    'Cascadia Mono',
+    'DejaVu Sans Mono',
+    'Liberation Mono',
+    'monospace',
+  ],
+  fontSize: 12,
+  height: 1.5,
+);
+
 class LogTail {
   LogTail(this.report, {bool live = false})
     : lines = report.text.isEmpty ? const [] : report.text.split('\n') {
@@ -320,11 +336,7 @@ class _LogsState extends State<_Logs> {
     return SelectionArea(
       key: ValueKey((revision, tail.origin)),
       child: DefaultTextStyle.merge(
-        style: const TextStyle(
-          fontFamily: 'monospace',
-          fontSize: 12,
-          height: 1.5,
-        ),
+        style: _consoleStyle,
         child: CustomScrollView(
           controller: scroll,
           center: center,

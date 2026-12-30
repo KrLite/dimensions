@@ -159,12 +159,28 @@ class _DimensionsAppState extends State<DimensionsApp> {
                     GlobalWidgetsLocalizations.delegate,
                   ],
                   builder: (context, child) {
+                    // Keep fallback punctuation within the same scaled line box.
+                    final label = ButtonStyle(
+                      textStyle: AppTextStyle.subheadline
+                          .of(context, emphasized: true)
+                          .copyWith(
+                            height: 1.25,
+                            leadingDistribution: TextLeadingDistribution.even,
+                          ),
+                    );
                     final view = MaterialScope(
                       material: material,
                       child: ViewScope(
                         size: MediaQuery.sizeOf(context),
                         isMobile: false,
-                        child: AccentPreview(child: child!),
+                        child: ButtonTheme.merge(
+                          data: ButtonThemeData(
+                            text: label,
+                            filled: label,
+                            outlined: label,
+                          ),
+                          child: AccentPreview(child: child!),
+                        ),
                       ),
                     );
                     if (!kDebugMode) return view;

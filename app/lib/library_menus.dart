@@ -1,25 +1,5 @@
 part of 'main.dart';
 
-const _playGlyph = Glyph([
-  GlyphPath('M6 4 L20 12 L6 20 Z', role: GlyphRole.line),
-]);
-const _archiveGlyph = Glyph([
-  GlyphBox(2, 4, 22, 9, 1, role: GlyphRole.line),
-  GlyphPath('M4 9 V20 H20 V9 M10 13 H14', role: GlyphRole.line),
-]);
-const _renameGlyph = Glyph([
-  GlyphPath(
-    'M4 16 L16 4 Q17 3 18 4 L20 6 Q21 7 20 8 L8 20 L3 21 Z M14 6 L18 10',
-    role: GlyphRole.line,
-  ),
-]);
-const _deleteGlyph = Glyph([
-  GlyphPath(
-    'M3 6 H21 M9 6 V3 H15 V6 M5 6 L6 21 H18 L19 6 M10 10 V17 M14 10 V17',
-    role: GlyphRole.line,
-  ),
-]);
-
 class _ContextAction extends PopupMenuItem {
   const _ContextAction(
     String text,
@@ -90,27 +70,35 @@ extension _LibraryMenus on _LibraryState {
 
     _menuAt(globalPosition, [
       if (row.archived)
-        item(t.common.restore, _refreshIcon, () => setArchived([row.id], false))
+        item(
+          t.common.restore,
+          Tabler.restore,
+          () => setArchived([row.id], false),
+        )
       else ...[
-        item(t.common.instanceDetails, _settings, () => chooseInstance(row)),
+        item(
+          t.common.instanceDetails,
+          Tabler.adjustments,
+          () => chooseInstance(row),
+        ),
         if (widget.signedIn)
-          item(t.library.play, _playGlyph, () {
+          item(t.library.play, Tabler.playerPlay, () {
             if (widget.signedIn) widget.onPlay(row);
           }),
         item(
           t.library.groupSelection,
-          _folder,
+          Tabler.folder,
           () => assignGroup([row.id]),
           separate: true,
         ),
         item(
           t.library.duplicateInstance,
-          Glyphs.copy,
+          Tabler.copy,
           () => duplicate(row, entire: true),
         ),
         item(
           t.library.archiveInstance,
-          _archiveGlyph,
+          Tabler.archive,
           () => setArchived([row.id], true),
           separate: true,
         ),
@@ -129,12 +117,12 @@ extension _LibraryMenus on _LibraryState {
     _menuAt(globalPosition, [
       _ContextAction(
         t.library.renameGroup,
-        _renameGlyph,
+        Tabler.pencil,
         () => _nameGroup(group),
       ),
       _ContextAction(
         t.library.deleteGroup,
-        _deleteGlyph,
+        Tabler.trash,
         () => _deleteGroup(group),
         danger: true,
         separate: true,

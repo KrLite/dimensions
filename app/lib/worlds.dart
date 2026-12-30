@@ -287,7 +287,7 @@ class _WorldsState extends State<_Worlds> {
         items.isEmpty
             ? t.worlds.noWorldsOrBackups
             : t.worlds.noMatchingWorldsOrBackups,
-        icon: items.isEmpty ? _globe : Glyphs.search,
+        icon: items.isEmpty ? Tabler.world : Tabler.search,
       );
     }
     final canCopy = _worldTargets(widget.row.id, widget.rows).isNotEmpty;

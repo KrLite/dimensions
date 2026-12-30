@@ -1,11 +1,5 @@
 part of 'main.dart';
 
-const _person = Glyph([
-  GlyphCircle(12, 7, 4, role: GlyphRole.line),
-  GlyphPath('M4 21 V19 Q4 14 12 14 Q20 14 20 19 V21 Z', role: GlyphRole.line),
-]);
-const _plus = Glyph([GlyphPath('M5 12 H19 M12 5 V19', role: GlyphRole.line)]);
-
 class _AccountsPanel extends StatelessWidget {
   const _AccountsPanel({
     required this.profiles,
@@ -60,7 +54,11 @@ class _AccountsPanel extends StatelessWidget {
                     child: Center(
                       child: signingIn
                           ? const AppActivity(size: 20)
-                          : GlyphIcon(_plus, color: colors.primary, size: 26),
+                          : GlyphIcon(
+                              Tabler.plus,
+                              color: colors.primary,
+                              size: 26,
+                            ),
                     ),
                   ),
                   Expanded(
@@ -77,7 +75,7 @@ class _AccountsPanel extends StatelessWidget {
                       onPressed: cancel,
                     )
                   else
-                    const GlyphIcon(Glyphs.chevronDown, size: 16),
+                    const GlyphIcon(Tabler.chevronDown, size: 16),
                 ],
               ),
             ),
@@ -420,7 +418,7 @@ class _AccountCardState extends State<_AccountCard> {
                     child: SelectionFade(
                       visible: p.selected,
                       child: GlyphIcon(
-                        Glyphs.check,
+                        Tabler.check,
                         size: 28,
                         color: colors.onPrimaryContainer,
                       ),
@@ -581,7 +579,7 @@ class _PlayerHeadState extends State<_PlayerHead> {
     final source = skin;
     if (widget.guard == null) {
       return source == null
-          ? const GlyphIcon(_person)
+          ? const GlyphIcon(Tabler.user)
           : ClipOval(
               child: _SkinFace(source, key: ObjectKey(source), size: 24),
             );

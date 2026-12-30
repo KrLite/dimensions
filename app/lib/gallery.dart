@@ -92,14 +92,7 @@ class _GalleryState extends State<_Gallery> {
     }
     final paths = snapshot.requireData;
     if (paths.isEmpty) {
-      return EmptyState(
-        t.gallery.noScreenshotsYet,
-        icon: const Glyph([
-          GlyphBox(3, 4, 21, 20, 3, role: GlyphRole.line),
-          GlyphCircle(8, 9, 1.5, role: GlyphRole.line),
-          GlyphPath('M5 19 L14 10 L21 17', role: GlyphRole.line),
-        ]),
-      );
+      return EmptyState(t.gallery.noScreenshotsYet, icon: Tabler.photo);
     }
     final width = (260 * MediaQuery.devicePixelRatioOf(context)).ceil();
     return GridView.builder(

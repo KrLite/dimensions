@@ -2,7 +2,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart'
     show AnyhowException;
-import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import 'motion.dart';
@@ -14,6 +13,7 @@ import 'file_dialogs.dart';
 import 'pending_writes.dart';
 import 'src/rust/api.dart';
 import 'strings.dart';
+import 'tabler.dart';
 
 typedef InstalledModsLoader = Future<List<GameMod>> Function({
   required String id,
@@ -710,7 +710,7 @@ class _ModsPanelState extends State<ModsPanel> {
       );
     }
     if (mods.isEmpty) {
-      return EmptyState(t.mods.noModsInstalled, icon: packageGlyph);
+      return EmptyState(t.mods.noModsInstalled, icon: Tabler.box);
     }
     final filter = _filter.text.trim().toLowerCase();
     final matches = filter.isEmpty
@@ -725,7 +725,7 @@ class _ModsPanelState extends State<ModsPanel> {
               )
               .toList(growable: false);
     if (matches.isEmpty) {
-      return EmptyState(t.mods.noMatchingMods, icon: Glyphs.search);
+      return EmptyState(t.mods.noMatchingMods, icon: Tabler.search);
     }
     return ListView.builder(
       itemCount: matches.length,
@@ -773,7 +773,7 @@ class _ModsPanelState extends State<ModsPanel> {
     final projects = _projects;
     if (projects == null) return const SizedBox.shrink();
     if (projects.isEmpty) {
-      return EmptyState(t.mods.noMatchingMods, icon: Glyphs.search);
+      return EmptyState(t.mods.noMatchingMods, icon: Tabler.search);
     }
     return ListView.builder(
       itemCount: projects.length,

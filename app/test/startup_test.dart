@@ -9,11 +9,12 @@ import 'package:dimensions/pending_writes.dart';
 import 'package:dimensions/src/rust/api.dart';
 import 'package:dimensions/src/rust/frb_generated.dart';
 import 'package:dimensions/strings.dart';
+import 'package:dimensions/tabler.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import 'ply_checkpoint.dart';
@@ -1500,10 +1501,10 @@ void main() {
             ? find.byType(ListRow)
             : find.byType(TextButton),
       );
-      final icon = tester.widget<FaIcon>(
-        find.descendant(of: button, matching: find.byType(FaIcon)),
+      final icon = tester.widget<GlyphIcon>(
+        find.descendant(of: button, matching: find.byType(GlyphIcon)),
       );
-      expect(icon.icon, FontAwesomeIcons.image.data);
+      expect(icon.glyph, Tabler.photo);
       expect(icon.size, 18);
     }
   });

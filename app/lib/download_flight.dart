@@ -5,7 +5,7 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import 'motion.dart';
-import 'pack_results.dart' show downloadGlyph;
+import 'tabler.dart';
 
 Duration _flightDuration(BuildContext context) => Motion.fadesOnly(context)
     ? Duration.zero
@@ -58,7 +58,7 @@ void flyToDownloads(
         },
         child: IgnorePointer(
           child: ExcludeSemantics(
-            child: GlyphIcon(downloadGlyph, size: side, color: tint),
+            child: GlyphIcon(Tabler.download, size: side, color: tint),
           ),
         ),
       ),

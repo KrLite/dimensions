@@ -1,5 +1,5 @@
 import 'package:flutter/widgets.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import 'download_manager.dart';
@@ -9,6 +9,7 @@ import 'motion.dart';
 import 'pack_media.dart';
 import 'strings.dart';
 import 'transfer_card.dart';
+import 'tabler.dart';
 
 class DownloadProgress extends StatelessWidget {
   const DownloadProgress({super.key, required this.manager});
@@ -189,14 +190,14 @@ class _DownloadCard extends StatelessWidget {
         if (!job.active)
           TransferAction(
             t.common.remove,
-            FontAwesomeIcons.trashCan,
+            Tabler.trash,
             secondary: true,
             onPressed: () => manager.remove(job),
           ),
         if (failed || job.stage == DownloadStage.cancelled)
           TransferAction(
             t.common.retry,
-            FontAwesomeIcons.arrowRotateRight,
+            Tabler.reload,
             onPressed: () => manager.retry(job),
           ),
       ],
@@ -237,10 +238,8 @@ class _DownloadIconState extends State<_DownloadIcon> {
           ? colors.secondaryContainer
           : colors.primaryContainer,
       child: Center(
-        child: FaIcon(
-          request is PackInstall
-              ? FontAwesomeIcons.box
-              : FontAwesomeIcons.puzzlePiece,
+        child: GlyphIcon(
+          request is PackInstall ? Tabler.box : Tabler.puzzle,
           size: 20,
           color: colors.onPrimaryContainer,
         ),

@@ -415,7 +415,7 @@ class _LogsState extends State<_Logs> {
               ? Center(
                   child: Semantics(liveRegion: true, child: Text(readError())),
                 )
-              : EmptyState(t.common.noSessionLogYet, icon: _terminal),
+              : EmptyState(t.common.noSessionLogYet, icon: Tabler.terminal),
         ),
       ],
     );

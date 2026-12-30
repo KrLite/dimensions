@@ -392,7 +392,7 @@ class _NewInstanceState extends State<_NewInstance> {
         loader == 'LiteLoader'
             ? EmptyState(
                 t.creation.noLiteLoaderBuilds(version: game!.id),
-                icon: packageGlyph,
+                icon: Tabler.box,
               )
             : builds.isEmpty
             ? Center(child: status(() => select(game!, loader)))
@@ -598,7 +598,7 @@ class _VersionListState<T extends Object> extends State<_VersionList<T>> {
             row: (item) => _row(item, colors),
             empty: EmptyState(
               t.creation.noMatchingVersions,
-              icon: Glyphs.search,
+              icon: Tabler.search,
             ),
           ),
         ),
@@ -642,7 +642,7 @@ class _VersionListState<T extends Object> extends State<_VersionList<T>> {
             SelectionFade(
               visible: selected,
               child: GlyphIcon(
-                Glyphs.check,
+                Tabler.check,
                 size: 22,
                 color: colors.onPrimaryContainer,
               ),

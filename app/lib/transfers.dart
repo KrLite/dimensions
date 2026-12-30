@@ -30,7 +30,7 @@ extension _SessionControls on _WorkspaceState {
       return [
         TransferAction(
           t.transfers.recheck,
-          FontAwesomeIcons.rotate,
+          Tabler.refresh,
           onPressed: recheckSessions,
         ),
       ];
@@ -39,7 +39,7 @@ extension _SessionControls on _WorkspaceState {
     return [
       TransferAction(
         t.transfers.requestQuitGame,
-        FontAwesomeIcons.powerOff,
+        Tabler.power,
         secondary: true,
         onPressed: pid == null
             ? null
@@ -47,7 +47,7 @@ extension _SessionControls on _WorkspaceState {
       ),
       TransferAction(
         t.transfers.showGame,
-        FontAwesomeIcons.gamepad,
+        Tabler.deviceGamepad2,
         onPressed: pid == null ? null : () => windowAction(session, pid),
       ),
     ];
@@ -95,7 +95,7 @@ extension _SessionControls on _WorkspaceState {
 
   Widget restartButton(GameSession session) => TransferAction(
     session.paused ? t.transfers.resume : t.common.retry,
-    session.paused ? FontAwesomeIcons.play : FontAwesomeIcons.arrowRotateRight,
+    session.paused ? Tabler.playerPlayFilled : Tabler.reload,
     onPressed: tabs.canRestart(session) ? () => restart(session) : null,
   );
 
@@ -158,7 +158,7 @@ extension _SessionControls on _WorkspaceState {
           if (session.removable && !session.queued)
             TransferAction(
               t.common.remove,
-              FontAwesomeIcons.trashCan,
+              Tabler.trash,
               secondary: true,
               onPressed: () => close(session),
             ),
@@ -172,7 +172,7 @@ extension _SessionControls on _WorkspaceState {
     if (transfers.jobs.isEmpty && tabs.sessions.isEmpty) {
       return Padding(
         padding: const EdgeInsets.only(top: _drawerHeaderHeight),
-        child: EmptyState(t.transfers.noDownloads, icon: downloadGlyph),
+        child: EmptyState(t.transfers.noDownloads, icon: Tabler.download),
       );
     }
     return Align(

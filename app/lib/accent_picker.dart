@@ -1,15 +1,5 @@
 part of 'main.dart';
 
-const _palette = Glyph([
-  GlyphPath(
-    'M12 3 C0 3 0 21 12 21 Q15 21 14 18 Q13 15 16 15 H18 Q22 15 21 11 Q20 3 12 3 Z',
-    role: GlyphRole.line,
-  ),
-  GlyphCircle(7, 12, 1, role: GlyphRole.line),
-  GlyphCircle(10, 8, 1, role: GlyphRole.line),
-  GlyphCircle(15, 8, 1, role: GlyphRole.line),
-]);
-
 class _AccentPicker extends StatelessWidget {
   const _AccentPicker({
     required this.selected,
@@ -32,7 +22,7 @@ class _AccentPicker extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _SettingHeading(
-            _palette,
+            Tabler.palette,
             t.preferences.accent,
             trailing: [
               Text(
@@ -79,18 +69,13 @@ class _AccentPicker extends StatelessWidget {
                             child: Center(
                               child: option == Accent.custom && !custom
                                   ? GlyphIcon(
-                                      const Glyph([
-                                        GlyphPath(
-                                          'M5 12 H19 M12 5 V19',
-                                          role: GlyphRole.line,
-                                        ),
-                                      ]),
+                                      Tabler.plus,
                                       size: 18,
                                       color: colors.onSurface,
                                     )
                                   : option == selected
                                   ? const GlyphIcon(
-                                      Glyphs.check,
+                                      Tabler.check,
                                       color: Colors.white,
                                       size: 18,
                                     )

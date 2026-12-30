@@ -58,16 +58,16 @@ extension _ResourceActions on _LibraryState {
     );
 
     _menuAt(position, [
-      item(t.common.details, _settings, inspect),
+      item(t.common.details, Tabler.adjustments, inspect),
       if (row is LibraryWorld) ...[
         item(
           t.resources.play,
-          _playGlyph,
+          Tabler.playerPlay,
           () => openWorld(row),
           separate: true,
         ),
         if (names.length > 1)
-          item(t.resources.openWith, _folder, () async {
+          item(t.resources.openWith, Tabler.folder, () async {
             final id = await chooseDestination(
               names,
               t.resources.openWith,
@@ -78,27 +78,31 @@ extension _ResourceActions on _LibraryState {
           }),
         item(
           t.resources.backUpTo,
-          _archiveGlyph,
+          Tabler.archive,
           () => backup(row),
           separate: true,
         ),
       ] else if (row is LibraryServer) ...[
         item(
           t.resources.join,
-          _playGlyph,
+          Tabler.playerPlay,
           () => join(row, names),
           separate: true,
         ),
-        item(t.resources.joinWith, _folder, () => join(row, names, once: true)),
+        item(
+          t.resources.joinWith,
+          Tabler.folder,
+          () => join(row, names, once: true),
+        ),
         item(
           t.resources.edit,
-          _renameGlyph,
+          Tabler.pencil,
           () => editServer(names, row),
           separate: true,
         ),
         item(
           t.common.remove,
-          _deleteGlyph,
+          Tabler.trash,
           () => removeServer(row),
           separate: true,
           danger: true,
@@ -133,7 +137,7 @@ extension _ResourceActions on _LibraryState {
         action,
         IconButton(
           tooltip: t.common.close,
-          icon: const GlyphIcon(Glyphs.close, size: 18),
+          icon: const GlyphIcon(Tabler.x, size: 18),
           onPressed: () => updateCatalog(() => compactResource = false),
         ),
       ],
@@ -162,7 +166,7 @@ extension _ResourceActions on _LibraryState {
                 title: t.common.world,
                 children: [
                   ListRow(
-                    leading: const GlyphIcon(_folder),
+                    leading: const GlyphIcon(Tabler.folder),
                     title: Text(t.resources.storedIn),
                     subtitle: Text(source),
                   ),
@@ -182,7 +186,7 @@ extension _ResourceActions on _LibraryState {
                   if (world.independent)
                     _SettingMenu<String?>(
                       title: t.resources.defaultInstance,
-                      glyph: _folder,
+                      glyph: Tabler.folder,
                       selected: world.defaultInstance,
                       choices: {
                         null: t.resources.automaticInstance(
@@ -316,7 +320,7 @@ extension _ResourceActions on _LibraryState {
             children: [
               _SettingMenu<String?>(
                 title: t.resources.instance,
-                glyph: _folder,
+                glyph: Tabler.folder,
                 selected: id,
                 choices: names,
                 subtitle: names[id] ?? t.common.noInstances,
@@ -324,7 +328,7 @@ extension _ResourceActions on _LibraryState {
               ),
               if (account != null)
                 ListRow(
-                  leading: const GlyphIcon(_person),
+                  leading: const GlyphIcon(Tabler.user),
                   title: Text(t.resources.currentAccount),
                   subtitle: Text(account),
                 ),
@@ -379,7 +383,7 @@ extension _ResourceActions on _LibraryState {
                 title: t.resources.connection,
                 children: [
                   ListRow(
-                    leading: const GlyphIcon(_globe),
+                    leading: const GlyphIcon(Tabler.world),
                     title: Text(switch (server.online) {
                       true => t.resources.online,
                       false => t.common.offline,
@@ -387,7 +391,7 @@ extension _ResourceActions on _LibraryState {
                     }),
                   ),
                   ListRow(
-                    leading: const GlyphIcon(_folder),
+                    leading: const GlyphIcon(Tabler.folder),
                     title: Text(t.resources.defaultInstance),
                     subtitle: Text(
                       server.instanceId == null
@@ -396,7 +400,7 @@ extension _ResourceActions on _LibraryState {
                     ),
                   ),
                   ListRow(
-                    leading: const GlyphIcon(_person),
+                    leading: const GlyphIcon(Tabler.user),
                     title: Text(t.resources.account),
                     subtitle: Text(
                       server.accountId == null
@@ -643,7 +647,7 @@ class _ServerEditorState extends State<_ServerEditor> {
               ),
               _SettingMenu<String?>(
                 title: t.resources.defaultInstance,
-                glyph: _folder,
+                glyph: Tabler.folder,
                 selected: instance,
                 subtitle: instances[instance] ?? t.resources.unavailable,
                 choices: instances,
@@ -651,7 +655,7 @@ class _ServerEditorState extends State<_ServerEditor> {
               ),
               _SettingMenu<String?>(
                 title: t.resources.account,
-                glyph: _person,
+                glyph: Tabler.user,
                 selected: account,
                 subtitle: accounts[account] ?? t.resources.unavailable,
                 choices: accounts,

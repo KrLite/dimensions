@@ -1,9 +1,5 @@
 part of 'main.dart';
 
-const _refreshIcon = Glyph([
-  GlyphPath('M20 10 A8 8 0 1 0 19 16 M20 4 V10 H14', role: GlyphRole.line),
-]);
-
 extension _ResourceViews on _LibraryState {
   Widget sectionPicker() => SegmentedControl<ResourceKind>(
     value: section,
@@ -124,7 +120,7 @@ extension _ResourceViews on _LibraryState {
       return IconButton(
         tooltip: label,
         isSelected: list.filter != null,
-        icon: const GlyphIcon(_instanceFilter, size: 20),
+        icon: const GlyphIcon(Tabler.filter, size: 20),
         onPressed: () => _openMenu(anchor, label, menu),
       );
     }
@@ -149,7 +145,7 @@ extension _ResourceViews on _LibraryState {
                         !Motion.fadesOnly(context),
                     child: const AppActivity(),
                   )
-                : const GlyphIcon(_refreshIcon, size: 20),
+                : const GlyphIcon(Tabler.refresh, size: 20),
           ),
           onPressed: loadingCatalog ? null : () => loadCatalog(rescan: worlds),
         ),
@@ -195,7 +191,7 @@ extension _ResourceViews on _LibraryState {
             ? null
             : FilledButton.icon(
                 onPressed: () => restoreBackup(names),
-                icon: const GlyphIcon(_refreshIcon, size: 18),
+                icon: const GlyphIcon(Tabler.refresh, size: 18),
                 label: Text(t.resources.restoreBackup),
               ),
       );
@@ -220,11 +216,11 @@ extension _ResourceViews on _LibraryState {
       ],
       matches: (s, filter) =>
           s.instanceId == filter || s.sources.contains(filter),
-      icon: (_, size) => GlyphIcon(_globe, size: size),
+      icon: (_, size) => GlyphIcon(Tabler.world, size: size),
       details: (s) => serverDetail(s, names),
       actions: FilledButton.icon(
         onPressed: () => editServer(names),
-        icon: const FaIcon(FontAwesomeIcons.plus, size: 16),
+        icon: const GlyphIcon(Tabler.plus, size: 16),
         label: Text(t.resources.addServer),
       ),
     );
@@ -292,7 +288,7 @@ extension _ResourceViews on _LibraryState {
                         : worlds
                         ? t.resources.noWorlds
                         : t.resources.noServers,
-                    icon: rows.isNotEmpty ? Glyphs.search : _globe,
+                    icon: rows.isNotEmpty ? Tabler.search : Tabler.world,
                   )
                 : _CatalogGroups<T>(
                     list: list,
@@ -324,10 +320,6 @@ extension _ResourceViews on _LibraryState {
     );
   }
 }
-
-const _instanceFilter = Glyph([
-  GlyphPath('M3 4 H21 L14 12 V18 L10 21 V12 Z', role: GlyphRole.line),
-]);
 
 class _CatalogGroup<T> extends _SectionBounds {
   _CatalogGroup(this.source);

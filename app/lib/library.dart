@@ -19,23 +19,22 @@ class _AddActions extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final floating = addGroup != null;
-    Widget tool(String label, FaIconData icon, VoidCallback onPressed) =>
-        Tooltip(
-          message: label,
-          child: ChoiceSurface(
-            shape: AppShape.full,
-            fill: Colors.transparent,
-            onPressed: onPressed,
-            child: SizedBox.square(
-              dimension: 40,
-              child: Center(child: FaIcon(icon, size: 17)),
-            ),
-          ),
-        );
+    Widget tool(String label, Glyph icon, VoidCallback onPressed) => Tooltip(
+      message: label,
+      child: ChoiceSurface(
+        shape: AppShape.full,
+        fill: Colors.transparent,
+        onPressed: onPressed,
+        child: SizedBox.square(
+          dimension: 40,
+          child: Center(child: GlyphIcon(icon, size: 20)),
+        ),
+      ),
+    );
     final create = floating
         ? FilledButton.icon(
             onPressed: () => add(_SourceAction.create),
-            icon: const FaIcon(FontAwesomeIcons.plus, size: 16),
+            icon: const GlyphIcon(Tabler.plus, size: 16),
             label: Text(t.common.newInstance),
           )
         : FilledButton(
@@ -58,7 +57,7 @@ class _AddActions extends StatelessWidget {
       builder: (anchor) {
         void open() => _openMenu(anchor, t.library.importAction, menu);
         if (floating) {
-          return tool(t.library.importAction, FontAwesomeIcons.download, open);
+          return tool(t.library.importAction, Tabler.downloadFilled, open);
         }
         return TextButton(
           onPressed: open,
@@ -67,7 +66,7 @@ class _AddActions extends StatelessWidget {
             spacing: 4,
             children: [
               Text(t.library.importAction),
-              const GlyphIcon(Glyphs.chevronDown, size: 14),
+              const GlyphIcon(Tabler.chevronDown, size: 14),
             ],
           ),
         );
@@ -78,7 +77,7 @@ class _AddActions extends StatelessWidget {
       spacing: 8,
       children: floating
           ? [
-              tool(t.library.addGroup, FontAwesomeIcons.layerGroup, addGroup!),
+              tool(t.library.addGroup, Tabler.stack2Filled, addGroup!),
               importMenu,
               create,
             ]
@@ -694,7 +693,7 @@ class _LibraryState extends State<_Library> {
                   : archived
                   ? t.library.noArchivedInstances
                   : t.common.noInstances,
-              icon: search.text.isNotEmpty ? Glyphs.search : _libraryIcon,
+              icon: search.text.isNotEmpty ? Tabler.search : Tabler.layoutGrid,
             )
           : _InstanceGroups(
               rows: visible,
@@ -1127,7 +1126,7 @@ class _EditorState extends State<_Editor> {
                           minHeight: 60,
                           minVerticalPadding: 6,
                           horizontalTitleGap: 8,
-                          leading: const GlyphIcon(_renameGlyph, size: 20),
+                          leading: const GlyphIcon(Tabler.pencil, size: 20),
                           title: FilledInputTheme(
                             fillColor: colors.surfaceContainerHighest,
                             child: Semantics(
@@ -1164,7 +1163,7 @@ class _EditorState extends State<_Editor> {
                       children: [
                         MergeSemantics(
                           child: setting(
-                            icon: const GlyphIcon(Glyphs.pin, size: 20),
+                            icon: const GlyphIcon(Tabler.pinned, size: 20),
                             title: t.library.pinToHome,
                             onPressed: locked ? null : widget.onPin,
                             trailing: ExcludeFocus(
@@ -1196,16 +1195,13 @@ class _EditorState extends State<_Editor> {
                     _SettingsGroup(
                       children: [
                         setting(
-                          icon: const GlyphIcon(packageGlyph, size: 20),
+                          icon: const GlyphIcon(Tabler.box, size: 20),
                           title: t.library.gameFiles,
                           action: t.library.installOrRepair,
                           onPressed: locked ? null : widget.verify,
                         ),
                         setting(
-                          icon: const FaIcon(
-                            FontAwesomeIcons.clockRotateLeft,
-                            size: 17,
-                          ),
+                          icon: const GlyphIcon(Tabler.history, size: 17),
                           title: t.library.environmentRecovery,
                           description: t.library.environmentRecoveryDescription,
                           action: t.library.reviewRecovery,
@@ -1231,7 +1227,7 @@ class _EditorState extends State<_Editor> {
                         screenshots: false,
                       ),
                     ),
-                    icon: const GlyphIcon(_folder, size: 18),
+                    icon: const GlyphIcon(Tabler.folder, size: 18),
                     label: Text(t.common.openFolder),
                   ),
                 ),
@@ -1242,25 +1238,25 @@ class _EditorState extends State<_Editor> {
                     key: ValueKey(locked),
                     style: footerStyle,
                     onPressed: locked ? null : open,
-                    icon: const GlyphIcon(Glyphs.more, size: 18),
+                    icon: const GlyphIcon(Tabler.dots, size: 18),
                     label: Text(t.common.more),
                   ),
                   popupBuilder: (_) => PopupMenu(
                     items: [
                       PopupMenuItem(
-                        glyph: _settings,
+                        glyph: Tabler.adjustments,
                         label: t.library.copySettings,
                         onPressed: widget.onCopySettings,
                       ),
                       PopupMenuItem(
-                        glyph: Glyphs.copy,
+                        glyph: Tabler.copy,
                         label: t.library.duplicateInstance,
                         onPressed: widget.onDuplicate,
                       ),
                       ...widget.branchItems(),
                       PopupMenuItem(
                         section: const PopupMenuSection(),
-                        glyph: _archiveGlyph,
+                        glyph: Tabler.archive,
                         label: t.library.archiveInstance,
                         onPressed: widget.onArchive,
                       ),

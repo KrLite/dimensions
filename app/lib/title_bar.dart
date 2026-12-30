@@ -1,34 +1,5 @@
 part of 'main.dart';
 
-const _homeIcon = Glyph([
-  GlyphPath(
-    'M3 10 L10.5 3.8 Q12 2.6 13.5 3.8 L21 10 V18.5 Q21 21 18.5 21 H15 V14 H9 V21 H5.5 Q3 21 3 18.5 Z',
-    role: GlyphRole.line,
-  ),
-]);
-const _libraryIcon = Glyph([
-  GlyphBox(3, 3, 10, 10, 2, role: GlyphRole.line),
-  GlyphBox(14, 3, 21, 10, 2, role: GlyphRole.line),
-  GlyphBox(3, 14, 10, 21, 2, role: GlyphRole.line),
-  GlyphBox(14, 14, 21, 21, 2, role: GlyphRole.line),
-]);
-
-const _activity = Glyph([
-  GlyphPolyline([
-    GlyphVertex(2, 12),
-    GlyphVertex(6, 12),
-    GlyphVertex(9, 4, .8),
-    GlyphVertex(14, 20, .8),
-    GlyphVertex(17, 12),
-    GlyphVertex(22, 12),
-  ], role: GlyphRole.line),
-]);
-const _settings = Glyph([
-  GlyphPath('M3 7 H6 M12 7 H21 M3 17 H12 M18 17 H21', role: GlyphRole.line),
-  GlyphCircle(9, 7, 3, role: GlyphRole.line),
-  GlyphCircle(15, 17, 3, role: GlyphRole.line),
-]);
-
 enum _Tool {
   accounts,
   downloads,
@@ -278,7 +249,7 @@ class _DismissButton extends StatelessWidget {
           dimension: 34,
           child: Center(
             child: GlyphIcon(
-              Glyphs.close,
+              Tabler.x,
               size: 18,
               color: color ?? context.colorScheme.onSurfaceVariant,
             ),
@@ -517,9 +488,9 @@ class _TitleBar extends StatelessWidget {
                           children: [
                             GlyphIcon(
                               switch (page) {
-                                LauncherPage.home => _homeIcon,
-                                LauncherPage.library => _libraryIcon,
-                                LauncherPage.projects => _terminal,
+                                LauncherPage.home => Tabler.home,
+                                LauncherPage.library => Tabler.layoutGrid,
+                                LauncherPage.projects => Tabler.terminal,
                               },
                               size: 17,
                               color: color,
@@ -597,11 +568,11 @@ class _TitleBar extends StatelessWidget {
                                           ),
                                       ],
                                     ),
-                                    child: const GlyphIcon(downloadGlyph),
+                                    child: const GlyphIcon(Tabler.download),
                                   )
                                 : tool == _Tool.accounts
                                 ? account
-                                : const GlyphIcon(_settings),
+                                : const GlyphIcon(Tabler.adjustments),
                             onPressed: () => showTool(tool),
                           ),
                       ],
@@ -931,7 +902,7 @@ class _TitleSearchField extends StatelessWidget {
             size: TonalButtonSize.section,
             child: IconButton(
               tooltip: t.library.searchInstances,
-              icon: _reveal(frame.glyph, const GlyphIcon(Glyphs.search)),
+              icon: _reveal(frame.glyph, const GlyphIcon(Tabler.search)),
               onPressed: search.open,
             ),
           ),
@@ -947,7 +918,7 @@ class _TitleSearchField extends StatelessWidget {
         size: TonalButtonSize.section,
         child: IconButton(
           tooltip: t.common.close,
-          icon: _reveal(frame.cancel, const GlyphIcon(Glyphs.close)),
+          icon: _reveal(frame.cancel, const GlyphIcon(Tabler.x)),
           onPressed: search.close,
         ),
       ),
@@ -1107,7 +1078,10 @@ class _LiveSessionsState extends State<_LiveSessions> {
           size: TonalButtonSize.section,
           children: [
             if (count == 0)
-              IconButton(onPressed: open, icon: const GlyphIcon(_activity))
+              IconButton(
+                onPressed: open,
+                icon: const GlyphIcon(Tabler.activity),
+              )
             else
               TextButton(
                 onPressed: open,
@@ -1115,7 +1089,7 @@ class _LiveSessionsState extends State<_LiveSessions> {
                   mainAxisSize: MainAxisSize.min,
                   spacing: 4,
                   children: [
-                    GlyphIcon(_activity, size: 20, color: ink),
+                    GlyphIcon(Tabler.activity, size: 20, color: ink),
                     Text(
                       count > 99 ? '99+' : '$count',
                       style: AppTextStyle.footnote

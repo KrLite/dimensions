@@ -8,6 +8,7 @@ import 'motion.dart';
 import 'pending_writes.dart';
 import 'src/rust/api.dart';
 import 'strings.dart';
+import 'tabler.dart';
 
 typedef EnvironmentReviewLoader = Future<EnvironmentReview> Function({
   required bool preview,
@@ -38,33 +39,6 @@ bool _isBusy(String message) => switch (message) {
   'Game storage is in use. Finish active tasks before moving it.' => true,
   _ => false,
 };
-
-const _clock = Glyph([
-  GlyphCircle(12, 12, 9, role: GlyphRole.line),
-  GlyphPath('M12 6 V12 L16 15', role: GlyphRole.line),
-]);
-const _error = Glyph([
-  GlyphCircle(12, 12, 9, role: GlyphRole.line),
-  GlyphPath('M12 7 V13 M12 16 V16.5', role: GlyphRole.line),
-]);
-const _retry = Glyph([
-  GlyphPath('M20 10 A8 8 0 1 0 19 16 M20 4 V10 H14', role: GlyphRole.line),
-]);
-const _restore = Glyph([
-  GlyphPath(
-    'M4 10 A8 8 0 1 1 5 16 M4 4 V10 H10 M12 8 V12 L15 14',
-    role: GlyphRole.line,
-  ),
-]);
-const _folder = Glyph([
-  GlyphPath(
-    'M3 6 Q3 4 5 4 H9 L12 7 H19 Q21 7 21 9 V18 Q21 20 19 20 H5 Q3 20 3 18 Z M3 10 H21',
-    role: GlyphRole.line,
-  ),
-]);
-const _useFile = Glyph([
-  GlyphPath('M4 12 H16 M11 7 L16 12 L11 17 M20 5 V19', role: GlyphRole.line),
-]);
 
 class EnvironmentRecovery extends StatefulWidget {
   const EnvironmentRecovery({
@@ -195,7 +169,7 @@ class _EnvironmentRecoveryState extends State<EnvironmentRecovery> {
           TextButton.icon(
             key: ValueKey(writing),
             onPressed: writing ? null : () => Navigator.pop(context),
-            icon: const GlyphIcon(Glyphs.close),
+            icon: const GlyphIcon(Tabler.x),
             label: Text(t.common.close),
           ),
           if (message != null)
@@ -208,7 +182,7 @@ class _EnvironmentRecoveryState extends State<EnvironmentRecovery> {
                       foregroundColor: colors.onSurface,
                       backgroundColor: colors.surfaceContainerHighest,
                     ),
-              icon: const GlyphIcon(_retry),
+              icon: const GlyphIcon(Tabler.refresh),
               label: Text(t.common.retry),
             ),
         ],
@@ -253,7 +227,7 @@ class _ProblemState extends State<_Problem> {
               spacing: 10,
               children: [
                 GlyphIcon(
-                  busy ? _clock : _error,
+                  busy ? Tabler.clock : Tabler.alertCircle,
                   color: busy ? colors.onSurfaceVariant : colors.error,
                   size: 20,
                 ),
@@ -282,7 +256,7 @@ class _ProblemState extends State<_Problem> {
                   foregroundColor: colors.onSurfaceVariant,
                 ),
                 icon: GlyphIcon(
-                  expanded ? Glyphs.chevronDown : Glyphs.chevronForward,
+                  expanded ? Tabler.chevronDown : Tabler.chevronRight,
                   size: 16,
                 ),
                 label: Text(t.common.details),
@@ -343,12 +317,12 @@ class _Review extends StatelessWidget {
               actions: [
                 TextButton.icon(
                   onPressed: writable ? () => resolve(conflict, false) : null,
-                  icon: const GlyphIcon(Glyphs.check),
+                  icon: const GlyphIcon(Tabler.check),
                   label: Text(t.library.keepCurrent),
                 ),
                 TextButton.icon(
                   onPressed: writable ? () => resolve(conflict, true) : null,
-                  icon: const GlyphIcon(_useFile),
+                  icon: const GlyphIcon(Tabler.arrowBarToRight),
                   label: Text(t.library.useGameFile),
                 ),
               ],
@@ -368,7 +342,7 @@ class _Review extends StatelessWidget {
               actions: [
                 TextButton.icon(
                   onPressed: writable ? () => restore(backup) : null,
-                  icon: const GlyphIcon(_restore),
+                  icon: const GlyphIcon(Tabler.history),
                   label: Text(t.common.restore),
                 ),
               ],
@@ -381,7 +355,7 @@ class _Review extends StatelessWidget {
             actions: [
               TextButton.icon(
                 onPressed: open,
-                icon: const GlyphIcon(_folder),
+                icon: const GlyphIcon(Tabler.folder),
                 label: Text(t.common.openFolder),
               ),
             ],
@@ -473,7 +447,7 @@ class _RestoreDialogState extends State<_RestoreDialog> {
       actions: [
         TextButton.icon(
           onPressed: () => Navigator.pop(context),
-          icon: const GlyphIcon(Glyphs.close),
+          icon: const GlyphIcon(Tabler.x),
           label: Text(t.common.cancel),
         ),
         TextButton.icon(
@@ -484,7 +458,7 @@ class _RestoreDialogState extends State<_RestoreDialog> {
                   confirmation: confirmation.text,
                 ))
               : null,
-          icon: const GlyphIcon(_restore),
+          icon: const GlyphIcon(Tabler.history),
           label: Text(t.common.restore),
         ),
       ],

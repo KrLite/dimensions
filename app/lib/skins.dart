@@ -230,7 +230,7 @@ class _SkinPickerState extends State<_SkinPicker> {
                   children: [
                     if (selected)
                       GlyphIcon(
-                        Glyphs.check,
+                        Tabler.check,
                         size: 14,
                         color: colors.onPrimaryContainer,
                       ),
@@ -283,7 +283,7 @@ class _SkinPickerState extends State<_SkinPicker> {
                       children: [
                         _SettingMenu<bool>(
                           title: t.skins.playerModel,
-                          glyph: _person,
+                          glyph: Tabler.user,
                           selected: slim,
                           choices: {
                             false: t.skins.steveStandardArms,

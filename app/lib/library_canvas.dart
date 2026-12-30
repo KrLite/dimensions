@@ -16,18 +16,15 @@ class _LibraryToolbar extends StatelessWidget {
     buttons: [
       IconButton(
         tooltip: archived ? t.common.allInstances : t.library.archived,
-        icon: FaIcon(
-          archived ? FontAwesomeIcons.arrowLeft : FontAwesomeIcons.boxArchive,
-          size: 20,
-        ),
+        icon: GlyphIcon(archived ? Tabler.arrowLeft : Tabler.archive, size: 20),
         isSelected: archived,
         onPressed: toggleArchive,
       ),
       IconButton(
         tooltip: selecting ? t.common.cancel : t.common.select,
         icon: selecting
-            ? const GlyphIcon(Glyphs.close)
-            : const FaIcon(FontAwesomeIcons.squareCheck, size: 20),
+            ? const GlyphIcon(Tabler.x, size: 20)
+            : const GlyphIcon(Tabler.squareCheck, size: 20),
         isSelected: selecting,
         onPressed: toggleSelect,
       ),
@@ -61,8 +58,8 @@ class _LibraryToolbar extends StatelessWidget {
           icon: AnimatedSwitcher(
             key: ValueKey(duration),
             duration: duration,
-            child: FaIcon(
-              grid ? FontAwesomeIcons.listUl : FontAwesomeIcons.tableCellsLarge,
+            child: GlyphIcon(
+              grid ? Tabler.list : Tabler.layoutGrid,
               key: ValueKey(grid),
               size: 20,
             ),

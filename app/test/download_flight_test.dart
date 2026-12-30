@@ -1,6 +1,6 @@
 import 'package:dimensions/download_flight.dart';
 import 'package:dimensions/motion.dart';
-import 'package:dimensions/pack_results.dart' show downloadGlyph;
+import 'package:dimensions/tabler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:prism_ui/icons/icons.dart';
@@ -9,7 +9,7 @@ void main() {
   final source = GlobalKey();
   final target = GlobalKey();
   final flight = find.byWidgetPredicate(
-    (widget) => widget is GlyphIcon && widget.glyph == downloadGlyph,
+    (widget) => widget is GlyphIcon && widget.glyph == Tabler.download,
   );
 
   Widget scene({

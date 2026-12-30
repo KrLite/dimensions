@@ -5,8 +5,7 @@ class LocalImageIcon extends StatelessWidget {
   final double size;
 
   @override
-  Widget build(BuildContext context) =>
-      FaIcon(FontAwesomeIcons.image, size: size);
+  Widget build(BuildContext context) => GlyphIcon(Tabler.photo, size: size);
 }
 
 class InstanceIcon extends StatelessWidget {

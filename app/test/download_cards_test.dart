@@ -6,11 +6,12 @@ import 'package:dimensions/identity.dart';
 import 'package:dimensions/src/rust/api.dart';
 import 'package:dimensions/src/rust/frb_generated.dart';
 import 'package:dimensions/strings.dart' as i18n;
+import 'package:dimensions/tabler.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 class _Installed extends Fake implements Instance {}
@@ -354,9 +355,7 @@ void main() {
       'grass',
     );
     expect(
-      find.byWidgetPredicate(
-        (w) => w is FaIcon && w.icon == FontAwesomeIcons.puzzlePiece.data,
-      ),
+      find.byWidgetPredicate((w) => w is GlyphIcon && w.glyph == Tabler.puzzle),
       findsOneWidget,
     );
     queue.events.add(

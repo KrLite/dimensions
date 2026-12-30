@@ -1,6 +1,6 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import 'app_theme.dart';
@@ -8,6 +8,7 @@ import 'edge_fade.dart';
 import 'motion.dart';
 import 'selection.dart';
 import 'strings.dart';
+import 'tabler.dart';
 
 class TransferCard extends StatefulWidget {
   const TransferCard({
@@ -121,18 +122,17 @@ class _Header extends StatelessWidget {
     final duration = Motion.fadesOnly(context)
         ? const Duration(milliseconds: 100)
         : context.motionDuration(const Duration(milliseconds: 140));
-    Widget command(String label, FaIconData icon, VoidCallback action) =>
-        IconButton(
-          key: ValueKey(label),
-          tooltip: label,
-          style: ButtonStyle.from(
-            foregroundColor: colors.onSurfaceVariant,
-            minimumSize: const Size.square(32),
-            padding: EdgeInsets.zero,
-          ),
-          icon: FaIcon(icon, size: 16),
-          onPressed: action,
-        );
+    Widget command(String label, Glyph icon, VoidCallback action) => IconButton(
+      key: ValueKey(label),
+      tooltip: label,
+      style: ButtonStyle.from(
+        foregroundColor: colors.onSurfaceVariant,
+        minimumSize: const Size.square(32),
+        padding: EdgeInsets.zero,
+      ),
+      icon: GlyphIcon(icon, size: 16),
+      onPressed: action,
+    );
     return Row(
       spacing: 12,
       children: [
@@ -182,12 +182,12 @@ class _Header extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if (card.onPause case final pause?)
-                      command(t.common.pause, FontAwesomeIcons.pause, pause),
+                      command(t.common.pause, Tabler.playerPause, pause),
                     if (card.onCancel case final cancel?)
-                      command(t.common.cancel, FontAwesomeIcons.xmark, cancel),
+                      command(t.common.cancel, Tabler.x, cancel),
                     command(
                       t.common.details,
-                      FontAwesomeIcons.circleInfo,
+                      Tabler.infoCircle,
                       card.onDetails,
                     ),
                   ],
@@ -210,7 +210,7 @@ class TransferAction extends StatelessWidget {
     this.secondary = false,
   });
   final String label;
-  final FaIconData icon;
+  final Glyph icon;
   final VoidCallback? onPressed;
   final bool secondary;
 
@@ -225,7 +225,7 @@ class TransferAction extends StatelessWidget {
         backgroundColor: secondary ? colors.secondaryContainer : null,
         foregroundColor: secondary ? colors.onSecondaryContainer : null,
       ),
-      icon: FaIcon(icon, size: 14),
+      icon: GlyphIcon(icon, size: 14),
       label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
     );
   }

@@ -2,7 +2,6 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:intl/intl.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -17,6 +16,7 @@ import 'pack_media.dart';
 import 'selection.dart';
 import 'src/rust/api.dart';
 import 'strings.dart';
+import 'tabler.dart';
 
 class PackProgress extends StatelessWidget {
   const PackProgress(this.label, {super.key});
@@ -39,19 +39,6 @@ class PackProgress extends StatelessWidget {
 }
 
 const _tagIconSize = 14.0;
-const downloadGlyph = Glyph([
-  GlyphPath(
-    'M12 3 V15 M7 10 L12 15 L17 10 M4 15 V18 Q4 21 7 21 H17 Q20 21 20 18 V15',
-    role: GlyphRole.line,
-  ),
-]);
-const _link = Glyph([
-  GlyphPath(
-    'M10 14 L14 10 M13 6 L15 4 A4 4 0 0 1 21 10 L16 15 A4 4 0 0 1 10 15 M11 18 L9 20 A4 4 0 0 1 3 14 L8 9 A4 4 0 0 1 14 9',
-    role: GlyphRole.line,
-  ),
-]);
-
 final _counts = <String, NumberFormat>{};
 
 String compactDownloads(BigInt count, String locale) {
@@ -91,7 +78,7 @@ class _Downloads extends StatelessWidget {
             spacing: 4,
             children: [
               GlyphIcon(
-                downloadGlyph,
+                Tabler.download,
                 size: _tagIconSize,
                 color: colors.onSurfaceVariant,
               ),
@@ -448,23 +435,23 @@ class _Links extends StatelessWidget {
   final List<PackLink> links;
   final ValueChanged<String> open;
 
-  (FaIconData, String, String?) _display(PackLink link) {
+  (Glyph, String, String?) _display(PackLink link) {
     final host = Uri.parse(link.url).host;
     final name = link.label.trim();
     // The catalog labels the project links below explicitly; donations carry
     // the platform name (including Modrinth's generic “Other”) instead.
     return switch (name.toLowerCase()) {
-      'discord' => (FontAwesomeIcons.discord, 'Discord', null),
-      'issues' => (FontAwesomeIcons.bug, t.modpacks.issues, null),
-      'wiki' => (FontAwesomeIcons.book, 'Wiki', null),
-      'website' => (FontAwesomeIcons.globe, t.modpacks.website, null),
+      'discord' => (Tabler.brandDiscord, 'Discord', null),
+      'issues' => (Tabler.bug, t.modpacks.issues, null),
+      'wiki' => (Tabler.book, 'Wiki', null),
+      'website' => (Tabler.world, t.modpacks.website, null),
       'source' || 'source code' => (
-        host == 'github.com' ? FontAwesomeIcons.github : FontAwesomeIcons.code,
+        host == 'github.com' ? Tabler.brandGithub : Tabler.code,
         t.modpacks.source,
         null,
       ),
       _ => (
-        FontAwesomeIcons.handHoldingHeart,
+        Tabler.heartHandshake,
         t.modpacks.sponsor,
         switch (name.toLowerCase()) {
           '' || 'donate' || 'donation' || 'sponsor' => host,
@@ -487,7 +474,7 @@ class _Links extends StatelessWidget {
           dimension: 24,
           child: Center(
             child: GlyphIcon(
-              Glyphs.more,
+              Tabler.dots,
               size: _tagIconSize,
               color: context.colorScheme.onSurfaceVariant,
             ),
@@ -522,7 +509,7 @@ class _Links extends StatelessWidget {
                                 fill: const Color(0x00000000),
                                 onPressed: () => Navigator.pop(menu, link.url),
                                 child: ListRow(
-                                  leading: FaIcon(
+                                  leading: GlyphIcon(
                                     icon,
                                     size: 18,
                                     color: context.colorScheme.onSurface,
@@ -603,7 +590,7 @@ class _ProjectLinkState extends State<_ProjectLink> {
                       ),
                       child: const Center(
                         child: GlyphIcon(
-                          _link,
+                          Tabler.link,
                           size: 26,
                           color: Color(0xffffffff),
                         ),

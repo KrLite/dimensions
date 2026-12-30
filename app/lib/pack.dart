@@ -25,6 +25,7 @@ import 'pending_writes.dart';
 import 'selection.dart';
 import 'src/rust/api.dart';
 import 'strings.dart';
+import 'tabler.dart';
 
 typedef SubmitPack = void Function(PackInstall request, Rect source);
 
@@ -517,7 +518,7 @@ class _PackBrowserState extends State<PackBrowser> {
     if (loading == null) {
       return EmptyState(
         empty,
-        icon: preview == null ? Glyphs.search : packageGlyph,
+        icon: preview == null ? Tabler.search : Tabler.box,
       );
     }
     return Center(
@@ -608,7 +609,7 @@ class _PackBrowserState extends State<PackBrowser> {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              const GlyphIcon(Glyphs.chevronDown, size: 16),
+              const GlyphIcon(Tabler.chevronDown, size: 16),
             ],
           ),
         ),
@@ -702,7 +703,7 @@ class _PackBrowserState extends State<PackBrowser> {
                   SelectionFade(
                     visible: selected,
                     child: GlyphIcon(
-                      Glyphs.check,
+                      Tabler.check,
                       size: 22,
                       color: colors.onPrimaryContainer,
                     ),
@@ -783,7 +784,7 @@ class _PackFeedback extends StatelessWidget {
                             ),
                           IconButton(
                             icon: GlyphIcon(
-                              Glyphs.close,
+                              Tabler.x,
                               color: context.colorScheme.onErrorContainer,
                               size: 17,
                             ),

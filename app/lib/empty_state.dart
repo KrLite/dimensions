@@ -4,13 +4,6 @@ import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
-const packageGlyph = Glyph([
-  GlyphPath(
-    'M3 7 L12 2.5 L21 7 V17 L12 21.5 L3 17 Z M3 7 L12 11.5 L21 7 M12 11.5 V21.5',
-    role: GlyphRole.line,
-  ),
-]);
-
 class EmptyState extends StatelessWidget {
   const EmptyState(this.label, {super.key, required this.icon});
 

@@ -9,6 +9,7 @@ import 'motion.dart';
 import 'selection.dart';
 import 'src/rust/api.dart';
 import 'strings.dart';
+import 'tabler.dart';
 
 class PackFilterSelection {
   final Set<String> categories = {};
@@ -195,7 +196,7 @@ class _PackFilterMenuState extends State<PackFilterMenu> {
           trailing: [
             if (selected.isNotEmpty)
               Text('${selected.length}', style: context.listSubtitleStyle),
-            const GlyphIcon(Glyphs.chevronForward, size: 16),
+            const GlyphIcon(Tabler.chevronRight, size: 16),
           ],
         ),
       );
@@ -234,7 +235,7 @@ class _PackFilterMenuState extends State<PackFilterMenu> {
             draft.releaseTypes.clear();
             draft.openSource = false;
           }),
-          leading: const GlyphIcon(Glyphs.clearField, size: 16),
+          leading: const GlyphIcon(Tabler.circleX, size: 16),
         ),
       );
     }
@@ -274,7 +275,7 @@ class _PackFilterMenuState extends State<PackFilterMenu> {
           child: _row(
             group.title,
             _back,
-            leading: const GlyphIcon(Glyphs.chevronBack, size: 16),
+            leading: const GlyphIcon(Tabler.chevronLeft, size: 16),
           ),
         ),
         if (versions)
@@ -322,7 +323,7 @@ class _PackFilterMenuState extends State<PackFilterMenu> {
                           }
                         }),
                   trailing: [
-                    if (checked) const GlyphIcon(Glyphs.check, size: 20),
+                    if (checked) const GlyphIcon(Tabler.check, size: 20),
                   ],
                 ),
               );

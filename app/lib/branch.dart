@@ -10,24 +10,19 @@ extension _BranchActions on _LibraryState {
     return [
       PopupMenuItem(
         section: const PopupMenuSection(),
-        glyph: const Glyph([
-          GlyphPath(
-            'M6 21 V3 M6 14 C6 10 18 13 18 6 M14 6 L18 2 L22 6',
-            role: GlyphRole.line,
-          ),
-        ]),
+        glyph: Tabler.gitBranch,
         label: t.branches.create,
         onPressed: () => branchFrom(row),
       ),
       if (row.sourceId != null || widget.rows.any((r) => r.sourceId == row.id))
         PopupMenuItem(
-          glyph: Glyphs.sort,
+          glyph: Tabler.arrowsSort,
           label: t.branches.family,
           onPressed: () => inspectBranches(row),
         ),
       if (row.sourceId != null)
         PopupMenuItem(
-          glyph: Glyphs.arrowBack,
+          glyph: Tabler.arrowLeft,
           label: parent == null ? t.branches.unavailable : t.branches.goBack,
           subtitle: parent?.name ?? row.sourceName,
           onPressed: parent == null ? null : () => returnToSource(row),
@@ -141,7 +136,7 @@ class _BranchFamilyDialogState extends State<_BranchFamilyDialog> {
                 ].join('\n'),
               ),
         trailing: active
-            ? const GlyphIcon(Glyphs.chevronForward, size: 16)
+            ? const GlyphIcon(Tabler.chevronRight, size: 16)
             : null,
       ),
     );

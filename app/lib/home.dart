@@ -13,24 +13,13 @@ import 'motion.dart';
 import 'panorama.dart';
 import 'src/rust/api.dart';
 import 'strings.dart';
+import 'tabler.dart';
 
 const _preview = kDebugMode && bool.fromEnvironment('DIMENSIONS_PREVIEW');
 const _white = Color(0xffffffff);
 const _shadow = [
   Shadow(color: Color(0x80050a20), blurRadius: 8, offset: Offset(0, 2)),
 ];
-const _play = Glyph([
-  GlyphPath(
-    'M5 4 C5 2.5 6.6 1.8 8 2.6 L21 10.4 C22.3 11.2 22.3 12.8 21 13.6 L8 21.4 C6.6 22.2 5 21.5 5 20 Z',
-    solid: true,
-  ),
-]);
-const _edit = Glyph([
-  GlyphPath(
-    'M3 21 L4.3 15.8 L16.5 3.6 C18.8 1.3 22.7 5.2 20.4 7.5 L8.2 19.7 Z M14.5 5.6 L18.4 9.5',
-    role: GlyphRole.line,
-  ),
-]);
 
 class InstanceArt extends StatelessWidget {
   const InstanceArt({super.key, required this.row});
@@ -255,7 +244,7 @@ class _HomeState extends State<Home> {
                     fontWeight: FontWeight.w700,
                   ),
                 ),
-                icon: const GlyphIcon(_play, size: 21),
+                icon: const GlyphIcon(Tabler.playerPlayFilled, size: 21),
                 label: Semantics(
                   label: playLabel,
                   excludeSemantics: true,
@@ -280,7 +269,7 @@ class _HomeState extends State<Home> {
                   BorderSide(color: Color(0x47ffffff)),
                 ),
               ),
-              icon: const GlyphIcon(_edit, size: 23),
+              icon: const GlyphIcon(Tabler.pencil, size: 23),
             ),
           ],
         ),
@@ -466,12 +455,12 @@ class _DeckState extends State<_Deck> {
               if (last > 0) ...[
                 _pageButton(
                   t.home.previousInstances,
-                  Glyphs.chevronBack,
+                  Tabler.chevronLeft,
                   math.max(0, _first - count),
                 ),
                 _pageButton(
                   t.home.nextInstances,
-                  Glyphs.chevronForward,
+                  Tabler.chevronRight,
                   math.min(last, _first + count),
                 ),
               ],

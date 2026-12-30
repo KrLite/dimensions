@@ -8,6 +8,7 @@ import 'package:prism_ui/prism_ui.dart';
 import 'menu_surface.dart';
 import 'selection.dart';
 import 'strings.dart';
+import 'tabler.dart';
 
 class GroupCombo extends StatefulWidget {
   const GroupCombo({
@@ -197,7 +198,7 @@ class _GroupComboState extends State<GroupCombo> {
                   : ExcludeFocus(
                       child: IconButton(
                         tooltip: t.instances.chooseGroup,
-                        icon: const GlyphIcon(Glyphs.chevronDown, size: 18),
+                        icon: const GlyphIcon(Tabler.chevronDown, size: 18),
                         onPressed: _open && _query.isEmpty ? _close : _showAll,
                       ),
                     ),

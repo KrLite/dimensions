@@ -3,19 +3,20 @@ import 'dart:async';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter/widgets.dart';
+import 'package:prism_ui/icons/icons.dart';
 import 'package:flutter_svg/flutter_svg.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:markdown/markdown.dart' as md;
 import 'package:prism_ui/prism_ui.dart';
 
-import 'motion.dart';
-
 import 'package:video_player/video_player.dart';
+
+import 'motion.dart';
 
 import 'pack_media.dart';
 import 'strings.dart';
+import 'tabler.dart';
 
 class PackBody extends StatefulWidget {
   const PackBody({
@@ -455,10 +456,8 @@ class _VideoState extends State<_Video> {
               if (loading)
                 AppActivity(semanticLabel: widget.title)
               else if (!playing)
-                FaIcon(
-                  external
-                      ? FontAwesomeIcons.arrowUpRightFromSquare
-                      : FontAwesomeIcons.solidCirclePlay,
+                GlyphIcon(
+                  external ? Tabler.externalLink : Tabler.circlePlayFilled,
                   size: 36,
                   color: const Color(0xffffffff),
                 ),

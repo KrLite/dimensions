@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:flutter/widgets.dart';
@@ -16,6 +15,7 @@ import 'selection.dart';
 import 'src/rust/api.dart';
 import 'strings.dart';
 import 'step_indicator.dart';
+import 'tabler.dart';
 
 part 'instance_icons.dart';
 
@@ -334,7 +334,7 @@ class _CreationSheetState extends State<CreationSheet> {
                             width: 40,
                             child: IconButton(
                               key: ValueKey(widget.busy),
-                              icon: const GlyphIcon(Glyphs.close, size: 18),
+                              icon: const GlyphIcon(Tabler.x, size: 18),
                               tooltip: t.common.close,
                               onPressed: widget.busy
                                   ? null

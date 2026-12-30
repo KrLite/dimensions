@@ -15,7 +15,6 @@ import 'package:flutter/rendering.dart'
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart'
     show AnyhowException;
@@ -42,7 +41,6 @@ import 'instance.dart';
 import 'mods.dart';
 import 'motion.dart';
 import 'pack.dart' as modpack;
-import 'pack_results.dart' show downloadGlyph;
 import 'pending_writes.dart';
 import 'selection.dart';
 import 'src/resource_library.dart';
@@ -52,6 +50,7 @@ import 'strings.dart';
 import 'transfer_card.dart';
 import 'version_filters.dart';
 import 'world_launch.dart';
+import 'tabler.dart';
 
 part 'accounts.dart';
 part 'skins.dart';
@@ -1094,7 +1093,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                   child: _TitleBar(
                     search: librarySearch,
                     account: switch (user) {
-                      null => const GlyphIcon(_person),
+                      null => const GlyphIcon(Tabler.user),
                       final profile => _PlayerHead.toolbar(
                         profile,
                         key: ValueKey((

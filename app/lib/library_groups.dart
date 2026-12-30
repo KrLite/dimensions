@@ -763,7 +763,7 @@ class _LibrarySectionState extends State<_LibrarySection>
                     RotationTransition(
                       turns: _unfold.drive(UnfoldMotion.chevronTurns),
                       child: GlyphIcon(
-                        Glyphs.chevronDown,
+                        Tabler.chevronDown,
                         size: 18,
                         color: colors.onSurfaceVariant,
                       ),
@@ -1037,16 +1037,15 @@ class _TileContent extends StatelessWidget {
         ? IconButton(
             tooltip: t.common.restore,
             onPressed: view.locked ? null : () => view.onRestore(row),
-            icon: const FaIcon(FontAwesomeIcons.arrowRotateLeft, size: 16),
+            icon: const GlyphIcon(Tabler.restore, size: 16),
           )
         : row.pinned
         ? Tooltip(
             message: t.library.pinned,
             child: GlyphIcon(
-              Glyphs.pin,
+              Tabler.pinnedFilled,
               size: 18,
               color: colors.onSurfaceVariant,
-              fill: 1,
             ),
           )
         : null;

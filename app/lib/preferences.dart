@@ -90,7 +90,7 @@ class _MemorySliderState extends State<_MemorySlider> {
     return Column(
       children: [
         _SettingHeading(
-          _memoryGlyph,
+          Tabler.memory,
           widget.title,
           trailing: [
             Tooltip(
@@ -354,7 +354,7 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
         ? t.preferences.defaultFolder
         : t.preferences.automatic;
     return _SettingMenu<String>(
-      glyph: java == null ? _folder : _coffee,
+      glyph: java == null ? Tabler.folder : Tabler.coffee,
       title: title,
       subtitle: value.isEmpty ? automatic : value,
       enabled: java != null || !widget.locked,
@@ -426,7 +426,7 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
                     : const SizedBox.shrink(),
               ),
               _SettingMenu<String>(
-                glyph: _globe,
+                glyph: Tabler.world,
                 separateFirst: true,
                 title: t.preferences.language,
                 choices: {'system': system, 'zh': '简体中文', 'en': 'English'},
@@ -434,7 +434,7 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
                 onChanged: (v) => save(language: v),
               ),
               _SettingMenu<String>(
-                glyph: _activity,
+                glyph: Tabler.activity,
                 title: t.preferences.motion,
                 choices: {
                   'full': t.preferences.full,
@@ -464,14 +464,14 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
                 fill: const Color(0x00000000),
                 onPressed: () => setState(() => showJava = !showJava),
                 child: ListRow(
-                  leading: const GlyphIcon(_coffee, size: 20),
+                  leading: const GlyphIcon(Tabler.coffee, size: 20),
                   title: Text(t.preferences.javaRuntimes),
                   trailing: AnimatedRotation(
                     turns: showJava ? .25 : 0,
                     duration: context.motionDuration(
                       const Duration(milliseconds: 180),
                     ),
-                    child: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                    child: const GlyphIcon(Tabler.chevronRight, size: 16),
                   ),
                 ),
               ),
@@ -491,7 +491,7 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
                             padding: const EdgeInsets.only(top: 4, bottom: 12),
                             child: TextButton.icon(
                               onPressed: () => pickJava(),
-                              icon: const GlyphIcon(_plus, size: 18),
+                              icon: const GlyphIcon(Tabler.plus, size: 18),
                               label: Text(t.preferences.addJava),
                             ),
                           ),
@@ -504,7 +504,7 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
             title: t.preferences.gameDownloads,
             children: [
               _SettingMenu<bool>(
-                glyph: downloadGlyph,
+                glyph: Tabler.download,
                 title: t.preferences.preferredSource,
                 choices: const {true: 'BMCLAPI', false: 'Mojang'},
                 selected: widget.mirror,
@@ -521,9 +521,9 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
                 shape: AppShape.none,
                 onPressed: widget.onGradle,
                 child: ListRow(
-                  leading: const GlyphIcon(_terminal),
+                  leading: const GlyphIcon(Tabler.terminal),
                   title: Text(t.preferences.gradleTasks),
-                  trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                  trailing: const GlyphIcon(Tabler.chevronRight, size: 16),
                 ),
               ),
             ],
@@ -533,47 +533,6 @@ class _PreferencesPanelState extends State<_PreferencesPanel> {
     );
   }
 }
-
-const _memoryGlyph = Glyph([
-  GlyphBox(2, 6, 22, 18, 2, role: GlyphRole.line),
-  GlyphPath(
-    'M2 14 H22 M6 10 H8 M11 10 H13 M16 10 H18 M7 14 V18 M12 14 V18 M17 14 V18',
-    role: GlyphRole.line,
-  ),
-]);
-const _appGlyph = Glyph([
-  GlyphBox(3, 3, 21, 21, 5, role: GlyphRole.line),
-  GlyphBox(8, 8, 16, 16, 2, role: GlyphRole.line),
-]);
-const _moonGlyph = Glyph([
-  GlyphPath(
-    'M10 3 C5 4 2 9 3 14 C5 23 17 24 21 14 C14 17 7 11 10 3 Z',
-    role: GlyphRole.line,
-  ),
-]);
-
-const _globe = Glyph([
-  GlyphCircle(12, 12, 9, role: GlyphRole.line),
-  GlyphPath(
-    'M3 12 H21 M12 3 C6 6 6 18 12 21 C18 18 18 6 12 3',
-    role: GlyphRole.line,
-  ),
-]);
-const _folder = Glyph([
-  GlyphPath(
-    'M3 6 Q3 4 5 4 H9 L12 7 H19 Q21 7 21 9 V18 Q21 20 19 20 H5 Q3 20 3 18 Z M3 10 H21',
-    role: GlyphRole.line,
-  ),
-]);
-const _coffee = Glyph([
-  GlyphPath(
-    'M4 9 H17 V14 Q17 19 12 19 H9 Q4 19 4 14 Z M17 10 H19 Q23 12 19 15 H17 M8 6 V3 M13 6 V3',
-    role: GlyphRole.line,
-  ),
-]);
-const _terminal = Glyph([
-  GlyphPath('M4 6 L10 12 L4 18 M12 18 H20', role: GlyphRole.line),
-]);
 
 class _SettingsGroup extends StatelessWidget {
   const _SettingsGroup({this.title, required this.children});
@@ -687,7 +646,7 @@ class _SettingMenu<T> extends StatelessWidget {
                     style: context.listSubtitleStyle,
                   ),
                 ),
-                const GlyphIcon(Glyphs.chevronDown, size: 14),
+                const GlyphIcon(Tabler.chevronDown, size: 14),
               ],
             ),
           ),
@@ -801,7 +760,7 @@ class _NetworkOptionsState extends State<_NetworkOptions> {
         child: Column(
           children: [
             _SettingMenu<String>(
-              glyph: _globe,
+              glyph: Tabler.world,
               title: t.preferences.downloadProxy,
               selected: kind,
               choices: {
@@ -820,7 +779,7 @@ class _NetworkOptionsState extends State<_NetworkOptions> {
             ),
             ListRow(
               minHeight: 54,
-              leading: const GlyphIcon(_folder, size: 20),
+              leading: const GlyphIcon(Tabler.folder, size: 20),
               title: Text(t.preferences.useCachedFilesOnly),
               trailing: Switch(
                 value: config.offline,
@@ -868,7 +827,7 @@ class _AppIconPicker extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4),
             child: _SettingHeading(
-              toggle == null ? _appGlyph : _moonGlyph,
+              toggle == null ? Tabler.appWindow : Tabler.moon,
               title,
               trailing: [
                 if (enabled)

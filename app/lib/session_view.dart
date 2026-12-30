@@ -49,7 +49,10 @@ extension _SessionView on _WorkspaceState {
             )
           else if (session.failure == null)
             Expanded(
-              child: EmptyState(t.common.noSessionLogYet, icon: _terminal),
+              child: EmptyState(
+                t.common.noSessionLogYet,
+                icon: Tabler.terminal,
+              ),
             ),
         ],
       ),
@@ -165,10 +168,10 @@ extension _SessionView on _WorkspaceState {
                 spacing: 4,
                 children: [
                   if (account != null)
-                    metadata(_person, account, trailing: mode)
+                    metadata(Tabler.user, account, trailing: mode)
                   else if (mode != null)
                     Text(mode),
-                  if (target != null) metadata(_globe, target),
+                  if (target != null) metadata(Tabler.world, target),
                 ],
               ),
             ),
@@ -239,7 +242,7 @@ extension _SessionView on _WorkspaceState {
           : [
               TransferAction(
                 failed ? t.common.close : t.common.cancel,
-                FontAwesomeIcons.xmark,
+                Tabler.x,
                 secondary: true,
                 onPressed: stopping
                     ? null
@@ -252,7 +255,7 @@ extension _SessionView on _WorkspaceState {
               else if (session.canPause)
                 TransferAction(
                   t.common.pause,
-                  FontAwesomeIcons.pause,
+                  Tabler.playerPause,
                   onPressed: stopping
                       ? null
                       : () => stop(session, SessionStop.pause),

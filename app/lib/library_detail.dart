@@ -107,7 +107,7 @@ extension _InspectorContent on _LibraryState {
                       backgroundColor: const Color(0x99000000),
                       foregroundColor: Colors.white,
                     ),
-                    icon: const GlyphIcon(Glyphs.close, size: 18),
+                    icon: const GlyphIcon(Tabler.x, size: 18),
                     tooltip: t.common.close,
                     onPressed: close,
                   ),
@@ -164,12 +164,12 @@ extension _InspectorContent on _LibraryState {
           items: [
             item(
               signedIn ? t.resources.launch : t.common.signIn,
-              _playGlyph,
+              Tabler.playerPlay,
               play,
             ),
             item(
               alternate,
-              _person,
+              Tabler.user,
               () => widget.onPlay(
                 row,
                 mode: signedIn ? LaunchMode.offline : LaunchMode.demo,
@@ -178,7 +178,7 @@ extension _InspectorContent on _LibraryState {
             if (signedIn)
               item(
                 t.library.chooseServer,
-                _globe,
+                Tabler.world,
                 () => joinServer(row),
                 separate: true,
               ),
@@ -211,7 +211,7 @@ extension _InspectorContent on _LibraryState {
           child: FilledButton.icon(
             style: style(menu: false),
             onPressed: locked ? null : play,
-            icon: const FaIcon(FontAwesomeIcons.play, size: 15),
+            icon: const GlyphIcon(Tabler.playerPlayFilled, size: 15),
             label: Text(
               signedIn ? t.library.play : t.common.signIn,
               maxLines: 1,
@@ -224,7 +224,7 @@ extension _InspectorContent on _LibraryState {
             style: style(menu: true),
             tooltip: options,
             onPressed: locked ? null : () => showOptions(anchor),
-            icon: const GlyphIcon(Glyphs.chevronDown, size: 16),
+            icon: const GlyphIcon(Tabler.chevronDown, size: 16),
           ),
         ),
       ],
@@ -276,11 +276,11 @@ class _InspectorPagesState extends State<_InspectorPages> {
         ? resources
         : widget.tab;
     final tabs = [
-      (_Tab.settings, t.common.settings, FontAwesomeIcons.gear),
-      (resources, t.library.packs, FontAwesomeIcons.layerGroup),
-      (_Tab.worlds, t.library.worlds, FontAwesomeIcons.solidFloppyDisk),
-      (_Tab.logs, t.library.logs, FontAwesomeIcons.terminal),
-      (null, t.common.screenshots, FontAwesomeIcons.images),
+      (_Tab.settings, t.common.settings, Tabler.settings),
+      (resources, t.library.packs, Tabler.stack2),
+      (_Tab.worlds, t.library.worlds, Tabler.deviceFloppy),
+      (_Tab.logs, t.library.logs, Tabler.terminal),
+      (null, t.common.screenshots, Tabler.photo),
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -308,7 +308,7 @@ class _InspectorPagesState extends State<_InspectorPages> {
                     builder: (color) => SizedBox(
                       height: 38,
                       child: Center(
-                        child: FaIcon(icon, color: color, size: 17),
+                        child: GlyphIcon(icon, color: color, size: 17),
                       ),
                     ),
                   ),

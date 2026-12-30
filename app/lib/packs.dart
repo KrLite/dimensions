@@ -141,7 +141,7 @@ class _PacksState extends State<_Packs> {
     if (items.isEmpty) {
       return EmptyState(
         shaders ? t.resourcePacks.noShaders : t.resourcePacks.noResourcePacks,
-        icon: packageGlyph,
+        icon: Tabler.box,
       );
     }
     final ready = snapshot.connectionState == ConnectionState.done && !locked;

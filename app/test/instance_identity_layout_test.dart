@@ -4,9 +4,10 @@ import 'package:dimensions/group_combo.dart';
 import 'package:dimensions/src/rust/api.dart';
 import 'package:dimensions/src/rust/frb_generated.dart';
 import 'package:dimensions/strings.dart';
+import 'package:dimensions/tabler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 class _Bridge extends Fake implements RustLibApi {
@@ -102,10 +103,10 @@ void main() {
       await tester.pumpAndSettle();
 
       final picker = find.byTooltip('Import icon');
-      final picture = tester.widget<FaIcon>(
-        find.descendant(of: picker, matching: find.byType(FaIcon)),
+      final picture = tester.widget<GlyphIcon>(
+        find.descendant(of: picker, matching: find.byType(GlyphIcon)),
       );
-      expect(picture.icon, FontAwesomeIcons.image.data);
+      expect(picture.glyph, Tabler.photo);
       expect(picture.size, 17);
       final buttons = find.byType(ConnectedButton);
       expect(buttons, findsNWidgets(3));

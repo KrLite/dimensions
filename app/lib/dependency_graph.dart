@@ -7,6 +7,7 @@ import 'empty_state.dart';
 import 'selection.dart';
 import 'src/rust/api.dart';
 import 'strings.dart';
+import 'tabler.dart';
 
 class DependencyGraph extends StatefulWidget {
   const DependencyGraph({super.key, required this.plan, this.compact = false});
@@ -32,7 +33,7 @@ class _DependencyGraphState extends State<DependencyGraph> {
     final plan = widget.plan;
     final releases = plan.releases;
     if (releases.isEmpty) {
-      return EmptyState(t.dependencies.noFilesToInstall, icon: packageGlyph);
+      return EmptyState(t.dependencies.noFilesToInstall, icon: Tabler.box);
     }
     final colors = context.colorScheme;
     final pending = plan.files.toSet();

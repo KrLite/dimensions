@@ -27,7 +27,6 @@ dependencies:
   flutter_widget_from_html_core: ^0.17.0
   markdown: ^7.3.0
   html: ^0.15.7
-  font_awesome_flutter: ^11.0.0
 
 dev_dependencies:
   flutter_test:

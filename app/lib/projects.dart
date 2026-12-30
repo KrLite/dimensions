@@ -399,7 +399,7 @@ class _ProjectsState extends State<_Projects> {
                   key: ValueKey(locked),
                   tooltip: t.projects.useSystemJdk,
                   onPressed: locked ? null : () => jdk(target, reset: true),
-                  icon: const GlyphIcon(Glyphs.close, size: 16),
+                  icon: const GlyphIcon(Tabler.x, size: 16),
                 ),
             ],
           ),
@@ -436,7 +436,7 @@ class _ProjectsState extends State<_Projects> {
         ),
         Expanded(
           child: visible.isEmpty
-              ? EmptyState(t.projects.noMatchingTasks, icon: Glyphs.search)
+              ? EmptyState(t.projects.noMatchingTasks, icon: Tabler.search)
               : ListView.builder(
                   key: ValueKey(target._query),
                   itemCount: visible.length,
@@ -458,10 +458,7 @@ class _ProjectsState extends State<_Projects> {
                           Tooltip(
                             message: t.projects.recentlyRun,
                             child: GlyphIcon(
-                              const Glyph([
-                                GlyphCircle(12, 12, 9),
-                                GlyphPath('M12 6 V12 L16 14'),
-                              ]),
+                              Tabler.clock,
                               size: 14,
                               color: context.colorScheme.onSurfaceVariant,
                             ),
@@ -471,9 +468,7 @@ class _ProjectsState extends State<_Projects> {
                           tooltip: t.projects.runTask(task: task),
                           onPressed: locked ? null : () => run(target, task),
                           icon: const GlyphIcon(
-                            Glyph([
-                              GlyphPath('M6 3 L21 12 L6 21 Z', solid: true),
-                            ]),
+                            Tabler.playerPlayFilled,
                             size: 16,
                           ),
                         ),
@@ -573,7 +568,7 @@ class _ProjectsState extends State<_Projects> {
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           refresh(target),
-          Expanded(child: EmptyState(label, icon: _terminal)),
+          Expanded(child: EmptyState(label, icon: Tabler.terminal)),
         ],
       );
     }
@@ -710,7 +705,7 @@ class _ProjectsState extends State<_Projects> {
                       IconButton(
                         tooltip: t.projects.forgetProject(root: project.root),
                         onPressed: () => forget(project.root),
-                        icon: const GlyphIcon(Glyphs.close, size: 16),
+                        icon: const GlyphIcon(Tabler.x, size: 16),
                       ),
                     ],
                   ),

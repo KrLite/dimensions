@@ -5,7 +5,7 @@ APP := $(BUILD)/T2IOSurfaceProbe.app
 CFLAGS := -fobjc-arc -fblocks -O2 -Wall -Wextra -mmacosx-version-min=13.0
 FRAMEWORKS := -framework AppKit -framework Foundation -framework IOSurface -framework Metal -framework QuartzCore
 
-.PHONY: all self-test demo fallback package clean
+.PHONY: all self-test metal-test demo fallback package clean
 all: $(BIN)
 
 $(BIN): t2_probe.m
@@ -14,6 +14,9 @@ $(BIN): t2_probe.m
 
 self-test: $(BIN)
 	$(BIN) self-test
+
+metal-test: $(BIN)
+	$(BIN) self-test --metal
 
 demo: $(BIN)
 	$(BIN) demo

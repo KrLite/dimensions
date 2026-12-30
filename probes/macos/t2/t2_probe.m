@@ -208,13 +208,12 @@ static IOSurfaceRef RequestSurface(mach_port_t service, uint64_t incarnation, ui
 }
 
 static IOSurfaceRef CreateSurface(size_t width, size_t height) {
-  size_t row = width * 4;
+  // Let IOSurface align each row and size the allocation. Metal cannot import
+  // a tightly packed odd-width BGRA surface on Apple silicon.
   NSDictionary *properties = @{
     (__bridge NSString *)kIOSurfaceWidth: @(width),
     (__bridge NSString *)kIOSurfaceHeight: @(height),
     (__bridge NSString *)kIOSurfaceBytesPerElement: @4,
-    (__bridge NSString *)kIOSurfaceBytesPerRow: @(row),
-    (__bridge NSString *)kIOSurfaceAllocSize: @(row * height),
     (__bridge NSString *)kIOSurfacePixelFormat: @((uint32_t)'BGRA'),
   };
   return IOSurfaceCreate((__bridge CFDictionaryRef)properties);
@@ -566,6 +565,12 @@ static int RunProducer(NSString *socketPath) {
 - (void)disconnectToFallback;
 @end
 
+static id<MTLTexture> SurfaceTexture(id<MTLDevice> device, IOSurfaceRef surface) {
+  MTLTextureDescriptor *descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:IOSurfaceGetWidth(surface) height:IOSurfaceGetHeight(surface) mipmapped:NO];
+  descriptor.usage = MTLTextureUsageShaderRead;
+  return [device newTextureWithDescriptor:descriptor iosurface:surface plane:0];
+}
+
 @implementation ProbeView
 + (Class)layerClass { return CAMetalLayer.class; }
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -595,9 +600,7 @@ static int RunProducer(NSString *socketPath) {
     [self.connection send:[NSString stringWithFormat:@"ACK incarnation=%llu sequence=%llu slot=%lu", packet.incarnation, packet.sequence, (unsigned long)packet.slot]];
     return;
   }
-  MTLTextureDescriptor *descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:packet.width height:packet.height mipmapped:NO];
-  descriptor.usage = MTLTextureUsageShaderRead;
-  id<MTLTexture> source = [self.device newTextureWithDescriptor:descriptor iosurface:packet.surface plane:0];
+  id<MTLTexture> source = SurfaceTexture(self.device, packet.surface);
   id<CAMetalDrawable> drawable = [(CAMetalLayer *)self.layer nextDrawable];
   id<MTLCommandBuffer> command = [self.commands commandBuffer];
   if (!source || !drawable || !command) {
@@ -825,7 +828,32 @@ static pid_t SpawnProducer(NSString *socketPath) {
   return pid;
 }
 
-static BOOL ParseAndValidateFrame(NSString *line, mach_port_t transferService, uint64_t currentInc, uint64_t currentSeq, NSString **reason, NSDictionary<NSString *, NSString *> **fieldsOut, double *lookupUS) {
+// Run only on untimed frames. Wait for the GPU before reading or releasing the slot.
+static BOOL CheckMetalCopy(id<MTLCommandQueue> queue, IOSurfaceRef surface, uint64_t checksum) {
+  id<MTLTexture> source = SurfaceTexture(queue.device, surface);
+  if (!source) return NO;
+  NSUInteger width = source.width, height = source.height;
+  MTLTextureDescriptor *descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:source.pixelFormat width:width height:height mipmapped:NO];
+  descriptor.storageMode = MTLStorageModeShared;
+  id<MTLTexture> output = [queue.device newTextureWithDescriptor:descriptor];
+  id<MTLCommandBuffer> command = [queue commandBuffer];
+  id<MTLBlitCommandEncoder> blit = [command blitCommandEncoder];
+  if (!output || !blit) return NO;
+  [blit copyFromTexture:source toTexture:output];
+  [blit endEncoding];
+  [command commit];
+  [command waitUntilCompleted];
+  if (command.status != MTLCommandBufferStatusCompleted) return NO;
+  NSUInteger stride = IOSurfaceGetBytesPerRow(surface);
+  // The producer zeroes padding, which is not part of the texture's visible pixels.
+  NSMutableData *pixels = [NSMutableData dataWithLength:stride * height];
+  [output getBytes:pixels.mutableBytes bytesPerRow:stride fromRegion:MTLRegionMake2D(0, 0, width, height) mipmapLevel:0];
+  if (Checksum(pixels.bytes, pixels.length) != checksum) return NO;
+  printf("METAL size=%zux%zu stride=%zu completed=1 readback_equal=1\n", width, height, stride);
+  return YES;
+}
+
+static BOOL ParseAndValidateFrame(NSString *line, mach_port_t transferService, uint64_t currentInc, uint64_t currentSeq, NSString **reason, NSDictionary<NSString *, NSString *> **fieldsOut, double *lookupUS, id<MTLCommandQueue> gpu) {
   NSDictionary<NSString *, NSString *> *f = Fields(line);
   if (fieldsOut) *fieldsOut = f;
   if (![f[@"_"] isEqualToString:@"FRAME"]) { if (reason) *reason = @"not_frame"; return NO; }
@@ -844,6 +872,11 @@ static BOOL ParseAndValidateFrame(NSString *line, mach_port_t transferService, u
     IOSurfaceLock(surface, kIOSurfaceLockReadOnly, NULL);
     actual = Checksum(IOSurfaceGetBaseAddress(surface), bpr * height);
     IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL);
+    if (gpu && !CheckMetalCopy(gpu, surface, actual)) {
+      CFRelease(surface);
+      if (reason) *reason = @"metal_readback";
+      return NO;
+    }
   }
   CFRelease(surface);
   if (!metadata) { if (reason) *reason = @"surface_metadata"; return NO; }
@@ -875,7 +908,9 @@ static BOOL WaitChild(pid_t pid, int timeoutMS, int *statusOut) {
   return NO;
 }
 
-static int SelfTest(void) {
+static int SelfTest(BOOL metal) {
+  id<MTLCommandQueue> gpu = metal ? [MTLCreateSystemDefaultDevice() newCommandQueue] : nil;
+  if (metal && !gpu) { fprintf(stderr, "Metal unavailable\n"); return 63; }
   char templatePath[] = "/tmp/dimensions-t2.XXXXXX";
   char *directory = mkdtemp(templatePath);
   if (!directory) return 40;
@@ -898,7 +933,7 @@ static int SelfTest(void) {
   for (NSUInteger i = 0; i < kSlotCount; i++) {
     line = [reader nextLineWithTimeoutMS:1000];
     NSString *reason = nil; NSDictionary<NSString *, NSString *> *f = nil; double lookup = 0;
-    if (!ParseAndValidateFrame(line, transferService, inc, seq, &reason, &f, &lookup)) { fprintf(stderr, "initial frame rejected: %s\n", reason.UTF8String); return 44; }
+    if (!ParseAndValidateFrame(line, transferService, inc, seq, &reason, &f, &lookup, i == 0 ? gpu : nil)) { fprintf(stderr, "initial frame rejected: %s\n", reason.UTF8String); return 44; }
     inc = f[@"incarnation"].longLongValue; seq = f[@"sequence"].longLongValue;
     [held addObject:f]; [lookups addObject:@(lookup)];
   }
@@ -909,7 +944,7 @@ static int SelfTest(void) {
   SendLine(fd, [NSString stringWithFormat:@"ACK incarnation=%@ sequence=%@ slot=%@", released[@"incarnation"], released[@"sequence"], released[@"slot"]]);
   line = [reader nextLineWithTimeoutMS:1000];
   NSDictionary<NSString *, NSString *> *reuse = nil; NSString *reason = nil; double lookup = 0;
-  if (!ParseAndValidateFrame(line, transferService, inc, seq, &reason, &reuse, &lookup) || ![reuse[@"slot"] isEqual:released[@"slot"]]) { fprintf(stderr, "slot reused before/after wrong ownership point\n"); return 46; }
+  if (!ParseAndValidateFrame(line, transferService, inc, seq, &reason, &reuse, &lookup, nil) || ![reuse[@"slot"] isEqual:released[@"slot"]]) { fprintf(stderr, "slot reused before/after wrong ownership point\n"); return 46; }
   inc = reuse[@"incarnation"].longLongValue; seq = reuse[@"sequence"].longLongValue;
   for (NSUInteger i = 1; i < held.count; i++) {
     NSDictionary<NSString *, NSString *> *f = held[i]; SendLine(fd, [NSString stringWithFormat:@"ACK incarnation=%@ sequence=%@ slot=%@", f[@"incarnation"], f[@"sequence"], f[@"slot"]]);
@@ -919,7 +954,7 @@ static int SelfTest(void) {
   for (NSUInteger i = 0; i < 20; i++) {
     line = [reader nextLineWithTimeoutMS:1000];
     NSDictionary<NSString *, NSString *> *f = nil; reason = nil; lookup = 0;
-    if (!ParseAndValidateFrame(line, transferService, inc, seq, &reason, &f, &lookup)) { fprintf(stderr, "timing frame rejected: %s\n", reason.UTF8String); return 47; }
+    if (!ParseAndValidateFrame(line, transferService, inc, seq, &reason, &f, &lookup, nil)) { fprintf(stderr, "timing frame rejected: %s\n", reason.UTF8String); return 47; }
     inc = f[@"incarnation"].longLongValue; seq = f[@"sequence"].longLongValue;
     uint64_t sent = f[@"sent"].longLongValue;
     [latencies addObject:@((NowNanos() - sent) / 1000.0)]; [lookups addObject:@(lookup)];
@@ -940,7 +975,7 @@ static int SelfTest(void) {
   SendLine(fd, @"TEST_STALE");
   line = [reader nextLineWithTimeoutMS:1000];
   reason = nil;
-  if (ParseAndValidateFrame(line, transferService, inc, seq, &reason, NULL, NULL) || ![reason isEqualToString:@"stale_sequence"]) return 49;
+  if (ParseAndValidateFrame(line, transferService, inc, seq, &reason, NULL, NULL, nil) || ![reason isEqualToString:@"stale_sequence"]) return 49;
   SendLine(fd, @"REJECT reason=stale_sequence");
 
   SendLine(fd, @"RESIZE width=19 height=11 scale=1.5");
@@ -948,7 +983,7 @@ static int SelfTest(void) {
   SendLine(fd, @"VISIBLE value=1");
   line = [reader nextLineWithTimeoutMS:1000];
   NSDictionary<NSString *, NSString *> *resized = nil;
-  if (!ParseAndValidateFrame(line, transferService, inc, seq, &reason, &resized, NULL) || resized[@"width"].longLongValue != 19 || resized[@"height"].longLongValue != 11 || fabs(resized[@"scale"].doubleValue - 1.5) > 0.001) return 51;
+  if (!ParseAndValidateFrame(line, transferService, inc, seq, &reason, &resized, NULL, gpu) || resized[@"width"].longLongValue != 19 || resized[@"height"].longLongValue != 11 || fabs(resized[@"scale"].doubleValue - 1.5) > 0.001) return 51;
   inc = resized[@"incarnation"].longLongValue; seq = resized[@"sequence"].longLongValue;
   SendLine(fd, [NSString stringWithFormat:@"ACK incarnation=%@ sequence=%@ slot=%@", resized[@"incarnation"], resized[@"sequence"], resized[@"slot"]]);
   SendLine(fd, @"VISIBLE value=0");
@@ -959,13 +994,13 @@ static int SelfTest(void) {
 
   SendLine(fd, @"TEST_OLD_INCARNATION");
   line = [reader nextLineWithTimeoutMS:1000]; reason = nil;
-  if (ParseAndValidateFrame(line, transferService, inc, seq, &reason, NULL, NULL) || ![reason isEqualToString:@"stale_incarnation"]) return 52;
+  if (ParseAndValidateFrame(line, transferService, inc, seq, &reason, NULL, NULL, nil) || ![reason isEqualToString:@"stale_incarnation"]) return 52;
   SendLine(fd, @"TEST_BAD_METADATA");
   line = [reader nextLineWithTimeoutMS:1000]; reason = nil;
-  if (ParseAndValidateFrame(line, transferService, inc, seq, &reason, NULL, NULL) || ![reason isEqualToString:@"surface_metadata"]) return 53;
+  if (ParseAndValidateFrame(line, transferService, inc, seq, &reason, NULL, NULL, nil) || ![reason isEqualToString:@"surface_metadata"]) return 53;
   SendLine(fd, @"TEST_BAD_CHECKSUM");
   line = [reader nextLineWithTimeoutMS:1000]; reason = nil;
-  if (ParseAndValidateFrame(line, transferService, inc, seq, &reason, NULL, NULL) || ![reason isEqualToString:@"checksum"]) return 54;
+  if (ParseAndValidateFrame(line, transferService, inc, seq, &reason, NULL, NULL, nil) || ![reason isEqualToString:@"checksum"]) return 54;
 
   SendLine(fd, @"INPUT type=key code=12 state=down");
   SendLine(fd, @"STATUS");
@@ -1027,7 +1062,7 @@ int main(int argc, const char *argv[]) {
     signal(SIGPIPE, SIG_IGN);
     NSArray<NSString *> *args = NSProcessInfo.processInfo.arguments;
     NSString *mode = argc < 2 ? @"demo" : args[1];
-    if ([mode isEqualToString:@"self-test"]) return SelfTest();
+    if ([mode isEqualToString:@"self-test"]) return SelfTest([args containsObject:@"--metal"]);
     if ([mode isEqualToString:@"fallback"]) return RunHost(@"", YES);
     NSString *socketPath = ArgumentValue(args, @"--socket");
     if ([mode isEqualToString:@"producer"]) return socketPath ? RunProducer(socketPath) : 2;

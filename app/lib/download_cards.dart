@@ -1,3 +1,5 @@
+import 'dart:ui' show SemanticsRole;
+
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -15,12 +17,41 @@ class DownloadProgress extends StatelessWidget {
   const DownloadProgress({super.key, required this.manager});
   final DownloadManager manager;
 
+  Widget _progress(BuildContext context, DownloadJob job) {
+    final total = job.total;
+    final done = job.done;
+    final percent = total == 0 ? null : '${done * 100 ~/ total}%';
+    return Semantics(
+      container: true,
+      excludeSemantics: true,
+      label: t.transfers.overallProgress,
+      role: percent == null
+          ? SemanticsRole.loadingSpinner
+          : SemanticsRole.progressBar,
+      minValue: percent == null ? null : '0',
+      maxValue: percent == null ? null : '100',
+      value: percent,
+      child: Tooltip(
+        message: t.transfers.overallProgress,
+        child: Row(
+          spacing: 10,
+          children: [
+            Expanded(
+              child: _DownloadBar(value: total == 0 ? null : done / total),
+            ),
+            if (percent != null)
+              Text(percent, style: context.listCaptionStyle, maxLines: 1),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: manager,
     builder: (context, _) {
       final job = manager.jobs.where((job) => job.active).firstOrNull;
-      final value = job == null || job.total == 0 ? null : job.done / job.total;
       final duration = Motion.fadesOnly(context)
           ? const Duration(milliseconds: 100)
           : context.motionDuration(const Duration(milliseconds: 180));
@@ -31,23 +62,7 @@ class DownloadProgress extends StatelessWidget {
           duration: duration,
           switchInCurve: Curves.easeOut,
           switchOutCurve: Curves.easeIn,
-          child: job == null
-              ? null
-              : Tooltip(
-                  message: t.transfers.overallProgress,
-                  child: Row(
-                    spacing: 10,
-                    children: [
-                      Expanded(child: _DownloadBar(value: value)),
-                      if (value != null)
-                        Text(
-                          '${(value * 100).floor()}%',
-                          style: context.listCaptionStyle,
-                          maxLines: 1,
-                        ),
-                    ],
-                  ),
-                ),
+          child: job == null ? null : _progress(context, job),
         ),
       );
     },

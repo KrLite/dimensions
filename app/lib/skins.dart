@@ -109,12 +109,13 @@ class _SkinPicker extends StatefulWidget {
 }
 
 class _SkinPickerState extends State<_SkinPicker> {
+  static final _arms = RegExp(r'[(（](.+)[)）]$');
   late String name = widget.initial.name;
   late bool slim = name.isEmpty ? widget.initial.slim : _slimPreset(name);
   final lastChoice = {false: 'steve', true: 'alex'};
 
   void model(bool next) {
-    if (slim == next) return;
+    if (saving || slim == next) return;
     setState(() {
       if (name.isNotEmpty) {
         lastChoice[slim] = name;
@@ -141,7 +142,7 @@ class _SkinPickerState extends State<_SkinPicker> {
         XTypeGroup(label: 'PNG', extensions: ['png']),
       ],
     );
-    if (file == null || !mounted) return;
+    if (file == null || !mounted || saving) return;
     final invalid = t.skins.invalidSkin;
     try {
       // Check dimensions before handing a local file to the image decoder.
@@ -156,11 +157,11 @@ class _SkinPickerState extends State<_SkinPicker> {
           !const [32, 64].contains(header.getUint32(20))) {
         throw const FormatException();
       }
+      if (!mounted || saving) return;
       final image = MemoryImage(bytes);
-      if (!mounted) return;
       var valid = true;
       await precacheImage(image, context, onError: (_, _) => valid = false);
-      if (!mounted) return;
+      if (!mounted || saving) return;
       if (!valid) throw const FormatException();
       setState(() {
         custom = image;
@@ -169,14 +170,21 @@ class _SkinPickerState extends State<_SkinPicker> {
         error = null;
       });
     } on FormatException {
-      if (mounted) setState(() => error = invalid);
+      if (mounted && !saving) setState(() => error = invalid);
     } on FileSystemException catch (e) {
-      if (mounted) setState(() => error = _message(e));
+      if (mounted && !saving) setState(() => error = _message(e));
+    }
+  }
+
+  void cancel() {
+    if (!saving && ModalRoute.isCurrentOf(context) == true) {
+      Navigator.pop(context);
     }
   }
 
   Future<void> save() async {
-    if (saving) return;
+    final route = ModalRoute.of<OfflineSkin>(context)!;
+    if (saving || !route.isCurrent) return;
     setState(() {
       saving = true;
       error = null;
@@ -194,12 +202,20 @@ class _SkinPickerState extends State<_SkinPicker> {
       if (next.path != null && upload != null) {
         await _skinProvider(next).evict();
       }
-      if (mounted) Navigator.pop(context, next);
+      if (!mounted || !route.isActive) return;
+      if (route.isCurrent) {
+        Navigator.pop(context, next);
+      } else {
+        // A quit prompt may be above us. Complete only the picker.
+        Navigator.removeRoute(context, route, next);
+      }
     } catch (e) {
       if (!_isBridgeError(e)) rethrow;
-      error = _message(e);
-    } finally {
-      if (mounted) setState(() => saving = false);
+      if (!mounted) return;
+      setState(() {
+        saving = false;
+        error = _message(e);
+      });
     }
   }
 
@@ -207,6 +223,10 @@ class _SkinPickerState extends State<_SkinPicker> {
   Widget build(BuildContext context) {
     final colors = context.colorScheme;
     final presets = slim ? _slimSkins : _wideSkins;
+    final models = {
+      false: t.skins.steveStandardArms,
+      true: t.skins.alexThinArms,
+    };
     Widget option(String key, String label, ImageProvider image) {
       final selected = name == key;
       return Expanded(
@@ -214,10 +234,12 @@ class _SkinPickerState extends State<_SkinPicker> {
           selected: selected,
           shape: AppShape.all(14),
           fill: colors.choiceFill(selected),
-          onPressed: () => setState(() {
-            name = key;
-            error = null;
-          }),
+          onPressed: saving
+              ? null
+              : () => setState(() {
+                  name = key;
+                  error = null;
+                }),
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 9),
             child: Column(
@@ -257,109 +279,116 @@ class _SkinPickerState extends State<_SkinPicker> {
       );
     }
 
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 414),
-          child: Surface(
-            color: colors.surfaceContainerLow,
-            shape: AppShape.all(AppCorner.alert),
-            clipBehavior: Clip.antiAlias,
-            child: AbsorbPointer(
-              absorbing: saving,
-              child: Padding(
-                padding: const EdgeInsets.all(18),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: 12,
-                  children: [
-                    Text(
-                      t.skins.skin,
-                      style: AppTextStyle.title2.of(context, emphasized: true),
-                    ),
-                    _SettingsGroup(
-                      children: [
-                        _SettingMenu<bool>(
-                          title: t.skins.playerModel,
-                          glyph: Tabler.user,
-                          selected: slim,
-                          choices: {
-                            false: t.skins.steveStandardArms,
-                            true: t.skins.alexThinArms,
-                          },
-                          onChanged: model,
-                        ),
-                      ],
-                    ),
-                    Flexible(
-                      child: SingleChildScrollView(
-                        child: Column(
-                          spacing: 6,
-                          children: [
-                            SelectionSwitcher(
-                              child: Column(
-                                key: ValueKey(slim),
-                                spacing: 6,
-                                children: [
-                                  for (final row in presets)
-                                    Row(
-                                      spacing: 6,
-                                      children: [
-                                        for (final character in row)
-                                          option(
-                                            character.toLowerCase(),
-                                            character,
-                                            _builtin(character, slim),
-                                          ),
-                                      ],
-                                    ),
-                                ],
-                              ),
-                            ),
-                            Row(
-                              spacing: 6,
-                              children: [
-                                if (custom != null)
-                                  option('', t.common.custom, custom!),
-                                Expanded(
-                                  flex: 2,
-                                  child: TextButton.icon(
-                                    onPressed: choose,
-                                    icon: const LocalImageIcon(),
-                                    label: Text(t.skins.choosePng),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            if (error != null)
-                              Semantics(
-                                liveRegion: true,
-                                child: Text(
-                                  error!,
-                                  style: TextStyle(color: colors.error),
-                                ),
-                              ),
-                          ],
+    return PopScope<OfflineSkin>(
+      canPop: !saving,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 414),
+            child: Surface(
+              color: colors.surfaceContainerLow,
+              shape: AppShape.all(AppCorner.alert),
+              clipBehavior: Clip.antiAlias,
+              child: ExcludeFocus(
+                excluding: saving,
+                child: Padding(
+                  padding: const EdgeInsets.all(18),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 12,
+                    children: [
+                      Text(
+                        t.skins.skin,
+                        style: AppTextStyle.title2.of(
+                          context,
+                          emphasized: true,
                         ),
                       ),
-                    ),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      spacing: 8,
-                      children: [
-                        TextButton(
-                          onPressed: () => Navigator.pop(context),
-                          child: Text(t.common.cancel),
+                      _SettingsGroup(
+                        children: [
+                          _SettingMenu<bool>(
+                            title: t.skins.playerModel,
+                            glyph: Tabler.user,
+                            selected: slim,
+                            enabled: !saving,
+                            subtitle: _arms.firstMatch(models[slim]!)?.group(1),
+                            choices: models,
+                            onChanged: model,
+                          ),
+                        ],
+                      ),
+                      Flexible(
+                        child: SingleChildScrollView(
+                          child: Column(
+                            spacing: 6,
+                            children: [
+                              SelectionSwitcher(
+                                child: Column(
+                                  key: ValueKey(slim),
+                                  spacing: 6,
+                                  children: [
+                                    for (final row in presets)
+                                      Row(
+                                        spacing: 6,
+                                        children: [
+                                          for (final character in row)
+                                            option(
+                                              character.toLowerCase(),
+                                              character,
+                                              _builtin(character, slim),
+                                            ),
+                                        ],
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              Row(
+                                spacing: 6,
+                                children: [
+                                  if (custom != null)
+                                    option('', t.common.custom, custom!),
+                                  Expanded(
+                                    flex: 2,
+                                    child: TextButton.icon(
+                                      key: ValueKey(saving),
+                                      onPressed: saving ? null : choose,
+                                      icon: const LocalImageIcon(),
+                                      label: Text(t.skins.choosePng),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (error != null)
+                                Semantics(
+                                  liveRegion: true,
+                                  child: Text(
+                                    error!,
+                                    style: TextStyle(color: colors.error),
+                                  ),
+                                ),
+                            ],
+                          ),
                         ),
-                        FilledButton(
-                          onPressed: save,
-                          child: Text(t.common.save),
-                        ),
-                      ],
-                    ),
-                  ],
+                      ),
+                      Row(
+                        key: ValueKey(saving),
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        spacing: 8,
+                        children: [
+                          TextButton(
+                            onPressed: saving ? null : cancel,
+                            child: Text(t.common.cancel),
+                          ),
+                          FilledButton(
+                            onPressed: saving ? null : save,
+                            child: Text(t.common.save),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),

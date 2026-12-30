@@ -94,9 +94,10 @@ class _AccentPicker extends StatelessWidget {
             child: custom
                 ? Padding(
                     padding: const EdgeInsets.only(top: 8),
-                    child: Semantics(
+                    child: _SettingSlider(
                       label: t.preferences.hue,
-                      child: Slider(
+                      unit: '°',
+                      slider: Slider(
                         max: 360,
                         divisions: 360,
                         value: hue.toDouble(),

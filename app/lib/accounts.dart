@@ -537,7 +537,10 @@ class _PlayerHeadState extends State<_PlayerHead> {
         if (mounted) apply(current);
       } catch (error) {
         if (!_isBridgeError(error)) rethrow;
-        if (mounted) await widget.guard?.call(() => Future.error(error));
+        if (!mounted) return;
+        // Keep the picker usable without replacing the unreadable skin on disk.
+        apply(const OfflineSkin(name: 'steve', slim: false));
+        await widget.guard?.call(() => Future.error(error));
       }
       return;
     }

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' show SemanticsAction;
 
 import 'package:dimensions/accent.dart';
 import 'package:dimensions/app_icon.dart';
@@ -45,6 +46,8 @@ class _Bridge extends Fake implements RustLibApi {
   String games = '/old';
   String accent = 'purple';
   int customHue = 261;
+  int memoryMb = 2048;
+  List<Instance> instances = const [];
   final moves = <(String, String)>[];
   final patches = <AppSettingsPatch>[];
 
@@ -59,7 +62,7 @@ class _Bridge extends Fake implements RustLibApi {
         appearance: 'system',
         language: 'system',
         motion: 'off',
-        memoryMb: 2048,
+        memoryMb: memoryMb,
         javaRuntimes: const [
           JavaRuntimeSetting(major: 21, path: '/jdk-21'),
           JavaRuntimeSetting(major: 25, path: '/jdk-25'),
@@ -74,6 +77,7 @@ class _Bridge extends Fake implements RustLibApi {
     patches.add(patch);
     accent = patch.accent ?? accent;
     customHue = patch.customHue ?? customHue;
+    memoryMb = patch.memoryMb ?? memoryMb;
     return crateApiSettingsGet(preview: preview);
   }
 
@@ -96,7 +100,7 @@ class _Bridge extends Fake implements RustLibApi {
   }) async => [];
   @override
   Future<List<Instance>> crateApiListInstances({required bool preview}) async =>
-      [];
+      instances;
   @override
   Future<List<String>> crateApiInstanceGroups({required bool preview}) async =>
       const [];
@@ -178,6 +182,164 @@ void main() {
       });
     }
   }
+
+  Future<void> exerciseSlider(
+    WidgetTester tester, {
+    required String label,
+    required String value,
+    required String lower,
+    required String higher,
+    required String back,
+  }) async {
+    final node = find.semantics.byValue(value);
+    expect(
+      node.evaluate().single,
+      isSemantics(
+        label: label,
+        isSlider: true,
+        isFocusable: true,
+        increasedValue: higher,
+        decreasedValue: lower,
+        hasIncreaseAction: true,
+        hasDecreaseAction: true,
+      ),
+    );
+    final ring = find.ancestor(
+      of: find.byType(Slider),
+      matching: find.byWidgetPredicate((widget) {
+        if (widget case DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: ShapeDecoration(shape: OutlinedBorder(:final side)),
+        )) {
+          return side.style == BorderStyle.solid && side.width > 0;
+        }
+        return false;
+      }),
+    );
+    expect(ring, findsNothing);
+    tester.semantics.performAction(node, SemanticsAction.focus);
+    await tester.pumpAndSettle();
+    expect(node.evaluate().single, isSemantics(isFocused: true));
+    expect(ring, findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    final next = find.semantics.byValue(higher);
+    expect(
+      next.evaluate().single,
+      isSemantics(label: label, decreasedValue: back, isFocused: true),
+    );
+    tester.semantics.decrease(next);
+    await tester.pumpAndSettle();
+    expect(
+      find.semantics.byValue(back).evaluate().single,
+      isSemantics(label: label),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(ring, findsNothing);
+  }
+
+  testWidgets('settings switches each expose their own name and state', (
+    tester,
+  ) async {
+    await open(tester, const Size(1200, 1500), ThemeMode.system);
+    await tester.tap(find.byTooltip(t.common.settings));
+    await tester.pumpAndSettle();
+    for (final label in [
+      t.preferences.darkModeAppIcon,
+      t.preferences.useCachedFilesOnly,
+    ]) {
+      await tester.ensureVisible(find.text(label));
+      await tester.pumpAndSettle();
+      final control = find.semantics.byPredicate(
+        (node) =>
+            node.label == label &&
+            node.getSemanticsData().hasAction(SemanticsAction.tap),
+      );
+      expect(
+        control.evaluate().single,
+        isSemantics(
+          label: label,
+          hasToggledState: true,
+          isToggled: false,
+          hasTapAction: true,
+        ),
+      );
+    }
+  });
+
+  testWidgets(
+    'default memory announces MB and commits keyboard and semantic steps',
+    (tester) async {
+      await open(tester, const Size(1200, 1050), ThemeMode.system);
+      await tester.tap(find.byTooltip(t.common.settings));
+      await tester.pumpAndSettle();
+      await exerciseSlider(
+        tester,
+        label: t.preferences.memoryForNewInstances,
+        value: '2048 MB',
+        lower: '1024 MB',
+        higher: '3072 MB',
+        back: '2048 MB',
+      );
+      expect(bridge.patches.map((p) => p.memoryMb), [3072, 2048]);
+    },
+  );
+
+  testWidgets(
+    'instance memory snaps an off-grid value without changing defaults',
+    (tester) async {
+      bridge.instances = const [
+        Instance(
+          id: 'workshop',
+          name: 'Workshop',
+          version: '26.3',
+          loader: 'Vanilla',
+          memoryMb: 2304,
+          archived: false,
+          pinned: false,
+          lastPlayed: 0,
+        ),
+      ];
+      await open(tester, const Size(1200, 1050), ThemeMode.system);
+      await tester.tap(find.text(t.navigation.instanceLibrary));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Workshop').hitTestable().first);
+      await tester.pumpAndSettle();
+      await exerciseSlider(
+        tester,
+        label: t.library.maximumMemory,
+        value: '2304 MB',
+        lower: '1024 MB',
+        higher: '3072 MB',
+        back: '2048 MB',
+      );
+      expect(bridge.patches, isEmpty);
+      expect(find.text(t.common.save), findsOneWidget);
+    },
+  );
+
+  testWidgets('custom hue announces and commits degrees', (tester) async {
+    bridge.accent = 'custom';
+    bridge.customHue = 180;
+    await open(
+      tester,
+      const Size(1200, 1050),
+      ThemeMode.system,
+      liveTheme: true,
+    );
+    await tester.tap(find.byTooltip(t.common.settings));
+    await tester.pumpAndSettle();
+    await exerciseSlider(
+      tester,
+      label: t.preferences.hue,
+      value: '180°',
+      lower: '179°',
+      higher: '181°',
+      back: '180°',
+    );
+    expect(bridge.patches.map((p) => p.customHue), [181, 180]);
+  });
 
   testWidgets(
     'material preview follows the settings drawer without writing preferences',

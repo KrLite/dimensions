@@ -116,6 +116,28 @@ class _Header extends StatelessWidget {
   final TransferCard card;
   final bool reveal;
 
+  Widget _status(BuildContext context) {
+    final style = context.listSubtitleStyle;
+    final status = MarqueeLine(card.status, style: style);
+    final count = card.count;
+    if (count == null) return status;
+    return LayoutBuilder(
+      builder: (context, bounds) => Row(
+        spacing: 8,
+        children: [
+          Expanded(child: status),
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: bounds.maxWidth * .65),
+            child: MarqueeLine(
+              count,
+              style: style.copyWith(fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.colorScheme;
@@ -133,6 +155,24 @@ class _Header extends StatelessWidget {
       icon: GlyphIcon(icon, size: 16),
       onPressed: action,
     );
+    final commands = IgnorePointer(
+      ignoring: !reveal,
+      child: AnimatedOpacity(
+        key: ValueKey(duration),
+        opacity: reveal ? 1 : 0,
+        duration: duration,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (card.onPause case final pause?)
+              command(t.common.pause, Tabler.playerPause, pause),
+            if (card.onCancel case final cancel?)
+              command(t.common.cancel, Tabler.x, cancel),
+            command(t.common.details, Tabler.infoCircle, card.onDetails),
+          ],
+        ),
+      ),
+    );
     return Row(
       spacing: 12,
       children: [
@@ -147,54 +187,23 @@ class _Header extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              MarqueeLine(
-                card.title,
-                style: context.listTitleStyle.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
+              Row(
+                spacing: 8,
+                children: [
+                  Expanded(
+                    child: MarqueeLine(
+                      card.title,
+                      style: context.listTitleStyle.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  commands,
+                ],
               ),
-              MarqueeLine(card.status, style: context.listSubtitleStyle),
+              _status(context),
             ],
           ),
-        ),
-        // Both layers occupy the same slot, so hover never reflows the title.
-        Stack(
-          alignment: Alignment.centerRight,
-          children: [
-            if (card.count case final count?)
-              AnimatedOpacity(
-                key: ValueKey(duration),
-                opacity: reveal ? 0 : 1,
-                duration: duration,
-                child: Text(
-                  count,
-                  maxLines: 1,
-                  style: AppTextStyle.subheadline.of(context, emphasized: true),
-                ),
-              ),
-            IgnorePointer(
-              ignoring: !reveal,
-              child: AnimatedOpacity(
-                key: ValueKey(duration),
-                opacity: reveal ? 1 : 0,
-                duration: duration,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (card.onPause case final pause?)
-                      command(t.common.pause, Tabler.playerPause, pause),
-                    if (card.onCancel case final cancel?)
-                      command(t.common.cancel, Tabler.x, cancel),
-                    command(
-                      t.common.details,
-                      Tabler.infoCircle,
-                      card.onDetails,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
         ),
       ],
     );

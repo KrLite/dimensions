@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show SemanticsRole;
 
 import 'package:dimensions/download_cards.dart';
 import 'package:dimensions/download_manager.dart';
@@ -125,6 +126,69 @@ void main() {
     expect(find.byTooltip(t.transfers.overallProgress), findsNothing);
     expect(top(), initial);
   });
+
+  testWidgets('overall progress announces the displayed percent only once', (
+    tester,
+  ) async {
+    final queue = _Queue();
+    queue.manager.enqueue(_pack('Pack'));
+    await queue.show(tester);
+    final progress = find.bySemanticsLabel(t.transfers.overallProgress);
+    expect(tester.getSemantics(progress).role, SemanticsRole.loadingSpinner);
+    expect(tester.getSemantics(progress).value, isEmpty);
+    for (final (done, total, percent) in [
+      (2, 3, '66%'),
+      (999, 1000, '99%'),
+      (3, 3, '100%'),
+    ]) {
+      queue.events.add(
+        PackEvent(done: done, total: total, fileDone: 0, fileTotal: 0),
+      );
+      await tester.pump();
+      expect(find.text(percent), findsOneWidget);
+      final node = tester.getSemantics(progress);
+      expect(node.role, SemanticsRole.progressBar);
+      expect(node.value, percent);
+      expect(find.bySemanticsLabel(percent), findsNothing);
+    }
+    await queue.finish(tester);
+  });
+
+  for (final accessible in [true, false]) {
+    final mode = accessible ? 'accessible navigation' : 'touch';
+    testWidgets('$mode keeps the count beside usable commands', (tester) async {
+      if (accessible) {
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            const FakeAccessibilityFeatures(accessibleNavigation: true);
+        addTearDown(
+          tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+        );
+      }
+      final queue = _Queue();
+      queue.manager.enqueue(_pack('Pack'));
+      await queue.show(tester);
+      queue.events.add(
+        const PackEvent(done: 2, total: 3, fileDone: 0, fileTotal: 0),
+      );
+      await tester.pump();
+      final count = t.modpacks.installProgress(done: 2, total: 3);
+      final before = tester.getRect(find.text(count));
+      if (!accessible) {
+        await tester.tap(find.text('Pack'));
+        await tester.pump();
+      }
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.getRect(find.text(count)), before);
+      expect(tester.getSemantics(find.text(count)).label, contains(count));
+      for (final label in [t.common.cancel, t.common.details]) {
+        final command = find.byTooltip(label).hitTestable();
+        expect(command, findsOneWidget);
+        expect(tester.getRect(command).overlaps(before), isFalse);
+      }
+      await queue.finish(tester);
+    });
+  }
+
   testWidgets('queued packs do not dilute the current manifest progress', (
     tester,
   ) async {
@@ -229,6 +293,8 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
       expect(top(), before);
+      final count = t.modpacks.installProgress(done: 1, total: 2);
+      expect(tester.getSemantics(find.text(count)).label, contains(count));
       await tester.tap(find.byTooltip(t.common.details).first);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -253,10 +319,16 @@ void main() {
     final queue = _Queue();
     queue.manager.enqueue(_pack('Keyboard'));
     await queue.show(tester);
+    queue.events.add(
+      const PackEvent(done: 1, total: 2, fileDone: 0, fileTotal: 0),
+    );
+    await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.byTooltip(t.common.cancel).hitTestable(), findsOneWidget);
+    final count = t.modpacks.installProgress(done: 1, total: 2);
+    expect(tester.getSemantics(find.text(count)).label, contains(count));
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pump();
     expect(find.text(t.common.cancelling), findsOneWidget);

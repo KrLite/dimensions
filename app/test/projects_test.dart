@@ -1,8 +1,39 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dimensions/main.dart' show GradleRun, GradleSession;
 import 'package:dimensions/src/rust/api.dart';
+import 'package:dimensions/src/rust/frb_generated.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+class _ProjectHistory extends Fake implements RustLibApi {
+  final writes = <(String, String, String)>[];
+  late Completer<void> write;
+  String? launchedWith;
+
+  @override
+  Future<void> crateApiRememberProject({
+    required bool preview,
+    required String root,
+    required String javaHome,
+    required String task,
+  }) {
+    writes.add((root, javaHome, task));
+    write = Completer<void>();
+    return write.future;
+  }
+
+  @override
+  Future<String> crateApiStartGradle({
+    required String root,
+    required String task,
+    required String javaHome,
+    required String wrapper,
+  }) async {
+    launchedWith = javaHome;
+    return 'discovery';
+  }
+}
 
 void main() {
   final saved = [
@@ -69,6 +100,42 @@ void main() {
       expect(fresh.job, isNull);
     }
   });
+
+  for (final (action, path) in [('choose', 'jdk-25'), ('reset', '')]) {
+    test('$action JDK takes effect only after history is saved', () async {
+      final bridge = _ProjectHistory();
+      RustLib.initMock(api: bridge);
+      addTearDown(RustLib.dispose);
+      final session = open('one')..trusted = true;
+      final changes = <String>[];
+      void changed() => changes.add(session.javaHome);
+      session.addListener(changed);
+
+      final failed = session.setJavaHome(path);
+      expect(session.javaHome, 'jdk-21');
+      bridge.write.completeError('History is read-only');
+      await expectLater(failed, throwsA('History is read-only'));
+      expect(session.javaHome, 'jdk-21');
+      expect(changes, isEmpty);
+
+      session.removeListener(changed);
+      await session.run('');
+      expect(bridge.launchedWith, 'jdk-21');
+      session.accept(session.job!, result());
+      session.addListener(changed);
+
+      final retry = session.setJavaHome(path);
+      expect(session.javaHome, 'jdk-21');
+      bridge.write.complete();
+      await retry;
+      expect(session.javaHome, path);
+      expect(changes, [path]);
+      expect(bridge.writes, [
+        (session.root, path, ''),
+        (session.root, path, ''),
+      ]);
+    });
+  }
 
   test('history ranks discovered tasks without granting stale task names', () {
     final session = discover();

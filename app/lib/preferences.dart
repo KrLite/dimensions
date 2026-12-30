@@ -21,6 +21,66 @@ class _SettingHeading extends StatelessWidget {
   );
 }
 
+// Prism exposes percentages. Keep its pointer handling, but give keyboard and
+// accessibility actions one focus stop and the same discrete values.
+class _SettingSlider extends StatelessWidget {
+  const _SettingSlider({
+    required this.label,
+    required this.unit,
+    required this.slider,
+  });
+
+  final String label;
+  final String unit;
+  final Slider slider;
+
+  @override
+  Widget build(BuildContext context) {
+    final divisions = slider.divisions!;
+    final step = (slider.max - slider.min) / divisions;
+    final position = (slider.value - slider.min) / step;
+    // A typed memory value can fall between ticks. Snap after moving, like Prism.
+    double adjacent(int direction) =>
+        slider.min + (position + direction).round().clamp(0, divisions) * step;
+    final lower = adjacent(-1);
+    final higher = adjacent(1);
+    String format(double value) => '${value.round()}$unit';
+    void adjust(double value) {
+      if (value == slider.value) return;
+      slider.onChanged!(value);
+      slider.onChangeEnd?.call(value);
+    }
+
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    return FocusRing(
+      shape: AppShape.sm,
+      standsOff: true,
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+              adjust(rtl ? higher : lower),
+          const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+              adjust(rtl ? lower : higher),
+        },
+        child: Semantics(
+          container: true,
+          slider: true,
+          enabled: true,
+          label: label,
+          value: format(slider.value),
+          increasedValue: format(higher),
+          decreasedValue: format(lower),
+          onIncrease: higher == slider.value ? null : () => adjust(higher),
+          onDecrease: lower == slider.value ? null : () => adjust(lower),
+          child: Focus(
+            child: ExcludeFocus(child: ExcludeSemantics(child: slider)),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _MemorySlider extends StatefulWidget {
   const _MemorySlider({
     required this.title,
@@ -170,9 +230,10 @@ class _MemorySliderState extends State<_MemorySlider> {
             onPointerDown: (_) => label.show(),
             onPointerUp: (_) => label.hide(),
             onPointerCancel: (_) => label.hide(),
-            child: Semantics(
+            child: _SettingSlider(
               label: widget.title,
-              child: Slider(
+              unit: ' MB',
+              slider: Slider(
                 min: min,
                 max: max,
                 divisions: 31,
@@ -781,9 +842,13 @@ class _NetworkOptionsState extends State<_NetworkOptions> {
               minHeight: 54,
               leading: const GlyphIcon(Tabler.folder, size: 20),
               title: Text(t.preferences.useCachedFilesOnly),
-              trailing: Switch(
-                value: config.offline,
-                onChanged: (v) => update(config, offline: v),
+              trailing: Semantics(
+                container: true,
+                child: Switch(
+                  semanticLabel: t.preferences.useCachedFilesOnly,
+                  value: config.offline,
+                  onChanged: (v) => update(config, offline: v),
+                ),
               ),
             ),
           ],
@@ -835,8 +900,12 @@ class _AppIconPicker extends StatelessWidget {
                 if (toggle != null) ...[
                   const SizedBox(width: 8),
                   Semantics(
-                    label: title,
-                    child: Switch(value: enabled, onChanged: toggle),
+                    container: true,
+                    child: Switch(
+                      semanticLabel: title,
+                      value: enabled,
+                      onChanged: toggle,
+                    ),
                   ),
                 ],
               ],

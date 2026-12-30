@@ -25,6 +25,8 @@ class _Bridge extends Fake implements RustLibApi {
   }) async => null;
 
   List<Profile> profiles = const [];
+  OfflineSkin? skin;
+  Future<OfflineSkin> Function(OfflineSkin)? saveSkin;
   Future<List<Profile>> Function(String name)? create;
   Future<List<Profile>> Function(String id, bool remove)? choose;
 
@@ -74,7 +76,17 @@ class _Bridge extends Fake implements RustLibApi {
   Future<OfflineSkin> crateApiOfflineSkin({
     required bool preview,
     required String id,
-  }) async => const OfflineSkin(name: 'steve', slim: false);
+  }) async => skin ?? (throw 'Skin unavailable');
+
+  @override
+  Future<OfflineSkin> crateApiSetOfflineSkin({
+    required bool preview,
+    required String id,
+    required String name,
+    required bool slim,
+    String? path,
+  }) async =>
+      skin = await saveSkin!(OfflineSkin(name: name, slim: slim, path: path));
 
   @override
   Future<List<Profile>> crateApiCreateOfflineAccount({
@@ -101,9 +113,12 @@ void main() {
     List<Profile> profiles, {
     bool reduced = false,
     bool disabled = false,
+    OfflineSkin? skin = const OfflineSkin(name: 'steve', slim: false),
   }) async {
     bridge
       ..profiles = profiles
+      ..skin = skin
+      ..saveSkin = null
       ..create = null
       ..choose = null;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -172,6 +187,80 @@ void main() {
 
   double rowTop(WidgetTester tester, String text) =>
       tester.getTopLeft(rowFrame(text)).dy;
+
+  testWidgets('an unreadable skin can be replaced without writing on cancel', (
+    tester,
+  ) async {
+    await open(tester, const [_a], skin: null);
+    expect(find.text('Skin unavailable'), findsOneWidget);
+    await tester.tap(find.byTooltip('Change skin'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Ari'));
+    await tester.pump();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(bridge.skin, isNull);
+
+    await tester.tap(find.byTooltip('Change skin'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Standard Arms'));
+    await tester.pumpAndSettle();
+    expect(find.text('Steve (Standard Arms)'), findsOneWidget);
+    await tester.tap(find.text('Alex (Thin Arms)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Thin Arms'), findsOneWidget);
+    bridge.saveSkin = (skin) async => skin;
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(bridge.skin, const OfflineSkin(name: 'alex', slim: true));
+    await tester.tap(find.byTooltip('Change skin'));
+    await tester.pumpAndSettle();
+    expect(find.text('Thin Arms'), findsOneWidget);
+  });
+
+  testWidgets('a pending skin save blocks keyboard cancellation and back', (
+    tester,
+  ) async {
+    await open(tester, const [_a]);
+    await tester.tap(find.byTooltip('Change skin'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Ari'));
+    await tester.pump();
+    final pending = Completer<OfflineSkin>();
+    bridge.saveSkin = (_) => pending.future;
+    Focus.of(tester.element(find.text('Save'))).requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    for (final label in [
+      'Standard Arms',
+      'Steve',
+      'Choose PNG…',
+      'Cancel',
+      'Save',
+    ]) {
+      expect(
+        Focus.of(tester.element(find.text(label))).canRequestFocus,
+        isFalse,
+        reason: label,
+      );
+    }
+    pending.completeError('Skin write failed');
+    await tester.pumpAndSettle();
+    expect(find.text('Skin write failed'), findsOneWidget);
+    bridge.saveSkin = (skin) async => skin;
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(bridge.skin, const OfflineSkin(name: 'ari', slim: false));
+    expect(find.text('Save'), findsNothing);
+  });
 
   testWidgets(
     'an ID insertion expands from its gap while rows move and the add card stays alive',

@@ -46,13 +46,14 @@ class GradleSession extends ChangeNotifier {
   GradleSession(this.project, List<RecentProject> projects)
     : root = Directory(project.root).absolute.path {
     final saved = _saved(projects);
-    javaHome = saved?.javaHome ?? '';
+    _javaHome = saved?.javaHome ?? '';
     recent = saved?.tasks ?? const [];
   }
 
   final GradleProject project;
   final String root;
-  late String javaHome;
+  late String _javaHome;
+  String get javaHome => _javaHome;
   late List<String> recent;
   bool trusted = false;
   GradleRun? job;
@@ -89,15 +90,25 @@ class GradleSession extends ChangeNotifier {
     filter(tasks.isEmpty ? '' : _query);
   }
 
+  Future<void> _persist(String home, [String task = '']) => pendingWrites.run(
+    () => rememberProject(
+      preview: _preview,
+      root: root,
+      javaHome: home,
+      task: task,
+    ),
+  );
+
+  Future<void> setJavaHome(String path) async {
+    if (path == javaHome) return;
+    await _persist(path);
+    if (_disposed) return;
+    _javaHome = path;
+    notifyListeners();
+  }
+
   Future<void> remember([String task = '']) async {
-    await pendingWrites.run(
-      () => rememberProject(
-        preview: _preview,
-        root: root,
-        javaHome: javaHome,
-        task: task,
-      ),
-    );
+    await _persist(javaHome, task);
     if (task.isEmpty || recent.firstOrNull == task || _disposed) return;
     final projects = await recentProjects(preview: _preview);
     if (_disposed) return;
@@ -309,9 +320,7 @@ class _ProjectsState extends State<_Projects> {
                 confirmButtonText: t.common.chooseJdk,
                 canCreateDirectories: false,
               );
-        if (path == null || !mounted || path == target.javaHome) return;
-        target.javaHome = path;
-        await target.remember();
+        if (path != null && mounted) await target.setJavaHome(path);
       });
 
   Future<void> run(GradleSession target, String task) async {

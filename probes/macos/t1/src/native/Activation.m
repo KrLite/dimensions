@@ -4,17 +4,16 @@
 #import <unistd.h>
 
 // Use the same system-wide clock as the host; Java nanoTime has no shared epoch.
-JNIEXPORT jlong JNICALL Java_T1Game_activationTime(JNIEnv *env, jclass type) {
+JNIEXPORT jlong JNICALL Java_kr_dimensions_t1_WorkspacePeer_activationTime(JNIEnv *env, jclass type) {
     if (@available(macOS 14.0, *)) return clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
     return 0;
 }
 
-// Called by the socket reader, never the Swing EDT. Only acknowledge the yield
-// after AppKit has performed it, not when work was merely queued.
-JNIEXPORT jboolean JNICALL Java_T1Game_yieldToParent(JNIEnv *env, jclass type, jint host, jlong click) {
-    if (host <= 1 || click <= 0 || [NSThread isMainThread]) return JNI_FALSE;
+// GLFW already runs on the first thread; Swing's EDT is a separate thread.
+JNIEXPORT jboolean JNICALL Java_kr_dimensions_t1_WorkspacePeer_yieldToParent(JNIEnv *env, jclass type, jint host, jlong click) {
+    if (host <= 1 || click <= 0) return JNI_FALSE;
     __block BOOL yielded = NO;
-    dispatch_sync(dispatch_get_main_queue(), ^{
+    void (^handoff)(void) = ^{
         if (@available(macOS 14.0, *)) {
             if (getppid() != host || !NSApp.isActive || !NSApp.keyWindow ||
                 NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier != getpid()) return;
@@ -24,6 +23,8 @@ JNIEXPORT jboolean JNICALL Java_T1Game_yieldToParent(JNIEnv *env, jclass type, j
             [NSApp yieldActivationToApplication:parent];
             yielded = YES;
         }
-    });
+    };
+    if ([NSThread isMainThread]) handoff();
+    else dispatch_sync(dispatch_get_main_queue(), handoff);
     return yielded;
 }

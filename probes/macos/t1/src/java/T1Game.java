@@ -8,33 +8,11 @@ import java.io.*;
 import java.net.InetAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
-import java.util.UUID;
-import java.util.concurrent.atomic.AtomicBoolean;
+import kr.dimensions.t1.WorkspacePeer;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicReference;
 
 /** A separate JVM-side stand-in for a game using only supported in-process UI hooks. */
-public final class T1Game {
-    private final int port;
-    private final String attempt;
-    private final String launchNonce;
-    private final long pid = ProcessHandle.current().pid();
-    private final AtomicReference<String> incarnation = new AtomicReference<>(newIncarnation());
-    private final AtomicLong generation = new AtomicLong(-1);
-    private final AtomicReference<String> selection = new AtomicReference<>("game");
-    private final AtomicBoolean confirmed = new AtomicBoolean(false);
-    private final AtomicBoolean stopping = new AtomicBoolean(false);
-    private record Click(String request, String window, long generation, long time) {}
-    private final AtomicReference<Click> pendingClick = new AtomicReference<>();
-    private final int hostPID = Integer.getInteger("t1.hostPID", -1);
-    private boolean bridge;
-
-    private static native long activationTime();
-    private static native boolean yieldToParent(int hostPID, long click);
-
-    private final Object outputLock = new Object();
-    private volatile PrintWriter output;
-    private volatile Socket socket;
+public final class T1Game extends WorkspacePeer {
 
     private JFrame frame;
     private final AtomicLong clicks = new AtomicLong();
@@ -46,15 +24,13 @@ public final class T1Game {
     private final JToggleButton game = tab("Game", "game");
 
     private T1Game(int port, String attempt, String launchNonce) {
-        this.port = port;
-        this.attempt = attempt;
-        this.launchNonce = launchNonce;
+        super(port, attempt, launchNonce);
     }
 
     public static void main(String[] args) throws Exception {
         Arguments arguments = Arguments.parse(args);
-        T1Game probe = new T1Game(arguments.port, arguments.attempt, arguments.nonce);
-        if (arguments.headlessRegression) {
+        T1Game probe = new T1Game(arguments.port(), arguments.attempt(), arguments.nonce());
+        if (arguments.headlessRegression()) {
             probe.runRegression();
         } else {
             probe.runGui();
@@ -62,20 +38,12 @@ public final class T1Game {
     }
 
     private void runGui() throws Exception {
-        String library = System.getProperty("t1.activation");
-        if (library != null && hostPID > 1) {
-            try {
-                System.load(library);
-                bridge = activationTime() != 0;
-            } catch (UnsatisfiedLinkError | SecurityException unavailable) {
-                System.err.println("Cooperative activation unavailable; use the native windows.");
-            }
-        }
         SwingUtilities.invokeAndWait(this::createWindow);
-        Thread connector = new Thread(this::connectionLoop, "t1-game-connection");
-        connector.setDaemon(true);
-        connector.start();
+        connect();
     }
+
+    @Override protected void dispatch(Runnable task) { SwingUtilities.invokeLater(task); }
+    @Override protected void beforeReturn() { /* Swing never captures the pointer. */ }
 
     private void createWindow() {
         frame = new JFrame("T1 JVM Game — " + shortAttempt());
@@ -83,14 +51,13 @@ public final class T1Game {
         frame.addWindowListener(new WindowAdapter() {
             @Override public void windowClosed(WindowEvent event) {
                 if (event.getWindow() != frame) return;
-                stopping.set(true);
-                closeSocket();
+                close();
             }
         });
 
         frame.addWindowFocusListener(new WindowAdapter() {
             @Override public void windowLostFocus(WindowEvent event) {
-                pendingClick.set(null);
+                blur();
             }
         });
         JPanel root = new JPanel(new BorderLayout(0, 12));
@@ -153,95 +120,12 @@ public final class T1Game {
     private JToggleButton tab(String title, String value) {
         JToggleButton button = new JToggleButton(title);
         button.setEnabled(false);
-        button.addActionListener(event -> propose(value));
+        button.addActionListener(event -> propose(value, frame.isFocused() && EventQueue.getCurrentEvent() instanceof InputEvent));
         return button;
     }
 
-    private void propose(String target) {
-        if (!confirmed.get()) return;
-        long base = generation.get();
-        String request = UUID.randomUUID().toString();
-        String window = incarnation.get();
-        boolean direct = EventQueue.getCurrentEvent() instanceof InputEvent;
-        pendingClick.set(bridge && direct && frame.isFocused() && !target.equals("game")
-                ? new Click(request, window, base + 1, activationTime()) : null);
-        send("SELECT", attempt, window, request, Long.toString(base), target);
-        setStatus("Waiting for workspace confirmation…");
-    }
 
-    private void connectionLoop() {
-        long delayMillis = 150;
-        while (!stopping.get()) {
-            try (Socket active = new Socket(InetAddress.getLoopbackAddress(), port)) {
-                active.setTcpNoDelay(true);
-                socket = active;
-                generation.set(-1);
-                confirmed.set(false);
-                setControls(false);
-                setStatus("Confirming attempt and process identity…");
-                PrintWriter writer = new PrintWriter(new OutputStreamWriter(active.getOutputStream(), StandardCharsets.UTF_8), true);
-                synchronized (outputLock) { output = writer; }
-                sendHello();
-                readMessages(active);
-                delayMillis = 150;
-            } catch (IOException error) {
-                setStatus("Workspace unavailable; game remains usable. Retrying…");
-            } finally {
-                synchronized (outputLock) { output = null; }
-                pendingClick.set(null);
-                socket = null;
-                confirmed.set(false);
-                setControls(false);
-            }
-            if (!stopping.get()) {
-                try { Thread.sleep(delayMillis); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
-                delayMillis = Math.min(delayMillis * 2, 2_000);
-                rotateIncarnation();
-            }
-        }
-    }
-
-    private void readMessages(Socket active) throws IOException {
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(active.getInputStream(), StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = reader.readLine()) != null && !stopping.get()) {
-                handle(line);
-            }
-        }
-    }
-
-    private void handle(String line) {
-        String[] fields = line.split("\\t", -1);
-        if (fields.length < 1) return;
-        if (fields[0].equals("STATE") && fields.length == 7) {
-            if (!fields[1].equals(attempt) || !fields[2].equals(incarnation.get())) return;
-            long incoming;
-            try { incoming = Long.parseLong(fields[3]); } catch (NumberFormatException ignored) { return; }
-            long current = generation.get();
-            if (incoming < current) return;
-            if (incoming > current) {
-                generation.set(incoming);
-                selection.set(fields[4]);
-                applySelection(fields[4], incoming);
-            }
-            confirmed.set(true);
-            setControls(true);
-            setStatus("Connected to workspace, window " + shortId(incarnation.get()));
-            Click click = pendingClick.getAndSet(null);
-            if (click != null && click.request.equals(fields[5]) && click.window.equals(fields[2])
-                    && incoming == click.generation && incoming > current && !fields[4].equals("game")
-                    && yieldToParent(hostPID, click.time)) {
-                send("ACK", attempt, fields[2], fields[3], Long.toString(click.time));
-            } else {
-                send("ACK", attempt, fields[2], fields[3]);
-            }
-        } else if (fields[0].equals("REJECT") && fields.length >= 2) {
-            setStatus("Control disabled: " + fields[1] + ". Game remains usable.");
-            closeSocket();
-        }
-    }
-
-    private void applySelection(String selected, long selectedGeneration) {
+    @Override protected void applySelection(String selected, long selectedGeneration) {
         SwingUtilities.invokeLater(() -> {
             home.setSelected(selected.equals("home"));
             library.setSelected(selected.equals("library"));
@@ -250,7 +134,7 @@ public final class T1Game {
         });
     }
 
-    private void setControls(boolean enabled) {
+    @Override protected void setControls(boolean enabled) {
         SwingUtilities.invokeLater(() -> {
             home.setEnabled(enabled);
             library.setEnabled(enabled);
@@ -258,39 +142,10 @@ public final class T1Game {
         });
     }
 
-    private void setStatus(String text) {
+    @Override protected void setStatus(String text) {
         SwingUtilities.invokeLater(() -> status.setText(text));
     }
 
-    private void sendHello() {
-        send("HELLO", attempt, Long.toString(pid), launchNonce, incarnation.get());
-    }
-
-    private void send(String... fields) {
-        String line = String.join("\t", fields);
-        synchronized (outputLock) {
-            if (output != null) output.println(line);
-        }
-    }
-
-    private void rotateIncarnation() {
-        pendingClick.set(null);
-        incarnation.set(newIncarnation());
-        generation.set(-1);
-        confirmed.set(false);
-        setControls(false);
-    }
-
-    private void closeSocket() {
-        Socket active = socket;
-        if (active != null) {
-            try { active.close(); } catch (IOException ignored) {}
-        }
-    }
-
-    private String shortAttempt() { return shortId(attempt); }
-    private static String shortId(String value) { return value.substring(0, Math.min(8, value.length())); }
-    private static String newIncarnation() { return UUID.randomUUID().toString(); }
 
     // Uses the same real JVM and wire protocol, but never creates a GUI.
     private void runRegression() throws Exception {
@@ -317,7 +172,7 @@ public final class T1Game {
 
             peer.send("SELECT", attempt, first, "request-1", "0", "library");
             state = peer.readState(first);
-            require(state.generation == generation, "retry is idempotent");
+            require(state.generation == generation && state.selection.equals("library"), "retry is idempotent");
             peer.send("ACK", attempt, first, Long.toString(generation), "100");
 
             peer.send("SELECT", attempt, first, "stale-base", "0", "game");
@@ -439,23 +294,4 @@ public final class T1Game {
         @Override public void close() throws IOException { socket.close(); }
     }
 
-    private record Arguments(int port, String attempt, String nonce, boolean headlessRegression) {
-        static Arguments parse(String[] args) {
-            int port = -1;
-            String attempt = null;
-            String nonce = null;
-            boolean headless = false;
-            for (int index = 0; index < args.length; index++) {
-                switch (args[index]) {
-                    case "--port" -> port = Integer.parseInt(args[++index]);
-                    case "--attempt" -> attempt = args[++index];
-                    case "--nonce" -> nonce = args[++index];
-                    case "--headless-regression" -> headless = true;
-                    default -> throw new IllegalArgumentException("Unknown argument: " + args[index]);
-                }
-            }
-            if (port < 1 || attempt == null || nonce == null) throw new IllegalArgumentException("Missing protocol arguments");
-            return new Arguments(port, attempt, nonce, headless);
-        }
-    }
 }

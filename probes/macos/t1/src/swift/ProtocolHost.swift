@@ -107,6 +107,7 @@ final class HostSession: @unchecked Sendable {
     private var retiredIncarnations = Set<String>()
     private var generation: UInt64 = 0
     private var selection = "home"
+    private var workspacePage = "home"
     private var connected = false
     private var acknowledged = false
     private var requests: [String: RequestResult] = [:]
@@ -171,6 +172,7 @@ final class HostSession: @unchecked Sendable {
                 return
             }
             selection = target
+            if target != "game" { workspacePage = target }
             generation += 1
             if connected, let channel, let incarnation {
                 acknowledged = false
@@ -254,7 +256,8 @@ final class HostSession: @unchecked Sendable {
     }
 
     private func handleSelection(_ fields: [String], peer: LineSocket) {
-        guard fields.count == 6, let base = UInt64(fields[4]), Self.validSelections.contains(fields[5]) else {
+        guard fields.count == 6, let base = UInt64(fields[4]),
+              fields[5] == "return" || Self.validSelections.contains(fields[5]) else {
             lock.withLock { counters.staleMessages += 1 }
             return
         }
@@ -280,7 +283,8 @@ final class HostSession: @unchecked Sendable {
                 response = stateFields(incarnation: currentIncarnation, request: "-")
                 return
             }
-            selection = fields[5]
+            selection = fields[5] == "return" ? workspacePage : fields[5]
+            if selection != "game" { workspacePage = selection }
             generation += 1
             acknowledged = false
             counters.acceptedSelections += 1

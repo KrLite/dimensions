@@ -5,11 +5,15 @@ struct Configuration {
     let java: String
     let classes: String
     let regression: Bool
+    let glfw: Bool
+    let standalone: Bool
 
     static func parse() -> Configuration {
         var java: String?
         var classes: String?
         var regression = false
+        var glfw = false
+        var standalone = false
         let arguments = CommandLine.arguments
         var index = 1
         while index < arguments.count {
@@ -17,6 +21,8 @@ struct Configuration {
             case "--java": index += 1; java = arguments[index]
             case "--classes": index += 1; classes = arguments[index]
             case "--headless-regression": regression = true
+            case "--glfw": glfw = true
+            case "--standalone": standalone = true; glfw = true
             default:
                 fputs("Unknown argument: \(arguments[index])\n", stderr)
                 exit(2)
@@ -31,7 +37,9 @@ struct Configuration {
         return Configuration(
             java: java ?? packagedJava,
             classes: classes ?? packagedClasses,
-            regression: regression
+            regression: regression,
+            glfw: glfw || FileManager.default.fileExists(atPath: resources.appendingPathComponent("lwjgl").path),
+            standalone: standalone
         )
     }
 }
@@ -134,7 +142,9 @@ final class ProbeDelegate: NSObject, NSApplicationDelegate {
         content.borderColor = NSColor.separatorColor
         content.titlePosition = .noTitle
         content.translatesAutoresizingMaskIntoConstraints = false
-        let contentLabel = NSTextField(wrappingLabelWithString: "Select Game to switch to the JVM. Choose Home or Library there to return.")
+        let contentLabel = NSTextField(wrappingLabelWithString: configuration.glfw
+            ? "Use Return to Launcher or F6 in the game window."
+            : "Select Game to switch to the JVM. Choose Home or Library there to return.")
         contentLabel.font = .systemFont(ofSize: 15)
         contentLabel.translatesAutoresizingMaskIntoConstraints = false
         content.contentView?.addSubview(contentLabel)
@@ -212,9 +222,17 @@ final class ProbeDelegate: NSObject, NSApplicationDelegate {
         process.executableURL = URL(fileURLWithPath: configuration.java)
         let bridge = URL(fileURLWithPath: configuration.classes).deletingLastPathComponent()
             .appendingPathComponent("libT1Activation.dylib").path
-        process.arguments = ["--enable-native-access=ALL-UNNAMED", "-Dt1.activation=\(bridge)",
-                             "-Dt1.hostPID=\(getpid())", "-cp", configuration.classes, "T1Game",
-                             "--port", String(server.port), "--attempt", attempt, "--nonce", nonce]
+        var args = ["--enable-native-access=ALL-UNNAMED", "-Dt1.activation=\(bridge)", "-Dt1.hostPID=\(getpid())"]
+        if configuration.glfw {
+            let libs = URL(fileURLWithPath: configuration.classes).deletingLastPathComponent().appendingPathComponent("lwjgl")
+            let layers = libs.deletingLastPathComponent().appendingPathComponent("libGlfwLayers.dylib")
+            args += ["-XstartOnFirstThread", "-Djava.awt.headless=true", "-Dt1.layers=\(layers.path)",
+                     "-cp", "\(configuration.classes):\(libs.path)/*", "GlfwGame"]
+        } else {
+            args += ["-cp", configuration.classes, "T1Game"]
+        }
+        let connection = configuration.standalone ? ["--standalone"] : ["--port", String(server.port), "--attempt", attempt, "--nonce", nonce]
+        process.arguments = args + connection
         try process.run()
         return process
     }

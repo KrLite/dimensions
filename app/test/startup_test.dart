@@ -984,6 +984,59 @@ void main() {
       await tap(tester, find.bySemanticsLabel(t.library.packs));
       expect(find.text(t.resourcePacks.noResourcePacks), findsOneWidget);
       await plyCheckpoint('inspector resources');
+      final segments = find.byType(SegmentedControl<bool>);
+      final track = tester.getRect(segments);
+      for (final right in [false, true]) {
+        final label = right
+            ? t.resourcePacks.shaders
+            : t.resourcePacks.resourcePacks;
+        final point = Offset(
+          track.left + track.width * (right ? .75 : .25),
+          track.center.dy,
+        );
+        final press = await tester.startGesture(point);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 90));
+        await tester.pump(const Duration(milliseconds: 90));
+        await plyCheckpoint('lifted $label');
+        // The glass thumb grows beyond the resting track on the selected side.
+        final edge = Offset(
+          right ? track.right + 6 : track.left - 6,
+          track.center.dy,
+        );
+        var child = tester.renderObject(segments);
+        while (child.parent != null) {
+          final parent = child.parent!;
+          final clip = parent.describeApproximatePaintClip(child);
+          if (clip != null) {
+            expect(
+              MatrixUtils.transformRect(
+                parent.getTransformTo(null),
+                clip,
+              ).contains(edge),
+              isTrue,
+              reason: '$label clipped by $parent',
+            );
+          }
+          child = parent;
+        }
+        await press.up();
+        await tester.pumpAndSettle();
+        await tester.tapAt(
+          Offset(track.left + track.width * (right ? .25 : .75), point.dy),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.pump(const Duration(milliseconds: 50));
+        await plyCheckpoint('switching from $label');
+        await tester.pumpAndSettle();
+        expect(
+          find.text(
+            right ? t.resourcePacks.noResourcePacks : t.resourcePacks.noShaders,
+          ),
+          findsOneWidget,
+        );
+      }
       await tap(tester, find.bySemanticsLabel(t.common.screenshots));
       expect(find.text(t.gallery.noScreenshotsYet), findsOneWidget);
       await plyCheckpoint('inspector screenshots');

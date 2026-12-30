@@ -217,10 +217,11 @@ class _LibrarySwapState extends State<_LibrarySwap>
       );
     }
 
-    // Horizontal page travel includes the side gutters. Only the window clips
-    // that motion; the inspector and archive swaps still clip locally.
+    // The inspector's rounded pane owns its clip, outside the content padding.
+    // Only the archive transition needs to stay inside the list viewport.
+    final clipArchive = widget.section != null && !sliding && outgoing != null;
     return ClipRect(
-      clipBehavior: sliding ? Clip.none : Clip.hardEdge,
+      clipBehavior: clipArchive ? Clip.hardEdge : Clip.none,
       child: Stack(
         fit: StackFit.expand,
         children: [

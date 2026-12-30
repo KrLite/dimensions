@@ -147,63 +147,64 @@ class _RemovalReviewState extends State<_RemovalReview> {
     final ready = confirmed.length == private.length;
     return AlertDialog(
       title: t.library.trashReview(name: widget.review.name),
+      destructive: true,
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 20),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: Text(t.common.cancel),
         ),
-        FilledButton(
+        TextButton(
           key: ValueKey(ready),
-          style: _destructiveStyle(context),
           onPressed: ready
               ? () => Navigator.pop(context, confirmed.toList())
               : null,
           child: Text(t.library.moveToTrash),
         ),
       ],
-      child: SizedBox(
-        width: 420,
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            spacing: 8,
-            children: [
-              Text(t.library.trashNotice),
-              if (widget.destination case final name?) ...[
-                Text(t.library.independentCopies(name: name)),
-                for (final world in worlds.where((w) => w.independent))
-                  ListRow(
-                    leading: const GlyphIcon(Tabler.world, size: 20),
-                    title: Text(world.name),
-                    subtitle: world.folder == world.name
-                        ? null
-                        : Text(world.folder),
-                  ),
-              ],
-              if (private.isNotEmpty) Text(t.library.privateWorlds),
-              for (final world in private)
-                ChoiceSurface(
-                  shape: AppShape.md,
-                  fill: context.colorScheme.surfaceContainerHigh,
-                  onPressed: () => toggle(world.id),
-                  child: ListRow(
-                    title: Text(world.name),
-                    subtitle: world.folder == world.name
-                        ? null
-                        : Text(world.folder),
-                    trailing: Checkbox(
-                      value: confirmed.contains(world.id),
-                      onChanged: (_) => toggle(world.id),
-                    ),
-                  ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        spacing: 8,
+        children: [
+          notice(t.library.trashNotice),
+          if (widget.destination case final name?) ...[
+            notice(t.library.independentCopies(name: name)),
+            for (final world in worlds.where((w) => w.independent))
+              ListRow(
+                leading: const GlyphIcon(Tabler.world, size: 20),
+                title: Text(world.name),
+                subtitle: world.folder == world.name
+                    ? null
+                    : Text(world.folder),
+              ),
+          ],
+          if (private.isNotEmpty) notice(t.library.privateWorlds),
+          for (final world in private)
+            ChoiceSurface(
+              shape: AppShape.md,
+              fill: context.colorScheme.surfaceContainerHigh,
+              onPressed: () => toggle(world.id),
+              child: ListRow(
+                title: Text(world.name),
+                subtitle: world.folder == world.name
+                    ? null
+                    : Text(world.folder),
+                trailing: Checkbox(
+                  value: confirmed.contains(world.id),
+                  onChanged: (_) => toggle(world.id),
                 ),
-            ],
-          ),
-        ),
+              ),
+            ),
+        ],
       ),
     );
   }
+
+  Widget notice(String text) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 14),
+    child: Text(text),
+  );
 
   void toggle(String id) => setState(() {
     if (!confirmed.remove(id)) confirmed.add(id);

@@ -49,20 +49,19 @@ class FloatingPane extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.colorScheme;
     final fluent = !_menu && AppMaterial.of(context) == AppMaterial.fluent;
-    final corners = fluent ? AppRadius.md : radius;
     final background = LiquidGlassScope.of(context)
         ? LiquidGlass(
             style: _menu
                 ? LiquidGlassStyle.menu(colors)
                 : LiquidGlassStyle.regular(colors),
-            borderRadius: corners,
+            borderRadius: radius,
             shadows: menuShadows(colors),
           )
         : DecoratedBox(
             decoration: ShapeDecoration(
               color: SurfaceLevel.floatingOf(colors).colorOf(colors),
               shape: RoundedSuperellipseBorder(
-                borderRadius: corners,
+                borderRadius: radius,
                 side: fluent
                     ? BorderSide(color: colors.onSurface.withValues(alpha: .10))
                     : BorderSide.none,
@@ -75,7 +74,7 @@ class FloatingPane extends StatelessWidget {
       clipBehavior: Clip.none,
       children: [
         Positioned.fill(child: background),
-        ClipRSuperellipse(borderRadius: corners, child: child),
+        ClipRSuperellipse(borderRadius: radius, child: child),
       ],
     );
   }

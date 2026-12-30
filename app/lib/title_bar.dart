@@ -430,7 +430,6 @@ class _TitleBar extends StatelessWidget {
     final colors = theme.colorScheme;
     final glass = LiquidGlassScope.of(context);
     final frost = overArtwork && glass;
-    final fluent = AppMaterial.of(context) == AppMaterial.fluent;
     final navigation = frost
         ? theme.copyWith(
             colorScheme: colors.copyWith(
@@ -472,8 +471,8 @@ class _TitleBar extends StatelessWidget {
                     selected: tabs.page == page,
                     first: page == pages.first.$1,
                     last: page == pages.last.$1,
-                    outer: fluent ? 8 : 19,
-                    inner: fluent ? 4 : 6,
+                    outer: 19,
+                    inner: 6,
                     background: frost
                         ? const Color(0x00000000)
                         : colors.choiceFill(false, solid: true),

@@ -2,11 +2,12 @@ part of 'main.dart';
 
 final _consoleStyle = TextStyle(
   fontFamily: Platform.isMacOS
-      ? 'Menlo'
+      ? 'SF Mono'
       : Platform.isWindows
       ? 'Consolas'
       : 'monospace',
-  fontFamilyFallback: const [
+  fontFamilyFallback: [
+    if (Platform.isMacOS) 'Menlo',
     'Cascadia Mono',
     'DejaVu Sans Mono',
     'Liberation Mono',

@@ -548,6 +548,10 @@ fn check_exit(game: &Path, status: ExitStatus) -> Result<bool, String> {
 }
 
 fn read_tail_path(path: &Path) -> Result<String, String> {
+    read_log_path(path, None)
+}
+
+fn read_log_path(path: &Path, history: Option<&mut String>) -> Result<String, String> {
     if !path.symlink_metadata().map_err(message)?.is_file() {
         return Err("Invalid log file".into());
     }
@@ -555,7 +559,10 @@ fn read_tail_path(path: &Path) -> Result<String, String> {
     let start = f.metadata().map_err(message)?.len().saturating_sub(65537);
     f.seek(SeekFrom::Start(start)).map_err(message)?;
     let mut bytes = Vec::new();
-    f.take(65537).read_to_end(&mut bytes).map_err(message)?;
+    (&mut f)
+        .take(65537)
+        .read_to_end(&mut bytes)
+        .map_err(message)?;
     // Never expose a partial first record: its credential label may be outside the tail.
     let offset = if start == 0 && bytes.len() <= 65536 {
         0
@@ -565,6 +572,23 @@ fn read_tail_path(path: &Path) -> Result<String, String> {
             .position(|b| *b == b'\n')
             .map_or(bytes.len(), |i| i + 1)
     };
+    // Read older records only for an explicit full view. Use the same file handle
+    // and the exact tail boundary so rotation cannot mix two launches.
+    if let Some(prefix) = history.filter(|_| start != 0 || offset != 0) {
+        use std::io::BufRead;
+        f.rewind().map_err(message)?;
+        let mut older = io::BufReader::new(f.take(start + offset as u64));
+        let mut record = Vec::new();
+        while older.read_until(b'\n', &mut record).map_err(message)? != 0 {
+            prefix.push_str(&crate::diagnostics::redact(&String::from_utf8_lossy(
+                &record,
+            )));
+            record.clear();
+        }
+        if older.into_inner().limit() != 0 {
+            return Err("Log changed while reading".into());
+        }
+    }
     Ok(String::from_utf8_lossy(&bytes[offset..]).into_owned())
 }
 
@@ -581,15 +605,25 @@ pub struct LogReport {
 }
 
 pub fn log_report(game: &Path) -> Result<LogReport, String> {
+    read_tail(game).map(analyze_tail)
+}
+
+/// Preserve the tail used by dependency repairs; only the viewer joins the prefix.
+pub fn complete_log_report(game: &Path) -> Result<(String, LogReport), String> {
+    let mut prefix = String::new();
+    let tail = read_log_path(&game.join("launcher.log"), Some(&mut prefix))?;
+    Ok((prefix, analyze_tail(tail)))
+}
+
+fn analyze_tail(log: String) -> LogReport {
     use crate::diagnostics::{analyze, redact};
-    let log = read_tail(game)?;
     let (line, failure) = analyze(&log);
-    Ok(LogReport {
+    LogReport {
         text: redact(log.trim_end_matches(['\r', '\n'])),
         line,
         advice: failure.advice(),
         diagnostic_code: failure.code(),
-    })
+    }
 }
 
 #[cfg(windows)]
@@ -1547,6 +1581,10 @@ mod tests {
         assert_eq!(report.line, Some(1));
         assert_eq!(report.diagnostic_code, Some("out_of_memory"));
         assert!(report.advice.unwrap().contains("memory"));
+        let (prefix, full) = complete_log_report(tmp.path()).unwrap();
+        assert_eq!(prefix, "[redacted]\n");
+        assert_eq!(full.text, report.text);
+        assert_eq!(full.line, report.line);
     }
 
     #[test]

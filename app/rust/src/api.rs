@@ -1872,22 +1872,36 @@ pub struct SessionReport {
 }
 
 pub fn session_log(preview: bool, id: String) -> Result<SessionReport, String> {
+    session_report(preview, &id, false)
+}
+
+pub fn complete_session_log(preview: bool, id: String) -> Result<SessionReport, String> {
+    session_report(preview, &id, true)
+}
+
+fn session_report(preview: bool, id: &str, complete: bool) -> Result<SessionReport, String> {
     let _stable = storage(&data(preview)?, false)?;
-    let folder = game(preview, &id)?;
+    let folder = game(preview, id)?;
+    let (mut prefix, report) = if folder
+        .join("launcher.log")
+        .try_exists()
+        .map_err(|e| e.to_string())?
+    {
+        if complete {
+            runtime::complete_log_report(&folder)?
+        } else {
+            (String::new(), runtime::log_report(&folder)?)
+        }
+    } else {
+        (String::new(), runtime::LogReport::default())
+    };
     let runtime::LogReport {
         text,
         line,
         advice,
         diagnostic_code,
-    } = if folder
-        .join("launcher.log")
-        .try_exists()
-        .map_err(|e| e.to_string())?
-    {
-        runtime::log_report(&folder)?
-    } else {
-        runtime::LogReport::default()
-    };
+    } = report;
+    let preceding = prefix.bytes().filter(|b| *b == b'\n').count();
     use dimensions_core::requirements;
     let parsed = requirements::parse(&text);
     let current = mods::enabled_versions(&folder, &parsed);
@@ -1909,7 +1923,7 @@ pub fn session_log(preview: bool, id: String) -> Result<SessionReport, String> {
                 .then(|| repair_keys.key(&r.id));
             DependencyIssue {
                 enabled,
-                line: r.line as u32,
+                line: (preceding + r.line) as u32,
                 parent: r.parent,
                 target: r.target,
                 mod_id: r.id,
@@ -1919,9 +1933,16 @@ pub fn session_log(preview: bool, id: String) -> Result<SessionReport, String> {
             }
         })
         .collect();
+    let text = if prefix.is_empty() {
+        text
+    } else {
+        prefix.push_str(&text);
+        prefix.truncate(prefix.trim_end_matches(['\r', '\n']).len());
+        prefix
+    };
     Ok(SessionReport {
         issues,
-        culprit: line.map_or(-1, |line| line as i32),
+        culprit: line.map_or(-1, |line| (preceding + line) as i32),
         advice: advice.unwrap_or_default().to_owned(),
         diagnostic_code: diagnostic_code.map(str::to_owned),
         text,

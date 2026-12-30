@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `active_instances`, `archive_instances`, `archive_result`, `branch_loader`, `continue_view`, `data`, `game`, `instance`, `launch_mode`, `local_packs`, `migration_review`, `mod_game`, `mod_plan`, `offline_appearance`, `operation_failure`, `ordinary_instances`, `page`, `probe_sessions`, `profiles`, `projects`, `read_library`, `receipt`, `releases`, `removal_preview`, `run`, `sample`, `selected_loader`, `server_entry`, `settings_view`, `skin_path`, `transfer`, `world_game`, `world_target`
+// These functions are ignored because they are not marked as `pub`: `active_instances`, `archive_instances`, `archive_result`, `branch_loader`, `continue_view`, `data`, `game`, `instance`, `launch_mode`, `local_packs`, `migration_review`, `mod_game`, `mod_plan`, `offline_appearance`, `operation_failure`, `ordinary_instances`, `page`, `probe_sessions`, `profiles`, `projects`, `read_library`, `receipt`, `releases`, `removal_preview`, `run`, `sample`, `selected_loader`, `server_entry`, `session_report`, `settings_view`, `skin_path`, `transfer`, `world_game`, `world_target`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Meter`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `eq`
 
@@ -671,6 +671,11 @@ Future<String> copyWorld({
 
 Future<SessionReport> sessionLog({required bool preview, required String id}) =>
     RustLib.instance.api.crateApiSessionLog(preview: preview, id: id);
+
+Future<SessionReport> completeSessionLog({
+  required bool preview,
+  required String id,
+}) => RustLib.instance.api.crateApiCompleteSessionLog(preview: preview, id: id);
 
 Future<List<String>> listScreenshots({
   required bool preview,

@@ -457,7 +457,7 @@ fn interrupted_publish_reopens_twice_without_an_extra_child() {
                 pending_error
             );
             assert_eq!(
-                crate::removal::confirm(root, &tx.target, None, "", &[])
+                crate::removal::delete(root, &tx.target, None, "", &[])
                     .err()
                     .unwrap(),
                 pending_error

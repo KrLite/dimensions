@@ -333,6 +333,7 @@ class _LibraryState extends State<_Library> {
   }
 
   bool archived = false;
+  bool archiveMerged = false;
   _Tab tab = _Tab.settings;
   bool _inspectorOpen = false;
   bool get inspectorOpen => _inspectorOpen;
@@ -466,6 +467,28 @@ class _LibraryState extends State<_Library> {
         );
         await widget.onChange(row.id);
       });
+
+  void toggleArchive() {
+    setState(() {
+      selection = null;
+      inspectorOpen = false;
+      archived = !archived;
+    });
+    if (!archived || archiveMerged) return;
+    run(() async {
+      final result = await pendingWrites.run(
+        () => mergeInstanceArchive(preview: _preview),
+      );
+      if (!mounted) return;
+      if (result.changed) await widget.onChange();
+      if (result.blocked.isNotEmpty) {
+        throw t.library.archiveBlocked(
+          names: result.blocked.join(t.common.listSeparator),
+        );
+      }
+      archiveMerged = true;
+    });
+  }
 
   void setArchived(List<String> ids, bool value) => run(() async {
     await pendingWrites.run(
@@ -696,15 +719,10 @@ class _LibraryState extends State<_Library> {
           : null,
       controls: _LibraryToolbar.instances(
         sections: sectionPicker(),
-        trash: archived ? showTrash : null,
         grid: grid,
         toggleGrid: () => setState(() => grid = !grid),
         archived: archived,
-        toggleArchive: () => setState(() {
-          selection = null;
-          inspectorOpen = false;
-          archived = !archived;
-        }),
+        toggleArchive: toggleArchive,
         selecting: selected != null,
         toggleSelect: visible.isEmpty && selected == null
             ? null

@@ -166,8 +166,41 @@ class _Bridge extends Fake implements RustLibApi {
     return updated;
   }
 
-  RemovalReceipt? removed;
-  Instance? trashRow;
+  Instance? legacyArchive;
+  bool archiveConflict = false;
+
+  @override
+  Future<ArchiveMerge> crateApiMergeInstanceArchive({
+    required bool preview,
+  }) async {
+    final row = legacyArchive;
+    if (row == null) return const ArchiveMerge(changed: false, blocked: []);
+    if (archiveConflict) {
+      return ArchiveMerge(changed: false, blocked: [row.name]);
+    }
+    instances = [...instances, row];
+    legacyArchive = null;
+    return const ArchiveMerge(changed: true, blocked: []);
+  }
+
+  @override
+  Future<void> crateApiBatchArchive({
+    required bool preview,
+    required List<String> ids,
+    required bool archived,
+  }) async {
+    for (final row in instances.where((row) => ids.contains(row.id))) {
+      await crateApiUpdateInstance(
+        preview: preview,
+        id: row.id,
+        name: row.name,
+        memoryMb: row.memoryMb,
+        archived: archived,
+        pinned: false,
+      );
+    }
+  }
+
   @override
   Future<RemovalPreview> crateApiPreviewInstanceRemoval({
     required bool preview,
@@ -194,7 +227,7 @@ class _Bridge extends Fake implements RustLibApi {
     ],
   );
   @override
-  Future<RemovalReceipt> crateApiConfirmInstanceRemoval({
+  Future<void> crateApiDeleteArchivedInstance({
     required bool preview,
     required String id,
     String? target,
@@ -204,33 +237,8 @@ class _Bridge extends Fake implements RustLibApi {
     expect(target, 'other');
     expect(fingerprint, 'reviewed');
     expect(confirmedPrivate, ['a']);
-    trashRow = instances.singleWhere((i) => i.id == id);
+    expect(instances.singleWhere((i) => i.id == id).archived, isTrue);
     instances = instances.where((i) => i.id != id).toList();
-    return removed = RemovalReceipt(
-      removalId: 'receipt',
-      preview: await crateApiPreviewInstanceRemoval(
-        preview: preview,
-        id: id,
-        target: target,
-      ),
-      copies: const [],
-    );
-  }
-
-  @override
-  Future<List<RemovalReceipt>> crateApiRemovedInstances({
-    required bool preview,
-  }) async => [?removed];
-  @override
-  Future<RemovalReceipt> crateApiRestoreRemovedInstance({
-    required bool preview,
-    required String removalId,
-  }) async {
-    expect(removalId, 'receipt');
-    final receipt = removed!;
-    removed = null;
-    instances = [...instances, trashRow!];
-    return receipt;
   }
 
   List<Instance> instances = [];
@@ -1328,29 +1336,80 @@ void main() {
     );
   }
 
+  const oldMap = Instance(
+    id: 'old',
+    name: 'Old Map',
+    version: '26.3',
+    loader: 'Vanilla',
+    memoryMb: 2048,
+    archived: true,
+    pinned: false,
+    lastPlayed: 0,
+  );
+
   testWidgets(
-    'instance context actions and recoverable deletion with world review',
+    'legacy archive conflicts retry and restore directly to the library',
     (tester) async {
       bridge.recovery = const [];
-      bridge.instances = const [
-        testInstance,
-        Instance(
-          id: 'old',
-          name: 'Old Map',
-          version: '26.3',
-          loader: 'Vanilla',
-          memoryMb: 2048,
-          archived: true,
-          pinned: false,
-          lastPlayed: 0,
-        ),
-      ];
+      bridge.instances = const [testInstance];
+      bridge.legacyArchive = oldMap;
+      bridge.archiveConflict = true;
       addTearDown(() {
         bridge.instances = [];
         bridge.recovery = null;
-        bridge.removed = null;
+        bridge.legacyArchive = null;
+        bridge.archiveConflict = false;
+      });
+      await open(tester);
+      await tap(tester, find.text('Library'));
+      await tap(tester, find.byTooltip(t.library.archived));
+      expect(
+        find.text(t.library.archiveBlocked(names: oldMap.name)),
+        findsOneWidget,
+      );
+      expect(find.text(oldMap.name), findsNothing);
+      await tap(tester, find.byTooltip(t.common.close));
+      await tap(tester, find.byTooltip(t.common.allInstances));
+      bridge.archiveConflict = false;
+      await tap(tester, find.byTooltip(t.library.archived));
+      expect(find.text(oldMap.name), findsOneWidget);
+      await tap(tester, find.byTooltip(t.common.restore));
+      expect(find.text(oldMap.name), findsOneWidget);
+      expect(find.text(testInstance.name), findsOneWidget);
+      expect(bridge.instances.last.archived, isFalse);
+    },
+  );
+
+  testWidgets('an independent world blocks deletion without a destination', (
+    tester,
+  ) async {
+    bridge.recovery = const [];
+    bridge.instances = const [oldMap];
+    addTearDown(() {
+      bridge.instances = [];
+      bridge.recovery = null;
+    });
+    await open(tester);
+    await tap(tester, find.text('Library'));
+    await tap(tester, find.byTooltip(t.library.archived));
+    await tester.tap(find.text(oldMap.name), buttons: kSecondaryMouseButton);
+    await tester.pumpAndSettle();
+    await tap(tester, find.text(t.library.deletePermanently));
+    expect(find.text(t.library.needDestination), findsOneWidget);
+    expect(bridge.instances.single, oldMap);
+  });
+
+  testWidgets(
+    'instance context actions and permanent deletion with world review',
+    (tester) async {
+      bridge.recovery = const [];
+      bridge.instances = const [testInstance];
+      bridge.legacyArchive = oldMap;
+      addTearDown(() {
+        bridge.instances = [];
+        bridge.recovery = null;
+        bridge.legacyArchive = null;
         bridge.openedFolder = null;
-        bridge.trashRow = null;
       });
       await open(tester);
       await tap(tester, find.text('Library'));
@@ -1372,21 +1431,26 @@ void main() {
       expect(bridge.openedFolder, 'other');
       await tap(tester, find.byTooltip(t.library.archived));
       await menu('Old Map');
-      await tap(tester, find.text(t.library.moveToTrash));
+      await tap(tester, find.text(t.library.deletePermanently));
       await tap(tester, find.text(t.library.reviewRecovery));
       expect(find.text('Island'), findsOneWidget);
+      expect(find.text(t.library.deleteNotice), findsOneWidget);
       await plyCheckpoint('private worlds');
+      await tap(tester, find.text(t.library.deletePermanently));
+      expect(find.text('Private'), findsOneWidget);
       await tap(tester, find.text(t.common.cancel));
-      expect(bridge.removed, isNull);
+      expect(bridge.instances.last, oldMap);
       await menu('Old Map');
-      await tap(tester, find.text(t.library.moveToTrash));
+      await tap(tester, find.text(t.library.deletePermanently));
       await tap(tester, find.text(t.library.reviewRecovery));
       await tap(tester, find.text('Private'));
-      await tap(tester, find.text(t.library.moveToTrash));
+      await tap(tester, find.text(t.library.deletePermanently));
       expect(find.text('Old Map'), findsNothing);
-      await tap(tester, find.byTooltip(t.library.trash));
-      await tap(tester, find.text(t.library.restoreArchive));
-      expect(find.text('Old Map'), findsOneWidget);
+      expect(find.text(t.library.noArchivedInstances), findsOneWidget);
+      await tap(tester, find.byTooltip(t.common.allInstances));
+      expect(find.text('Workshop'), findsOneWidget);
+      await tap(tester, find.byTooltip(t.library.archived));
+      expect(find.text(t.library.noArchivedInstances), findsOneWidget);
     },
   );
 

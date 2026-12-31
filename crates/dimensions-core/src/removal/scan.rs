@@ -1,4 +1,4 @@
-use super::{CHANGED, World, optional, quarantine};
+use super::{CHANGED, World, quarantine};
 use crate::worlds;
 use flate2::bufread::GzDecoder;
 use sha2::{Digest, Sha256};
@@ -46,6 +46,18 @@ fn file_digest(path: &Path, meta: &Metadata) -> io::Result<[u8; 32]> {
         return Err(io::Error::other(CHANGED));
     }
     Ok(hash.finalize().into())
+}
+
+pub(super) fn cover(path: &Path) -> io::Result<Option<[u8; 32]>> {
+    let Some(meta) = super::optional(path)? else {
+        return Ok(None);
+    };
+    if !meta.is_file() {
+        return Err(invalid(path));
+    }
+    let mut hash = Sha256::new();
+    stamp(&mut hash, &meta)?;
+    Ok(Some(hash.finalize().into()))
 }
 
 pub(super) fn record(dir: &Path, id: &str) -> io::Result<[u8; 32]> {
@@ -122,26 +134,30 @@ pub(super) fn inspect(
     mut sessions: Option<&mut Vec<File>>,
 ) -> io::Result<[u8; 32]> {
     let mut hash = Sha256::new();
-    let Some(meta) = optional(game)? else {
+    let Some((device, file)) = quarantine::directory_id(game)? else {
         if !worlds.is_empty() {
             return Err(io::Error::other(CHANGED));
         }
         return Ok(hash.finalize().into());
     };
-    if !meta.is_dir() {
-        return Err(invalid(game));
-    }
-    // Renaming the game changes the directory's ctime, not its children.
-    hash.update([1]);
+    // Renaming the game changes the directory's ctime, not its identity.
+    hash.update(device.to_le_bytes());
+    hash.update(file.to_le_bytes());
     let saves = game.join("saves");
     let mut seen = 0;
     walk(game, 0, &mut |path, meta, depth| {
-        let relative = path.strip_prefix(game).map_err(io::Error::other)?;
-        let name = path.file_name().unwrap();
-        if depth == 0 && name == "backups" {
-            // Opaque backups, including damaged ones, move with the whole game.
-            return Ok(false);
+        #[cfg(unix)]
+        if std::os::unix::fs::MetadataExt::dev(meta) != device {
+            return Err(invalid(path));
         }
+        let relative = path.strip_prefix(game).map_err(io::Error::other)?;
+        field(&mut hash, relative.as_os_str().as_encoded_bytes());
+        stamp(&mut hash, meta)?;
+        // Backups need not be playable, but must still be safe to erase.
+        if relative.starts_with("backups") {
+            return Ok(true);
+        }
+        let name = path.file_name().unwrap();
         if path == saves && !meta.is_dir() {
             return Err(invalid(path));
         }
@@ -165,10 +181,6 @@ pub(super) fn inspect(
             && !(depth == 2 && path.starts_with(&saves) && meta.is_file())
         {
             return Err(invalid(path));
-        }
-        if path.starts_with(&saves) || depth == 0 {
-            field(&mut hash, relative.as_os_str().as_encoded_bytes());
-            stamp(&mut hash, meta)?;
         }
         Ok(true)
     })?;
@@ -215,10 +227,15 @@ fn manifest(dir: &Path, source: bool, mut contents: Option<&mut Sha256>) -> io::
             data.update([u8::from(meta.is_dir())]);
             if meta.is_file() {
                 data.update(file_digest(path, meta)?);
+            } else if !source {
+                crate::swap::sync_dir(path)?;
             }
         }
         Ok(true)
     })?;
+    if !source && contents.is_some() {
+        crate::swap::sync_dir(dir)?;
+    }
     Ok(hash.finalize().into())
 }
 

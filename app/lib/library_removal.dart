@@ -5,19 +5,21 @@ ButtonStyle _destructiveStyle(BuildContext context) => ButtonStyle.from(
   foregroundColor: context.colorScheme.onErrorContainer,
 );
 
-extension _InstanceTrash on _LibraryState {
-  Future<T?> _readTrash<T>(Future<T> Function() read) async {
-    T? value;
+extension _InstanceRemoval on _LibraryState {
+  Future<RemovalPreview?> _previewRemoval(String id, [String? target]) async {
+    RemovalPreview? value;
     await run(() async {
-      value = await read();
+      value = await previewInstanceRemoval(
+        preview: _preview,
+        id: id,
+        target: target,
+      );
     });
     return value;
   }
 
-  Future<void> trashInstance(Instance row) async {
-    final initial = await _readTrash(
-      () => previewInstanceRemoval(preview: _preview, id: row.id),
-    );
+  Future<void> deleteInstance(Instance row) async {
+    final initial = await _previewRemoval(row.id);
     if (!mounted || !widget.visible || !archived || initial == null) return;
     var review = initial;
     String? destination;
@@ -38,13 +40,7 @@ extension _InstanceTrash on _LibraryState {
       if (target == null || !mounted) return;
       destination = choices[target];
       // The fingerprint includes the selected destination and the world inventory.
-      final next = await _readTrash(
-        () => previewInstanceRemoval(
-          preview: _preview,
-          id: row.id,
-          target: target,
-        ),
-      );
+      final next = await _previewRemoval(row.id, target);
       if (!mounted || !widget.visible || !archived || next == null) return;
       review = next;
     }
@@ -54,76 +50,28 @@ extension _InstanceTrash on _LibraryState {
     );
     if (confirmed == null ||
         !mounted ||
+        !widget.visible ||
+        !archived ||
         widget.locked ||
         !widget.rows.contains(row)) {
       return;
     }
     await run(() async {
-      await pendingWrites.run(
-        () => confirmInstanceRemoval(
-          preview: _preview,
-          id: row.id,
-          target: review.target,
-          fingerprint: review.fingerprint,
-          confirmedPrivate: confirmed,
-        ),
-      );
-      if (mounted) await widget.onChange();
-    });
-  }
-
-  Future<void> showTrash() async {
-    final entries = await _readTrash(() => removedInstances(preview: _preview));
-    if (!mounted || !widget.visible || !archived || entries == null) return;
-    final entry = await showAppDialog<RemovalReceipt>(
-      context: context,
-      child: AlertDialog(
-        title: t.library.trash,
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(t.common.close),
+      try {
+        await pendingWrites.run(
+          () => deleteArchivedInstance(
+            preview: _preview,
+            id: row.id,
+            target: review.target,
+            fingerprint: review.fingerprint,
+            confirmedPrivate: confirmed,
           ),
-        ],
-        child: entries.isEmpty
-            ? Text(t.library.emptyTrash)
-            : SizedBox(
-                width: 440,
-                child: ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: entries.length,
-                  itemBuilder: (_, i) {
-                    final item = entries[i];
-                    return ListRow(
-                      leading: const GlyphIcon(Tabler.box, size: 20),
-                      title: TooltipLabel(item.preview.name, maxLines: 1),
-                      subtitle: item.preview.worlds.isEmpty
-                          ? null
-                          : TooltipLabel(
-                              item.preview.worlds
-                                  .map((w) => w.name)
-                                  .join(t.common.listSeparator),
-                              maxLines: 2,
-                            ),
-                      trailing: TextButton(
-                        onPressed: () => Navigator.pop(context, item),
-                        child: Text(t.library.restoreArchive),
-                      ),
-                    );
-                  },
-                ),
-              ),
-      ),
-    );
-    if (entry == null || !mounted || widget.locked) return;
-    await run(() async {
-      await pendingWrites.run(
-        () => restoreRemovedInstance(
-          preview: _preview,
-          removalId: entry.removalId,
-        ),
-      );
-      if (mounted) await widget.onChange();
+        );
+      } finally {
+        // A failed rollback can also leave a recoverable held record.
+        archiveMerged = false;
+        if (mounted) await widget.onChange();
+      }
     });
   }
 }
@@ -146,7 +94,7 @@ class _RemovalReviewState extends State<_RemovalReview> {
     final private = worlds.where((world) => !world.independent);
     final ready = confirmed.length == private.length;
     return AlertDialog(
-      title: t.library.trashReview(name: widget.review.name),
+      title: t.library.deleteReview(name: widget.review.name),
       destructive: true,
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 20),
       actions: [
@@ -159,7 +107,7 @@ class _RemovalReviewState extends State<_RemovalReview> {
           onPressed: ready
               ? () => Navigator.pop(context, confirmed.toList())
               : null,
-          child: Text(t.library.moveToTrash),
+          child: Text(t.library.deletePermanently),
         ),
       ],
       child: Column(
@@ -167,7 +115,7 @@ class _RemovalReviewState extends State<_RemovalReview> {
         mainAxisSize: MainAxisSize.min,
         spacing: 8,
         children: [
-          notice(t.library.trashNotice),
+          notice(t.library.deleteNotice),
           if (widget.destination case final name?) ...[
             notice(t.library.independentCopies(name: name)),
             for (final world in worlds.where((w) => w.independent))

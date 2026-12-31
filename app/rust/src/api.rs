@@ -920,17 +920,9 @@ pub struct RemovalPreview {
     pub fingerprint: String,
 }
 
-pub struct MigratedWorld {
-    pub source_id: String,
-    pub id: String,
-    pub folder: String,
-    pub sha256: String,
-}
-
-pub struct RemovalReceipt {
-    pub removal_id: String,
-    pub preview: RemovalPreview,
-    pub copies: Vec<MigratedWorld>,
+pub struct ArchiveMerge {
+    pub changed: bool,
+    pub blocked: Vec<String>,
 }
 
 fn removal_preview(p: removal::Preview) -> RemovalPreview {
@@ -952,21 +944,9 @@ fn removal_preview(p: removal::Preview) -> RemovalPreview {
     }
 }
 
-fn receipt(r: removal::Receipt) -> RemovalReceipt {
-    RemovalReceipt {
-        removal_id: r.removal_id,
-        preview: removal_preview(r.preview),
-        copies: r
-            .copies
-            .into_iter()
-            .map(|w| MigratedWorld {
-                source_id: w.source_id,
-                id: w.id,
-                folder: w.folder,
-                sha256: w.sha256,
-            })
-            .collect(),
-    }
+pub fn merge_instance_archive(preview: bool) -> Result<ArchiveMerge, String> {
+    let (changed, blocked) = removal::merge_archive(&data(preview)?)?;
+    Ok(ArchiveMerge { changed, blocked })
 }
 
 pub fn preview_instance_removal(
@@ -977,35 +957,20 @@ pub fn preview_instance_removal(
     removal::preview(&data(preview)?, &id, target.as_deref()).map(removal_preview)
 }
 
-pub fn confirm_instance_removal(
+pub fn delete_archived_instance(
     preview: bool,
     id: String,
     target: Option<String>,
     fingerprint: String,
     confirmed_private: Vec<String>,
-) -> Result<RemovalReceipt, String> {
-    removal::confirm(
+) -> Result<(), String> {
+    removal::delete(
         &data(preview)?,
         &id,
         target.as_deref(),
         &fingerprint,
         &confirmed_private,
     )
-    .map(receipt)
-}
-
-pub fn removed_instances(preview: bool) -> Result<Vec<RemovalReceipt>, String> {
-    Ok(removal::removed(&data(preview)?)?
-        .into_iter()
-        .map(receipt)
-        .collect())
-}
-
-pub fn restore_removed_instance(
-    preview: bool,
-    removal_id: String,
-) -> Result<RemovalReceipt, String> {
-    removal::restore(&data(preview)?, &removal_id).map(receipt)
 }
 
 pub fn backup_world_external(

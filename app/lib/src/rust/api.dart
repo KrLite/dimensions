@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `active_instances`, `archive_instances`, `archive_result`, `branch_loader`, `continue_view`, `data`, `game`, `instance`, `launch_mode`, `local_packs`, `migration_review`, `mod_game`, `mod_plan`, `navigation_resources`, `offline_appearance`, `operation_failure`, `ordinary_instances`, `page`, `parse_navigation`, `probe_sessions`, `profiles`, `projects`, `read_library`, `receipt`, `releases`, `removal_preview`, `run`, `sample`, `selected_loader`, `server_entry`, `session_report`, `settings_view`, `skin_path`, `transfer`, `world_game`, `world_target`
+// These functions are ignored because they are not marked as `pub`: `active_instances`, `archive_instances`, `archive_result`, `branch_loader`, `continue_view`, `data`, `game`, `instance`, `launch_mode`, `local_packs`, `migration_review`, `mod_game`, `mod_plan`, `navigation_resources`, `offline_appearance`, `operation_failure`, `ordinary_instances`, `page`, `parse_navigation`, `probe_sessions`, `profiles`, `projects`, `read_library`, `releases`, `removal_preview`, `run`, `sample`, `selected_loader`, `server_entry`, `session_report`, `settings_view`, `skin_path`, `transfer`, `world_game`, `world_target`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Meter`, `NavigationRequest`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `eq`
 
@@ -233,6 +233,9 @@ Future<ContinueTarget> revalidateContinue({
   target: target,
 );
 
+Future<ArchiveMerge> mergeInstanceArchive({required bool preview}) =>
+    RustLib.instance.api.crateApiMergeInstanceArchive(preview: preview);
+
 Future<RemovalPreview> previewInstanceRemoval({
   required bool preview,
   required String id,
@@ -243,29 +246,18 @@ Future<RemovalPreview> previewInstanceRemoval({
   target: target,
 );
 
-Future<RemovalReceipt> confirmInstanceRemoval({
+Future<void> deleteArchivedInstance({
   required bool preview,
   required String id,
   String? target,
   required String fingerprint,
   required List<String> confirmedPrivate,
-}) => RustLib.instance.api.crateApiConfirmInstanceRemoval(
+}) => RustLib.instance.api.crateApiDeleteArchivedInstance(
   preview: preview,
   id: id,
   target: target,
   fingerprint: fingerprint,
   confirmedPrivate: confirmedPrivate,
-);
-
-Future<List<RemovalReceipt>> removedInstances({required bool preview}) =>
-    RustLib.instance.api.crateApiRemovedInstances(preview: preview);
-
-Future<RemovalReceipt> restoreRemovedInstance({
-  required bool preview,
-  required String removalId,
-}) => RustLib.instance.api.crateApiRestoreRemovedInstance(
-  preview: preview,
-  removalId: removalId,
 );
 
 Future<String> backupWorldExternal({
@@ -1197,6 +1189,24 @@ class AppSettingsPatch {
           motion == other.motion &&
           memoryMb == other.memoryMb &&
           javaRuntimes == other.javaRuntimes;
+}
+
+class ArchiveMerge {
+  final bool changed;
+  final List<String> blocked;
+
+  const ArchiveMerge({required this.changed, required this.blocked});
+
+  @override
+  int get hashCode => changed.hashCode ^ blocked.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ArchiveMerge &&
+          runtimeType == other.runtimeType &&
+          changed == other.changed &&
+          blocked == other.blocked;
 }
 
 class BranchChange {
@@ -2137,34 +2147,6 @@ class LocalPack {
           bytes == other.bytes;
 }
 
-class MigratedWorld {
-  final String sourceId;
-  final String id;
-  final String folder;
-  final String sha256;
-
-  const MigratedWorld({
-    required this.sourceId,
-    required this.id,
-    required this.folder,
-    required this.sha256,
-  });
-
-  @override
-  int get hashCode =>
-      sourceId.hashCode ^ id.hashCode ^ folder.hashCode ^ sha256.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is MigratedWorld &&
-          runtimeType == other.runtimeType &&
-          sourceId == other.sourceId &&
-          id == other.id &&
-          folder == other.folder &&
-          sha256 == other.sha256;
-}
-
 class MigrationReview {
   final String fingerprint;
   final String name;
@@ -2829,30 +2811,6 @@ class RemovalPreview {
           target == other.target &&
           worlds == other.worlds &&
           fingerprint == other.fingerprint;
-}
-
-class RemovalReceipt {
-  final String removalId;
-  final RemovalPreview preview;
-  final List<MigratedWorld> copies;
-
-  const RemovalReceipt({
-    required this.removalId,
-    required this.preview,
-    required this.copies,
-  });
-
-  @override
-  int get hashCode => removalId.hashCode ^ preview.hashCode ^ copies.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is RemovalReceipt &&
-          runtimeType == other.runtimeType &&
-          removalId == other.removalId &&
-          preview == other.preview &&
-          copies == other.copies;
 }
 
 class RemovalWorld {

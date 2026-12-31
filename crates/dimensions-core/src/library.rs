@@ -1230,9 +1230,7 @@ mod tests {
         batch_archive(root, std::slice::from_ref(&row.id), true).unwrap();
         let plan = crate::removal::preview(dir.path(), &row.id, None).unwrap();
         fs::create_dir(root.join(".pin-order")).unwrap();
-        assert!(
-            crate::removal::confirm(dir.path(), &row.id, None, &plan.fingerprint, &[]).is_err()
-        );
+        assert!(crate::removal::delete(dir.path(), &row.id, None, &plan.fingerprint, &[]).is_err());
         assert!(root.join(format!("{}.json", row.id)).is_file());
         assert!(crate::removal::removed(dir.path()).unwrap().is_empty());
     }

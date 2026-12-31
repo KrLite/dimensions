@@ -77,6 +77,30 @@ void main() {
       );
       await batchArchive(preview: true, ids: [source.id], archived: false);
       expect((await branchSource(preview: true, id: branch.id))?.id, source.id);
+      await batchArchive(preview: true, ids: [source.id], archived: true);
+      final plan = await previewInstanceRemoval(preview: true, id: source.id);
+      expect(plan.worlds, isEmpty);
+      await deleteArchivedInstance(
+        preview: true,
+        id: source.id,
+        fingerprint: plan.fingerprint,
+        confirmedPrivate: const [],
+      );
+      expect(await Directory('$games/${source.id}').exists(), isFalse);
+      final merge = await mergeInstanceArchive(preview: true);
+      expect(merge.changed, isFalse);
+      expect(merge.blocked, isEmpty);
+      final remaining = await listInstances(preview: true);
+      expect(remaining.map((r) => r.id), isNot(contains(source.id)));
+      expect(await branchSource(preview: true, id: branch.id), isNull);
+      expect(
+        (await listPacks(
+          preview: true,
+          id: branch.id,
+          shaders: false,
+        )).single.name,
+        'Forest',
+      );
       return;
     }
     if (env['DIMENSIONS_PHASE'] == 'create') {

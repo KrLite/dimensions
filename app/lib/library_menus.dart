@@ -93,9 +93,9 @@ extension _LibraryMenus on _LibraryState {
           () => setArchived([row.id], false),
         ),
         item(
-          t.library.moveToTrash,
+          t.library.deletePermanently,
           Tabler.trash,
-          () => trashInstance(row),
+          () => deleteInstance(row),
           separate: true,
           danger: true,
         ),

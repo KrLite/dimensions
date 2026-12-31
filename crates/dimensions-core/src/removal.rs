@@ -1,4 +1,4 @@
-//! Recoverable removal of archived, ordinary instances. Pass the data root, not
+//! Permanent deletion of archived, ordinary instances. Pass the data root, not
 //! `instances/`. These operations take the storage lock themselves; do not wrap
 //! them in another storage guard. Run the scans and copies off the UI thread.
 use crate::{library, migration, preferences, world_index, worlds};
@@ -14,7 +14,7 @@ use std::{
 mod pending;
 mod quarantine;
 mod scan;
-pub use quarantine::{removed, restore};
+pub use quarantine::{merge_archive, removed, restore};
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct World {
@@ -147,6 +147,7 @@ struct Review {
     preview: Preview,
     target: Option<library::Instance>,
     record_hash: [u8; 32],
+    cover: Option<[u8; 32]>,
     inventory: [u8; 32],
     // Keep native locks until the review is consumed. worlds::copy must acquire
     // its own locks; do not double-open a POSIX session.lock in this process.
@@ -159,6 +160,10 @@ fn review(root: &Path, games: &Path, id: &str, target: Option<&str>) -> Result<R
     scan::field(&mut hash, games.as_os_str().as_encoded_bytes());
     let record_hash = scan::record(&root.join("instances"), id).map_err(message)?;
     hash.update(record_hash);
+    let cover = scan::cover(&root.join("covers").join(id)).map_err(message)?;
+    if let Some(stamp) = cover {
+        hash.update(stamp);
+    }
     let target = target.map(|dest| instance(root, dest, false)).transpose()?;
     if let Some(dest) = &target {
         hash.update(scan::record(&root.join("instances"), &dest.id).map_err(message)?);
@@ -189,6 +194,7 @@ fn review(root: &Path, games: &Path, id: &str, target: Option<&str>) -> Result<R
     hash.update(inventory);
     Ok(Review {
         record_hash,
+        cover,
         inventory,
         preview: Preview {
             instance_id: source.id,
@@ -241,6 +247,10 @@ fn migrate(
     for world in preview.worlds.iter().filter(|w| w.independent) {
         pending.push(pending::publish(&game, &to, world)?);
     }
+    // The copy is becoming the only surviving world. Persist its published
+    // path as well as the files and subdirectories verified during staging.
+    crate::swap::sync_dir(&saves).map_err(message)?;
+    crate::swap::sync_dir(&to).map_err(message)?;
     let entries = world_index::list(root, std::slice::from_ref(dest))?;
     let mut verified = Vec::with_capacity(pending.len());
     // configure takes its own target game lock under the index lock. We still
@@ -268,18 +278,58 @@ fn migrate(
             snapshot,
         });
     }
+    crate::swap::sync_dir(root).map_err(message)?;
     *guard = idle(root, &to, &dest.id)?;
     Ok(verified)
 }
 
+/// Permanently delete the reviewed record and game, including its backups.
 /// Confirm exactly the private world IDs shown in the preview. Independent
-/// worlds are new, separately owned copies, never a change of storage in place.
-pub fn confirm(
+/// worlds must have verified, separately owned copies at the chosen destination.
+pub fn delete(
     root: &Path,
     id: &str,
     target: Option<&str>,
     fingerprint: &str,
     confirmed_private: &[String],
+) -> Result<(), String> {
+    remove(
+        root,
+        id,
+        target,
+        fingerprint,
+        confirmed_private,
+        quarantine::Disposition::Delete,
+    )
+    .map(drop)
+}
+
+// Produce a pre-deletion-format removal for migration and recovery tests.
+#[cfg(test)]
+pub(crate) fn confirm(
+    root: &Path,
+    id: &str,
+    target: Option<&str>,
+    fingerprint: &str,
+    confirmed_private: &[String],
+) -> Result<Receipt, String> {
+    remove(
+        root,
+        id,
+        target,
+        fingerprint,
+        confirmed_private,
+        quarantine::Disposition::Legacy,
+    )
+}
+
+fn remove(
+    root: &Path,
+    id: &str,
+    target: Option<&str>,
+    fingerprint: &str,
+    confirmed_private: &[String],
+    disposition: quarantine::Disposition,
 ) -> Result<Receipt, String> {
     let _storage = storage(root, true)?;
     let games = games(root)?;
@@ -330,6 +380,10 @@ pub fn confirm(
     {
         let entries = world_index::list(root, std::slice::from_ref(dest))?;
         let saves = games.join(&dest.id).join("saves");
+        // Persist both the published names and the ownership index before
+        // retiring the only other copy, even on separate storage volumes.
+        crate::swap::sync_dir(&saves).map_err(message)?;
+        crate::swap::sync_dir(root).map_err(message)?;
         for Verified { copy, snapshot } in verified {
             if !entries.iter().any(|e| {
                 e.id == copy.id
@@ -343,7 +397,8 @@ pub fn confirm(
             copies.push(copy);
         }
     }
-    let receipt = quarantine::store(root, &games, current, copies)?;
+    crate::operation::commit()?;
+    let receipt = quarantine::store(root, &games, current, copies, disposition)?;
     if let Some(dest) = target {
         let to = games.join(dest);
         for copy in &receipt.copies {

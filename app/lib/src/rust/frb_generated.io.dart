@@ -45,6 +45,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppSettingsPatch dco_decode_app_settings_patch(dynamic raw);
 
   @protected
+  ArchiveMerge dco_decode_archive_merge(dynamic raw);
+
+  @protected
   bool dco_decode_bool(dynamic raw);
 
   @protected
@@ -219,9 +222,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<LocalPack> dco_decode_list_local_pack(dynamic raw);
 
   @protected
-  List<MigratedWorld> dco_decode_list_migrated_world(dynamic raw);
-
-  @protected
   List<ModIssue> dco_decode_list_mod_issue(dynamic raw);
 
   @protected
@@ -255,9 +255,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RecentProject> dco_decode_list_recent_project(dynamic raw);
 
   @protected
-  List<RemovalReceipt> dco_decode_list_removal_receipt(dynamic raw);
-
-  @protected
   List<RemovalWorld> dco_decode_list_removal_world(dynamic raw);
 
   @protected
@@ -274,9 +271,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LocalPack dco_decode_local_pack(dynamic raw);
-
-  @protected
-  MigratedWorld dco_decode_migrated_world(dynamic raw);
 
   @protected
   MigrationReview dco_decode_migration_review(dynamic raw);
@@ -377,9 +371,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RemovalPreview dco_decode_removal_preview(dynamic raw);
 
   @protected
-  RemovalReceipt dco_decode_removal_receipt(dynamic raw);
-
-  @protected
   RemovalWorld dco_decode_removal_world(dynamic raw);
 
   @protected
@@ -456,6 +447,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AppSettingsPatch sse_decode_app_settings_patch(SseDeserializer deserializer);
+
+  @protected
+  ArchiveMerge sse_decode_archive_merge(SseDeserializer deserializer);
 
   @protected
   bool sse_decode_bool(SseDeserializer deserializer);
@@ -666,11 +660,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<LocalPack> sse_decode_list_local_pack(SseDeserializer deserializer);
 
   @protected
-  List<MigratedWorld> sse_decode_list_migrated_world(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   List<ModIssue> sse_decode_list_mod_issue(SseDeserializer deserializer);
 
   @protected
@@ -706,11 +695,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  List<RemovalReceipt> sse_decode_list_removal_receipt(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   List<RemovalWorld> sse_decode_list_removal_world(
     SseDeserializer deserializer,
   );
@@ -733,9 +717,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LocalPack sse_decode_local_pack(SseDeserializer deserializer);
-
-  @protected
-  MigratedWorld sse_decode_migrated_world(SseDeserializer deserializer);
 
   @protected
   MigrationReview sse_decode_migration_review(SseDeserializer deserializer);
@@ -844,9 +825,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RemovalPreview sse_decode_removal_preview(SseDeserializer deserializer);
 
   @protected
-  RemovalReceipt sse_decode_removal_receipt(SseDeserializer deserializer);
-
-  @protected
   RemovalWorld sse_decode_removal_world(SseDeserializer deserializer);
 
   @protected
@@ -932,6 +910,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     AppSettingsPatch self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_archive_merge(ArchiveMerge self, SseSerializer serializer);
 
   @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
@@ -1204,12 +1185,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_list_migrated_world(
-    List<MigratedWorld> self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_list_mod_issue(List<ModIssue> self, SseSerializer serializer);
 
   @protected
@@ -1258,12 +1233,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_list_removal_receipt(
-    List<RemovalReceipt> self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_list_removal_world(
     List<RemovalWorld> self,
     SseSerializer serializer,
@@ -1292,9 +1261,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_local_pack(LocalPack self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_migrated_world(MigratedWorld self, SseSerializer serializer);
 
   @protected
   void sse_encode_migration_review(
@@ -1419,12 +1385,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_removal_preview(
     RemovalPreview self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_removal_receipt(
-    RemovalReceipt self,
     SseSerializer serializer,
   );
 

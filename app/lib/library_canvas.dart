@@ -9,18 +9,11 @@ class _LibraryToolbar extends StatelessWidget {
     required VoidCallback toggleArchive,
     required bool selecting,
     required VoidCallback? toggleSelect,
-    required VoidCallback? trash,
   }) => _LibraryToolbar(
     sections: sections,
     grid: grid,
     toggleGrid: toggleGrid,
     buttons: [
-      if (trash != null)
-        IconButton(
-          tooltip: t.library.trash,
-          icon: const GlyphIcon(Tabler.trash, size: 20),
-          onPressed: trash,
-        ),
       IconButton(
         tooltip: archived ? t.common.allInstances : t.library.archived,
         icon: GlyphIcon(archived ? Tabler.arrowLeft : Tabler.archive, size: 20),

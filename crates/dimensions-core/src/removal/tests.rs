@@ -40,7 +40,17 @@ fn entries(root: &Path) -> Vec<world_index::Entry> {
     world_index::list(root, &library::list(&root.join("instances")).unwrap()).unwrap()
 }
 
-fn apply(root: &Path, plan: &Preview, private: &[String]) -> Result<Receipt, String> {
+fn apply(root: &Path, plan: &Preview, private: &[String]) -> Result<(), String> {
+    delete(
+        root,
+        &plan.instance_id,
+        plan.target.as_deref(),
+        &plan.fingerprint,
+        private,
+    )
+}
+
+fn legacy(root: &Path, plan: &Preview, private: &[String]) -> Receipt {
     confirm(
         root,
         &plan.instance_id,
@@ -48,6 +58,118 @@ fn apply(root: &Path, plan: &Preview, private: &[String]) -> Result<Receipt, Str
         &plan.fingerprint,
         private,
     )
+    .unwrap()
+}
+
+#[test]
+fn delete_erases_the_record_game_and_backups_but_keeps_verified_copies() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let id = create(root, Loader::Vanilla);
+    let target = create(root, Loader::Vanilla);
+    save(root, &id, "River");
+    save(root, &id, "Private");
+    let private = entries(root)
+        .into_iter()
+        .find(|w| w.folder == "Private")
+        .unwrap();
+    world_index::configure(root, &private.id, false, None).unwrap();
+    let games = games(root).unwrap();
+    let game = games.join(&id);
+    fs::create_dir_all(game.join("backups/old")).unwrap();
+    fs::write(game.join("backups/old/level.dat"), b"damaged backup").unwrap();
+    fs::write(game.join("options.txt"), b"settings").unwrap();
+    let other = save(root, &target, "River");
+    fs::write(other.join("region/r.0.0.mca"), b"other").unwrap();
+    archive(root, &id, true);
+    let plan = preview(root, &id, Some(&target)).unwrap();
+    assert!(apply(root, &plan, &[]).is_err());
+    assert!(record(root, &id).exists() && game.join("backups/old/level.dat").is_file());
+    apply(root, &plan, &[private.id]).unwrap();
+
+    assert!(!record(root, &id).exists());
+    assert!(
+        fs::read_dir(&games)
+            .unwrap()
+            .all(|entry| entry.unwrap().file_name() == target.as_str())
+    );
+    assert!(
+        fs::read_dir(root.join("instances/.removed"))
+            .unwrap()
+            .next()
+            .is_none()
+    );
+    assert!(removed(root).unwrap().is_empty());
+    assert_eq!(fs::read(other.join("region/r.0.0.mca")).unwrap(), b"other");
+    let active = entries(root);
+    assert_eq!(active.len(), 2);
+    let copy = active.iter().find(|w| w.folder == "River (2)").unwrap();
+    assert!(copy.independent && copy.default_instance.as_ref() == Some(&target));
+    assert!(plan.worlds.iter().all(|w| w.id != copy.id));
+    assert_eq!(
+        fs::read(other.with_file_name(&copy.folder).join("region/r.0.0.mca")).unwrap(),
+        b"original"
+    );
+}
+
+#[test]
+fn deleting_an_unlaunched_instance_leaves_legacy_removals_recoverable() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let old = create(root, Loader::Vanilla);
+    archive(root, &old, true);
+    let held = legacy(root, &preview(root, &old, None).unwrap(), &[]);
+    let id = create(root, Loader::Vanilla);
+    archive(root, &id, true);
+    apply(root, &preview(root, &id, None).unwrap(), &[]).unwrap();
+    assert!(!record(root, &id).exists() && !root.join("games").exists());
+    assert_eq!(removed(root).unwrap(), std::slice::from_ref(&held));
+    restore(root, &held.removal_id).unwrap();
+    assert!(instance(root, &old, true).is_ok());
+    assert!(!record(root, &id).exists());
+}
+
+#[test]
+fn interrupted_erase_is_never_offered_for_restore_or_archive_migration() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let id = create(root, Loader::Fabric("0.20.1".into()));
+    save(root, &id, "River");
+    archive(root, &id, true);
+    let plan = preview(root, &id, None).unwrap();
+    let held = legacy(root, &plan, std::slice::from_ref(&plan.worlds[0].id));
+    assert_eq!(removed(root).unwrap(), std::slice::from_ref(&held));
+    let dir = root.join("instances/.removed").join(&held.removal_id);
+    let retired = quarantine::commit(&dir, &held.removal_id).unwrap();
+    let hidden = games(root)
+        .unwrap()
+        .join(format!(".removed-{}", held.removal_id));
+    fs::remove_file(hidden.join("saves/River/level.dat")).unwrap();
+
+    assert!(removed(root).unwrap().is_empty());
+    assert!(restore(root, &held.removal_id).is_err());
+    assert_eq!(merge_archive(root).unwrap(), (false, vec![]));
+    assert!(!record(root, &id).exists() && !games(root).unwrap().join(&id).exists());
+    assert!(retired.join("receipt.json").is_file());
+    assert_eq!(
+        fs::read(hidden.join("saves/River/region/r.0.0.mca")).unwrap(),
+        b"original"
+    );
+}
+
+#[test]
+fn replacing_even_an_empty_game_invalidates_the_review() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let id = create(root, Loader::Vanilla);
+    let game = games(root).unwrap().join(&id);
+    fs::create_dir_all(&game).unwrap();
+    archive(root, &id, true);
+    let plan = preview(root, &id, None).unwrap();
+    fs::rename(&game, root.join("original")).unwrap();
+    fs::create_dir(&game).unwrap();
+    assert!(apply(root, &plan, &[]).is_err());
+    assert!(record(root, &id).is_file() && game.is_dir());
 }
 
 #[test]
@@ -89,9 +211,9 @@ fn mixed_ownership_collision_and_restore_preserve_the_entire_original_and_later_
     let plan = preview(root, &id, Some(&other)).unwrap();
     assert!(apply(root, &plan, &[]).is_err());
     assert!(apply(root, &plan, std::slice::from_ref(&source.id)).is_err());
-    assert!(confirm(root, &id, Some(&other), &initial.fingerprint, consent).is_err());
+    assert!(delete(root, &id, Some(&other), &initial.fingerprint, consent).is_err());
     assert_eq!(entries(root).len(), 1);
-    let receipt = apply(root, &plan, consent).unwrap();
+    let receipt = legacy(root, &plan, consent);
     assert_eq!(receipt.copies.len(), 1);
     let copy = &receipt.copies[0];
     assert_eq!(copy.source_id, source.id);
@@ -150,18 +272,21 @@ fn mixed_ownership_collision_and_restore_preserve_the_entire_original_and_later_
 }
 
 #[test]
-fn preview_and_removal_do_not_recover_or_quarantine_a_partial_mod_set() {
+fn preview_and_deletion_leave_interrupted_projections_and_mod_changes_alone() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let id = create(root, Loader::Fabric("0.20.1".into()));
     let dir = runtime::game_dir(root, &id).unwrap();
     archive(root, &id, true);
     let plan = preview(root, &id, None).unwrap();
-    let journal = dir.join(".dimensions-mod-intent.json");
-    fs::write(&journal, b"{pending").unwrap();
-    assert!(preview(root, &id, None).is_err());
-    assert!(apply(root, &plan, &[]).is_err());
-    assert_eq!(fs::read(journal).unwrap(), b"{pending");
+    for marker in [".dimensions-active-run.json", ".dimensions-mod-intent.json"] {
+        let journal = dir.join(marker);
+        fs::write(&journal, b"{pending").unwrap();
+        assert!(preview(root, &id, None).is_err());
+        assert!(apply(root, &plan, &[]).is_err());
+        assert_eq!(fs::read(&journal).unwrap(), b"{pending");
+        fs::remove_file(journal).unwrap();
+    }
     assert!(!dir.join(".mods.lock").exists());
     assert!(record(root, &id).is_file());
 }
@@ -334,15 +459,14 @@ fn failed_backup_copy_or_index_publication_keeps_the_original() {
     let published = entries(root).pop().unwrap();
     fs::remove_dir(root.join(".world-index.lock")).unwrap();
     let retry = preview(root, &id, Some(&target)).unwrap();
-    let receipt = apply(root, &retry, &[]).unwrap();
-    assert_eq!(receipt.copies.len(), 1);
-    assert_eq!(receipt.copies[0].id, published.id);
-    assert_eq!(receipt.copies[0].folder, "Play");
+    apply(root, &retry, &[]).unwrap();
     let active = entries(root);
     assert_eq!(active.len(), 1);
+    assert_eq!(active[0].id, published.id);
+    assert_eq!(active[0].folder, "Play");
     assert_eq!(active[0].default_instance.as_ref(), Some(&target));
     assert_eq!(fs::read_dir(dest.join("saves")).unwrap().count(), 1);
-    assert_eq!(removed(root).unwrap(), [receipt]);
+    assert!(removed(root).unwrap().is_empty());
 }
 
 #[test]
@@ -406,8 +530,8 @@ fn retry_after_failed_quarantine_does_not_reset_later_ownership() {
     assert!(!current[0].independent && current[0].default_instance.is_none());
     assert!(record(root, &id).is_file());
     world_index::configure(root, &copy.id, true, Some(target)).unwrap();
-    let receipt = apply(root, &plan, &[]).unwrap();
-    assert_eq!(receipt.copies[0].id, copy.id);
+    apply(root, &plan, &[]).unwrap();
+    assert_eq!(entries(root).pop().unwrap().id, copy.id);
 }
 
 #[test]
@@ -437,10 +561,7 @@ fn retry_resumes_each_copy_across_publication_and_name_collisions() {
     // Simulate interruption after journaling the second world but before its rename.
     let stage = dest.join(format!(".removal-{}", plan.worlds[1].id));
     fs::rename(saves.join("Two"), stage.join("saves/Two")).unwrap();
-    let receipt = apply(root, &plan, &[]).unwrap();
-    assert_eq!(receipt.copies.len(), 2);
-    assert_eq!(receipt.copies[0].folder, "One (3)");
-    assert_eq!(receipt.copies[1].folder, "Two");
+    apply(root, &plan, &[]).unwrap();
     assert_eq!(
         quarantine::directory_id(&saves.join("One (3)")).unwrap(),
         Some(first)
@@ -478,13 +599,100 @@ fn a_save_arriving_at_rename_rolls_back_both_moves() {
     archive(root, &id, true);
     let before = review(root, &root.join("games"), &id, None).unwrap();
     let late = save(root, &id, "Late");
-    assert!(quarantine::store(root, &root.join("games"), before, vec![]).is_err());
+    assert!(
+        quarantine::store(
+            root,
+            &root.join("games"),
+            before,
+            vec![],
+            quarantine::Disposition::Delete
+        )
+        .is_err()
+    );
     assert!(game.is_dir() && record(root, &id).is_file());
     assert_eq!(
         fs::read(late.join("region/r.0.0.mca")).unwrap(),
         b"original"
     );
     assert!(removed(root).unwrap().is_empty());
+}
+
+#[test]
+fn permanent_deletion_rechecks_and_removes_only_the_reviewed_cover() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let id = create(root, Loader::Vanilla);
+    let other = create(root, Loader::Vanilla);
+    let covers = root.join("covers");
+    fs::create_dir(&covers).unwrap();
+    fs::write(covers.join(&id), b"first").unwrap();
+    fs::write(covers.join(&other), b"keep").unwrap();
+    archive(root, &id, true);
+    let plan = preview(root, &id, None).unwrap();
+    fs::write(covers.join(&id), b"replacement").unwrap();
+    assert!(delete(root, &id, None, &plan.fingerprint, &[]).is_err());
+    assert_eq!(fs::read(covers.join(&id)).unwrap(), b"replacement");
+    let plan = preview(root, &id, None).unwrap();
+    delete(root, &id, None, &plan.fingerprint, &[]).unwrap();
+    assert!(!covers.join(&id).exists());
+    assert_eq!(fs::read(covers.join(&other)).unwrap(), b"keep");
+}
+
+#[test]
+fn merge_archive_isolates_conflicts_and_retries_without_reactivating_instances() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    assert_eq!(merge_archive(root).unwrap(), (false, vec![]));
+    assert!(!root.join("storage.lock").exists());
+    let held = |with_save| {
+        let id = create(root, Loader::Fabric("0.20.1".into()));
+        if with_save {
+            save(root, &id, "Valley");
+        }
+        archive(root, &id, true);
+        let plan = preview(root, &id, None).unwrap();
+        let private = plan.worlds.iter().map(|w| w.id.clone()).collect::<Vec<_>>();
+        legacy(root, &plan, &private)
+    };
+    let regular = held(true);
+    let metadata = held(false);
+    let conflict = held(true);
+    let broken = held(false);
+    let receipt = root
+        .join("instances/.removed")
+        .join(&broken.removal_id)
+        .join("receipt.json");
+    let original = fs::read(&receipt).unwrap();
+    fs::write(&receipt, b"broken").unwrap();
+    let occupied = games(root).unwrap().join(&conflict.preview.instance_id);
+    fs::create_dir(&occupied).unwrap();
+    fs::write(occupied.join("keep"), b"new").unwrap();
+    let (changed, blocked) = merge_archive(root).unwrap();
+    assert!(changed);
+    assert_eq!(
+        blocked,
+        [&broken.removal_id, &conflict.preview.name].map(String::as_str)
+    );
+    assert_eq!(fs::read(&receipt).unwrap(), b"broken");
+    assert_eq!(fs::read(occupied.join("keep")).unwrap(), b"new");
+    assert!(instance(root, &metadata.preview.instance_id, true).is_ok());
+    let region = |entry: &Receipt| {
+        games(root)
+            .unwrap()
+            .join(&entry.preview.instance_id)
+            .join("saves/Valley/region/r.0.0.mca")
+    };
+    assert_eq!(fs::read(region(&regular)).unwrap(), b"original");
+    fs::write(region(&regular), b"later").unwrap();
+    fs::rename(&occupied, root.join("other")).unwrap();
+    fs::write(receipt, original).unwrap();
+    assert_eq!(merge_archive(root).unwrap(), (true, vec![]));
+    assert_eq!(merge_archive(root).unwrap(), (false, vec![]));
+    assert_eq!(fs::read(region(&regular)).unwrap(), b"later");
+    assert_eq!(fs::read(region(&conflict)).unwrap(), b"original");
+    let rows = library::list(&root.join("instances")).unwrap();
+    assert_eq!(rows.len(), 4);
+    assert!(rows.iter().all(|row| row.archived));
 }
 
 #[test]
@@ -496,7 +704,7 @@ fn metadata_only_restore_does_not_create_games_or_overwrite_an_existing_record()
     let plan = preview(root, &id, None).unwrap();
     assert!(plan.worlds.is_empty());
     assert!(!root.join("storage.lock").exists());
-    let r = apply(root, &plan, &[]).unwrap();
+    let r = legacy(root, &plan, &[]);
     let live = record(root, &id);
     fs::write(&live, b"new record").unwrap();
     assert!(restore(root, &r.removal_id).is_err());
@@ -516,7 +724,7 @@ fn interrupted_restore_on_relocated_storage_only_accepts_the_original_directory(
     save(root, &id, "Mine");
     archive(root, &id, true);
     let plan = preview(root, &id, None).unwrap();
-    let r = apply(root, &plan, std::slice::from_ref(&plan.worlds[0].id)).unwrap();
+    let r = legacy(root, &plan, std::slice::from_ref(&plan.worlds[0].id));
     assert!(r.copies.is_empty());
     let new = root.join("relocated");
     preferences::save(
@@ -539,6 +747,36 @@ fn interrupted_restore_on_relocated_storage_only_accepts_the_original_directory(
         b"original"
     );
     assert!(instance(root, &id, true).is_ok());
+}
+
+#[cfg(unix)]
+#[test]
+fn links_inside_backups_or_at_the_staging_root_block_deletion() {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let id = create(root, Loader::Vanilla);
+    let other = create(root, Loader::Vanilla);
+    let unrelated = save(root, &other, "Keep");
+    let backups = games(root).unwrap().join(&id).join("backups/old");
+    fs::create_dir_all(&backups).unwrap();
+    archive(root, &id, true);
+    let plan = preview(root, &id, None).unwrap();
+    let link = backups.join("linked");
+    symlink(&unrelated, &link).unwrap();
+    assert!(preview(root, &id, None).is_err());
+    assert!(apply(root, &plan, &[]).is_err());
+    assert!(link.is_symlink());
+    fs::remove_file(link).unwrap();
+    let plan = preview(root, &id, None).unwrap();
+    let bin = root.join("instances/.removed");
+    symlink(&unrelated, &bin).unwrap();
+    assert!(apply(root, &plan, &[]).is_err());
+    assert!(bin.is_symlink() && backups.is_dir() && record(root, &id).is_file());
+    assert_eq!(
+        fs::read(unrelated.join("region/r.0.0.mca")).unwrap(),
+        b"original"
+    );
 }
 
 #[cfg(unix)]

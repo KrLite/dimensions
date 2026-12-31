@@ -141,7 +141,7 @@ pub(super) fn publish(game: &Path, to: &Path, world: &World) -> Result<Copy, Str
 }
 
 // A later failure may leave the index committed. Don't overwrite changes to
-// ownership on retry: confirm will check the current settings before removal.
+// ownership on retry: deletion checks the current settings before removal.
 pub(super) fn configure(
     root: &Path,
     to: &Path,
@@ -158,7 +158,7 @@ pub(super) fn configure(
     Ok(())
 }
 
-// The receipt now owns the record. Never recursively clean a pending directory
+// The source is no longer live. Never recursively clean a pending directory
 // or touch the published save, even if cleanup was interrupted.
 pub(super) fn finish(to: &Path, source_id: &str) {
     let dir = directory(to, source_id);

@@ -63,7 +63,7 @@ part 'branch.dart';
 part 'library_detail.dart';
 part 'inspector_summaries.dart';
 part 'library_workspace.dart';
-part 'library_trash.dart';
+part 'library_removal.dart';
 part 'library_groups.dart';
 part 'library_menus.dart';
 part 'library_canvas.dart';

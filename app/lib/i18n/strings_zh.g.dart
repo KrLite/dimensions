@@ -686,26 +686,22 @@ class _Translations$library$zh implements Translations$library$en {
   @override
   String get unpinFromHome => '取消固定到首页';
   @override
-  String get trash => '实例回收站';
+  String archiveBlocked({required String names}) =>
+      '以下实例未能移至“已归档”：${names}。原文件已保留，请重新打开“已归档”重试。';
   @override
-  String get emptyTrash => '回收站为空';
+  String get deletePermanently => '永久删除';
   @override
-  String get moveToTrash => '移到回收站';
+  String deleteReview({required String name}) => '永久删除“${name}”？';
   @override
-  String trashReview({required String name}) => '将“${name}”移到回收站？';
+  String get deleteNotice => '实例及其目录内的所有文件（包括本地备份和截图）都将删除，且无法恢复。';
   @override
-  String get trashNotice => '实例及其文件仍占用磁盘空间，可从回收站恢复到已归档列表。';
+  String get privateWorlds => '请逐一勾选，确认删除以下私有世界。';
   @override
-  String get privateWorlds => '请逐一确认随实例移入回收站的存档。';
-  @override
-  String independentCopies({required String name}) =>
-      '独立世界会复制到“${name}”。恢复此实例时会保留这些副本。';
+  String independentCopies({required String name}) => '删除前会将独立世界复制到“${name}”。';
   @override
   String get copyIndependent => '将独立世界复制到';
   @override
   String get needDestination => '请先创建或恢复一个实例，用来存放独立世界。';
-  @override
-  String get restoreArchive => '恢复到已归档';
   @override
   String get chooseImage => '选取图片…';
   @override

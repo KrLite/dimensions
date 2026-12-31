@@ -853,29 +853,28 @@ class Translations$library$en {
   /// en: 'Unpin from Home'
   String get unpinFromHome => 'Unpin from Home';
 
-  /// en: 'Instance Trash'
-  String get trash => 'Instance Trash';
+  /// en: 'Could not move these instances to Archived: ${names: String}. Their files are intact. Reopen Archived to retry.'
+  String archiveBlocked({required String names}) =>
+      'Could not move these instances to Archived: ${names}. Their files are intact. Reopen Archived to retry.';
 
-  /// en: 'No deleted instances'
-  String get emptyTrash => 'No deleted instances';
+  /// en: 'Delete Permanently'
+  String get deletePermanently => 'Delete Permanently';
 
-  /// en: 'Move to Trash'
-  String get moveToTrash => 'Move to Trash';
+  /// en: 'Permanently delete “${name: String}”?'
+  String deleteReview({required String name}) =>
+      'Permanently delete “${name}”?';
 
-  /// en: 'Move “${name: String}” to the trash?'
-  String trashReview({required String name}) => 'Move “${name}” to the trash?';
+  /// en: 'This deletes the instance and all its files, including local backups and screenshots. This can’t be undone.'
+  String get deleteNotice =>
+      'This deletes the instance and all its files, including local backups and screenshots. This can’t be undone.';
 
-  /// en: 'The instance and its files stay on disk. You can restore them to the archive.'
-  String get trashNotice =>
-      'The instance and its files stay on disk. You can restore them to the archive.';
-
-  /// en: 'Confirm each world that will move with the instance.'
+  /// en: 'Select each private world to confirm its deletion.'
   String get privateWorlds =>
-      'Confirm each world that will move with the instance.';
+      'Select each private world to confirm its deletion.';
 
-  /// en: 'Independent worlds will be copied to “${name: String}”. Restoring this instance keeps those copies.'
+  /// en: 'Independent worlds will be copied to “${name: String}” before deletion.'
   String independentCopies({required String name}) =>
-      'Independent worlds will be copied to “${name}”. Restoring this instance keeps those copies.';
+      'Independent worlds will be copied to “${name}” before deletion.';
 
   /// en: 'Copy independent worlds to'
   String get copyIndependent => 'Copy independent worlds to';
@@ -883,9 +882,6 @@ class Translations$library$en {
   /// en: 'Create or restore another instance for the independent worlds first.'
   String get needDestination =>
       'Create or restore another instance for the independent worlds first.';
-
-  /// en: 'Restore to Archive'
-  String get restoreArchive => 'Restore to Archive';
 
   /// en: 'Choose Image…'
   String get chooseImage => 'Choose Image…';

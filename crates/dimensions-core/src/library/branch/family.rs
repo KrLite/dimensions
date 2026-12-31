@@ -191,6 +191,31 @@ mod tests {
     }
 
     #[test]
+    fn deleting_a_source_does_not_delete_or_rewrite_its_branch() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let source = instance(root, "Source");
+        let branch = child(root, &source, "Branch");
+        let settings = root.join("games").join(&branch.id).join("options.txt");
+        fs::write(&settings, b"independent").unwrap();
+        let original = fs::read(record(root, &branch.id)).unwrap();
+        library::batch_archive(
+            &root.join("instances"),
+            std::slice::from_ref(&source.id),
+            true,
+        )
+        .unwrap();
+        let plan = crate::removal::preview(root, &source.id, None).unwrap();
+        crate::removal::delete(root, &source.id, None, &plan.fingerprint, &[]).unwrap();
+        assert!(!record(root, &source.id).exists());
+        assert_eq!(fs::read(record(root, &branch.id)).unwrap(), original);
+        assert_eq!(fs::read(settings).unwrap(), b"independent");
+        let origin = family(root, &branch.id).unwrap().origin.unwrap();
+        assert_eq!(origin.id, source.id);
+        assert!(!origin.available && origin.current_name.is_none());
+    }
+
+    #[test]
     fn direct_family_survives_names_groups_archive_removal_and_restore() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
